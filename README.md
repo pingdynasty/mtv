@@ -92,9 +92,31 @@ An operator session is a session with a worktree of every repo on its own branch
 - **Dashboard**: a panel of the operator sessions still in the loop (user, kind, age, state,
   commits ahead, uncommitted files), each linking to its page.
 
-With actions off, or `--read-only`, the console shows sessions' state and worktrees only: no
-launch and no buttons. 10km's tools don't report an agent's exit code yet, so the page says
-"agent exited" without one.
+- **Interactive sessions** (the launch page's *interactive* choice; same settings): you talk
+  with your agent in a terminal on the session's page. *Start* runs
+  `10km session start <user> --terminal --cols N --rows N` (`sessions.start_interactive`,
+  sized to fit the page) and opens the session. The agent runs on a pseudo-terminal held in
+  the background by 10km, so closing the browser doesn't stop it; opening the page again
+  replays the last 1 MB of its terminal.log and carries on. The page reads the terminal every
+  250 ms while it is visible and busy, less often when idle or hidden, sends your keystrokes
+  (`sessions.terminal_write`) and its size (`sessions.terminal_resize`). When the agent exits,
+  the page shows its exit code and *restart agent* (`10km session run <name> --terminal`).
+  Only one browser tab types at a time: it holds a writer lease from mtv's server, renewed
+  every 5 s and lost after 15 s without renewal; other tabs show the terminal read-only, with
+  *take over*. The shared buttons (*stop agent*, *mark done*, *cancel session*) work as for
+  one-shot sessions.
+- **The terminal emulator** is [xterm.js](https://xtermjs.org/) (MIT), bundled like ECharts and
+  loaded from mtv's own server. It isn't in this source tree yet: copy xterm.js's
+  `lib/xterm.js` to `mtv/static/vendor/xterm.js` and `css/xterm.css` to
+  `mtv/static/vendor/xterm.css`, with its `LICENSE` file next to them as
+  `mtv/static/vendor/XTERM-LICENSE` (the licence must ship with the files). No add-on is
+  needed: mtv fits the terminal to the page itself. Without xterm.js, the page shows the terminal as plain text (escape
+  sequences stripped), read-only, with a note saying so.
+
+With actions off, or `--read-only`, the console shows sessions' state, worktrees and terminal
+output only: no launch, no buttons and no typing. An interactive session's exit code comes
+from `sessions.terminal_read`; 10km's tools don't report a one-shot agent's exit code yet, so
+its page says "agent exited" without one.
 
 mtv trusts a watched loop as much as it trusts itself: the loop's code runs with mtv's user and
 in mtv's environment. Run mtv inside the same sandbox as the loop, not outside it (see below).
@@ -117,6 +139,14 @@ in mtv's environment. Run mtv inside the same sandbox as the loop, not outside i
   starts a session or an agent, or types into one, unless both `allow_actions` and
   `allow_sessions` are on; with `allow_actions` alone it can still stop, cancel and mark
   sessions done. The same token and same-origin checks apply as to other actions.
+- A terminal is a shell-like channel into an agent with its permission checks off. Typing,
+  resizing, *restart agent*, starting an interactive session and taking the writer lease are
+  actions: refused (403) without `allow_actions` and `allow_sessions`, from another origin,
+  or with `--read-only`; a keystroke without the tab's current lease is refused (409).
+  Reading a terminal is like reading agent.log: any authorised viewer can. The action log
+  (`actions.jsonl`) records that a terminal was opened for typing (at the first keystroke or a
+  take-over), by whom, but never the keystrokes; restarts and starts are logged like other
+  actions.
 - For HTTPS, put mtv behind a reverse proxy (for example Caddy or nginx).
 
 ## Where to run it
@@ -186,4 +216,5 @@ Layout:
 ## License
 
 mtv is MIT licensed: see LICENSE. Apache ECharts (`mtv/static/vendor/echarts.min.js`) is
-Apache-2.0: see `mtv/static/vendor/ECHARTS-LICENSE` and `ECHARTS-NOTICE`.
+Apache-2.0: see `mtv/static/vendor/ECHARTS-LICENSE` and `ECHARTS-NOTICE`. xterm.js, once
+bundled (`mtv/static/vendor/xterm.js`, `xterm.css`), is MIT: see `mtv/static/vendor/XTERM-LICENSE`.

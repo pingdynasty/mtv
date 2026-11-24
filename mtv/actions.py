@@ -15,6 +15,13 @@ agent); `session-stop` and `session-cancel` are sessions.stop_agent and
 sessions.cancel (M83). An action that starts a session or an agent, or types into
 one, `drives` it: the server also needs allow_sessions for it (spec §4).
 
+Interactive sessions (spec §4 task B): `session-start-interactive` is
+sessions.start_interactive(user, cols, rows) and `session-restart`
+sessions.restart_interactive(name) (M96); `terminal-write` (base64 `data`) and
+`terminal-resize` are sessions.terminal_write and sessions.terminal_resize (M98, M99).
+All four drive a session. The two terminal actions aren't logged (`logged` false): the
+action log never holds keystrokes; the server logs that a terminal was opened instead.
+
 Actions mtv 0.1 had that no tool serves yet (`doctor`, `metrics`, `stop`) answer
 "not available".
 """
@@ -49,11 +56,11 @@ class Action:
     """One action: the tool, its arguments, the command it runs (for the page and the
     log), whether it writes, and whether it drives a session (starts a session or an
     agent, or types into one: needs allow_sessions too)."""
-    __slots__ = ('cmd', 'tool', 'arguments', 'argv', 'writes', 'unavailable', 'drives')
+    __slots__ = ('cmd', 'tool', 'arguments', 'argv', 'writes', 'unavailable', 'drives', 'logged')
 
-    def __init__(self, cmd, tool, arguments, argv, writes=True, unavailable=None, drives=False):
+    def __init__(self, cmd, tool, arguments, argv, writes=True, unavailable=None, drives=False, logged=True):
         self.cmd, self.tool, self.arguments, self.argv = cmd, tool, arguments, argv
-        self.writes, self.unavailable, self.drives = writes, unavailable, drives
+        self.writes, self.unavailable, self.drives, self.logged = writes, unavailable, drives, logged
 
     def __repr__(self):
         return f'Action({self.cmd!r}, {self.tool!r}, {self.arguments!r})'
@@ -100,6 +107,8 @@ def build(cmd, p):
             return None
         return Action(cmd, 'sessions.start_one_shot', {'user': user, 'message': message},
                       ['10km', 'session', 'start', user, '--detach', '--', message], drives=True)
+    if cmd in TERMINAL_COMMANDS:                        # spec §4 task B (M96, M98, M99)
+        return _terminal(cmd, p)
     if cmd in ('answer', 'resolve'):                    # M58, M59, M60, M62
         if not s('id') or not s('resolution').strip():
             return None
@@ -119,6 +128,44 @@ def build(cmd, p):
             {'type': 'backlog', 'title': s('title'), 'description': s('description'),
              'assignee_role': 'planner', 'severity': severity})])
     return None
+
+
+TERMINAL_COMMANDS = ('session-start-interactive', 'session-restart', 'terminal-write', 'terminal-resize')
+TERM_SIZE = (1, 1000)                                   # M90, M99: cols and rows each from 1 to 1000
+
+
+def _size(p, k, default=None):
+    v = p.get(k, default)
+    if isinstance(v, bool) or not isinstance(v, int) or not TERM_SIZE[0] <= v <= TERM_SIZE[1]:
+        return None
+    return v
+
+
+def _terminal(cmd, p):
+    name = _s(p, 'name')
+    if cmd == 'session-start-interactive':
+        user, cols, rows = _s(p, 'user').strip(), _size(p, 'cols', 120), _size(p, 'rows', 36)
+        if not user or cols is None or rows is None:
+            return None
+        return Action(cmd, 'sessions.start_interactive', {'user': user, 'cols': cols, 'rows': rows},
+                      ['10km', 'session', 'start', user, '--terminal', '--cols', str(cols), '--rows', str(rows)],
+                      drives=True)
+    if not name:
+        return None
+    if cmd == 'session-restart':
+        return Action(cmd, 'sessions.restart_interactive', {'name': name},
+                      ['10km', 'session', 'run', name, '--terminal'], drives=True)
+    if cmd == 'terminal-write':                         # no command runs (M32): argv names the tool
+        data = p.get('data')
+        if not isinstance(data, str) or not data:
+            return None
+        return Action(cmd, 'sessions.terminal_write', {'name': name, 'data': data},
+                      ['sessions.terminal_write', name], drives=True, logged=False)
+    cols, rows = _size(p, 'cols'), _size(p, 'rows')
+    if cols is None or rows is None:
+        return None
+    return Action(cmd, 'sessions.terminal_resize', {'name': name, 'cols': cols, 'rows': rows},
+                  ['sessions.terminal_resize', name, str(cols), str(rows)], drives=True, logged=False)
 
 
 def _result(action, data):
@@ -146,17 +193,26 @@ class Actions:
             if not res['err']:
                 res['err'] = str(e)
         except LoopUnavailable as e:
-            if action.writes:
+            if action.writes and action.logged:
                 self.log(loop, who, action, {'code': None, 'err': str(e)}, time.time() - t0)
             raise
-        if action.writes:
+        if action.writes and action.logged:
             self.log(loop, who, action, res, time.time() - t0)
         return res
 
     def log(self, loop, who, action, res, secs):
-        rec = {'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'loop': loop.id, 'root': loop.root,
-               'operator': who or None, 'argv': action.argv, 'code': res.get('code'), 'secs': round(secs, 2),
-               'err': (res.get('err') or '')[-500:] or None}
+        self.append({'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'loop': loop.id, 'root': loop.root,
+                     'operator': who or None, 'argv': action.argv, 'code': res.get('code'),
+                     'secs': round(secs, 2), 'err': (res.get('err') or '')[-500:] or None})
+
+    def opened(self, loop, who, name, how):
+        """Log that a terminal was opened for writing (`how`: 'first write' or 'take over'),
+        by whom; never what is typed (spec §4 task B)."""
+        self.append({'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'loop': loop.id, 'root': loop.root,
+                     'operator': who or None, 'argv': ['mtv', 'terminal', 'open', name], 'event': 'terminal opened',
+                     'how': how, 'code': 0, 'secs': 0, 'err': None})
+
+    def append(self, rec):
         with _LOCK:
             os.makedirs(self.state_dir, exist_ok=True)
             with open(os.path.join(self.state_dir, 'actions.jsonl'), 'a', encoding='utf-8') as f:

@@ -32,9 +32,20 @@ and sessions.log answer for them (a removed session has no row, no worktrees, an
 description contains q). The session write tools change the file:
 sessions.start_one_shot adds `operator-<user>-<n>`, running, and prints its name
 (M86); sessions.stop_agent sets alive false; sessions.cancel removes the session
-and prints its branches (M81); sessions.done sets status done. Standard library only.
+and prints its branches (M81); sessions.done sets status done.
+
+An interactive session (kind "interactive", spec §4 task B) also has
+"terminal": {"log": <terminal.log, base64>, "code": <exit code or null>, "size": [cols, rows]},
+and its terminal echoes: sessions.terminal_read answers from "log" (M97);
+sessions.terminal_write appends the input to it, each carriage return becoming
+"\\r\\n$ " (a prompt); sessions.terminal_resize records the size; both are isError while
+the agent isn't alive (M98, M99). sessions.start_interactive adds a running interactive
+`operator-<user>-<n>` whose log starts "fake agent\\r\\n$ "; sessions.stop_agent records
+exit code 143; sessions.restart_interactive, refused while alive, appends a separator
+line and a new prompt (M94). Standard library only.
 """
 import argparse
+import base64
 import json
 import os
 import re
@@ -46,10 +57,12 @@ import fake_mcp_server as fake
 READ = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get',
         'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.log',
         'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
-        'status.report')
+        'status.report', 'sessions.terminal_read')
 WRITE = ('issues.answer', 'issues.resolve', 'issues.create_backlog', 'loop.stop', 'loop.kill',
          'loop.resume', 'loop.start', 'loop.dispatch', 'sessions.done', 'sessions.stop_agent',
-         'sessions.cancel', 'sessions.start_one_shot')
+         'sessions.cancel', 'sessions.start_one_shot', 'sessions.start_interactive',
+         'sessions.restart_interactive', 'sessions.terminal_write', 'sessions.terminal_resize')
+PROMPT = b'\r\n$ '
 GET = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'audits.get': 'id',
        'sessions.get': 'name', 'sessions.log': 'name', 'docs.get': 'name'}
 OBJ = {'type': 'object'}
@@ -58,6 +71,24 @@ _record_lock = threading.Lock()
 
 class Missing(Exception):
     pass
+
+
+class Refused(Exception):
+    """A write tool's isError without a command result (M98: the agent isn't alive)."""
+
+
+def term_log(e):
+    return base64.b64decode((e.get('terminal') or {}).get('log') or '')
+
+
+def term_append(e, data):
+    t = e.setdefault('terminal', {'log': '', 'code': None, 'size': [120, 36]})
+    t['log'] = base64.b64encode(term_log(e) + data).decode('ascii')
+
+
+def term_echo(data):
+    """What the fake interactive agent prints for input: the input, and a prompt after Enter."""
+    return data.replace(b'\r', PROMPT)
 
 
 def load(golden, stem):
@@ -148,10 +179,19 @@ class Sessions:
             rows = [i for i in d['issues'] if i.get('status') == 'open' and args.get('status') in (None, 'open')
                     and (q in (i.get('title') or '').lower() or q in (i.get('description') or '').lower())]
             return {'total': len(rows), 'offset': 0, 'rows': rows}
-        e = ss.get(args.get('name')) if tool in ('sessions.get', 'sessions.worktrees', 'sessions.log') else None
+        e = ss.get(args.get('name')) if tool in ('sessions.get', 'sessions.worktrees', 'sessions.log',
+                                                 'sessions.terminal_read') else None
         if e is None:
             return None
         name = args['name']
+        if tool == 'sessions.terminal_read':                      # M97
+            if e.get('removed') or e.get('kind') != 'interactive':
+                raise Missing(name)
+            off = args.get('offset') or 0
+            data = term_log(e)[off:off + min(1 << 20, args.get('max_bytes', 65536))]
+            code = e['terminal'].get('code')
+            return {'data': base64.b64encode(data).decode('ascii'), 'offset': off + len(data),
+                    'alive': code is None and e['row'].get('alive') is True, 'code': code}
         if tool == 'sessions.get':
             if e.get('removed'):
                 return {'name': name, 'session': None, 'usage': e.get('usage') or [], 'task': None,
@@ -182,12 +222,46 @@ class Sessions:
                     'log': {'exists': True, 'truncated': False,
                             'events': [{'k': 'text', 't': args.get('message') or ''}]}}
                 out = name + '\n'
+            elif tool == 'sessions.start_interactive':
+                name = f"operator-{args.get('user')}-{len(ss) + 1:04d}"
+                wd = f'/loops/alpha/{name}'
+                ss[name] = {'kind': 'interactive', 'row': {
+                    'name': name, 'role': 'operator', 'cycle': None, 'status': 'active',
+                    'handle': 'process:4243:Mon Jan  1 00:00:00 2024', 'working_directory': wd,
+                    'created_at': '2024-01-01T00:00:00Z', 'updated_at': '2024-01-01T00:00:00Z', 'alive': True},
+                    'worktrees': {'name': name, 'working_directory': wd, 'repos': []},
+                    'terminal': {'log': base64.b64encode(b'fake agent' + PROMPT).decode('ascii'), 'code': None,
+                                 'size': [args.get('cols', 120), args.get('rows', 36)]}}
+                out = name + '\n'
             else:
                 e = ss.get(args.get('name'))
                 if e is None:
+                    if tool in ('sessions.terminal_write', 'sessions.terminal_resize', 'sessions.restart_interactive'):
+                        raise Refused(f"{tool}: no interactive session {args.get('name')!r}")
                     return None
-                if tool == 'sessions.stop_agent':
+                term = e.get('terminal')
+                alive = term is not None and term.get('code') is None and e['row'].get('alive') is True
+                if tool in ('sessions.terminal_write', 'sessions.terminal_resize') and not alive:
+                    raise Refused(f"{tool}: the agent isn't alive"
+                                  + (f": it exited {term['code']}" if term and term.get('code') is not None else ''))
+                if tool == 'sessions.terminal_write':             # M98: the fake agent echoes
+                    term_append(e, term_echo(base64.b64decode(args.get('data') or '')))
+                    out = ''
+                elif tool == 'sessions.terminal_resize':          # M99
+                    term['size'] = [args.get('cols'), args.get('rows')]
+                    out = ''
+                elif tool == 'sessions.restart_interactive':      # M94, M96
+                    if term is None or alive:
+                        raise Refused(f"{tool}: refused: the agent is alive or this isn't an interactive session")
+                    term_append(e, f"\r\n--- 10km: agent restarted (the last exited {term['code']}) ---\r\n"
+                                   .encode() + b'fake agent' + PROMPT)
+                    term['code'] = None
+                    e['row']['alive'] = True
+                    out = ''
+                elif tool == 'sessions.stop_agent':
                     e['row']['alive'] = False
+                    if term is not None and term.get('code') is None:
+                        term['code'] = 143                        # M93: 128 + SIGTERM
                     out = ''
                 elif tool == 'sessions.cancel':
                     e['removed'] = True
@@ -218,7 +292,10 @@ def call(a, rid, name, arguments):
     if name not in tools:
         return fake.error(rid, -32602, f'Unknown tool: {name}')
     if name in WRITE:
-        out = a.sessions.write(name, arguments)
+        try:
+            out = a.sessions.write(name, arguments)
+        except Refused as e:
+            return fake.result(rid, {'content': [{'type': 'text', 'text': str(e)}], 'isError': True})
         res = {'code': 0, 'stdout': json.dumps({'tool': name, 'arguments': arguments}) if out is None else out,
                'stderr': '', 'secs': 0.01}
         if 'FAIL' in (arguments.get('resolution'), arguments.get('title')):
