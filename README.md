@@ -94,6 +94,12 @@ mtv as the loop's user (uid 1000 in the 10km image) or group.
     make test        # unit tests (standard library only)
     make smoke       # optional browser smoke test (needs: pip install playwright && playwright install chromium)
 
+`scripts/isolated <command>` runs a command cut off from any live 10km loop: `LOOP_ROOT`,
+`MSM_DB`, `USAGE_LOG`, `MSM_LOG` and `LOOP_SESSION` unset, a fresh `TMPDIR`, and the loop's
+`msm` and `10km` off `PATH`. Run tests through it when working inside a loop:
+
+    scripts/isolated make test
+
 ## Roadmap
 
 - `10km mcp`: each loop serves its own state and operator actions over MCP; mtv becomes an MCP

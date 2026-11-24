@@ -1,0 +1,86 @@
+#!/bin/sh
+# scripts/isolated <command> [args...]
+#
+# Runs a command (usually `make test`) cut off from any live 10km loop it was
+# started in, so tests can never read or change that loop:
+#
+# - LOOP_ROOT, MSM_DB, USAGE_LOG, MSM_LOG and LOOP_SESSION are unset;
+#   PYTHON39_BIN, MCP_SDK_PYTHON and MCP_WHEELS pass through unchanged;
+# - TMPDIR is a fresh temporary directory, removed afterwards;
+# - every */central/*/bin directory, and every directory holding an `msm` or
+#   `10km`, is removed from PATH (mtv keeps no such directory of its own);
+# - it refuses to start (exit 2) if LOOP_ROOT or MSM_DB would still be visible
+#   to the command;
+# - otherwise it exits with the command's exit code. The working directory is
+#   unchanged.
+
+me=isolated
+
+if [ "$#" -eq 0 ]; then
+    echo "usage: scripts/isolated <command> [args...]" >&2
+    exit 2
+fi
+
+unset LOOP_ROOT MSM_DB USAGE_LOG MSM_LOG LOOP_SESSION
+
+# Rebuild PATH without the loop's directories.
+newpath=
+sep=
+oldifs=$IFS
+set -f
+IFS=:
+for dir in $PATH; do
+    IFS=$oldifs
+    check=${dir:-.}
+    case $check in
+        */central/*/bin | */central/*/bin/) continue ;;
+    esac
+    if [ -e "$check/msm" ] || [ -e "$check/10km" ]; then
+        continue
+    fi
+    newpath=$newpath$sep$dir
+    sep=:
+done
+IFS=$oldifs
+set +f
+PATH=$newpath
+export PATH
+
+# Refuse if the variables would still reach the command: check this shell, and
+# ask a child process (`env`, found on the new PATH like the command will be).
+leak=
+for var in LOOP_ROOT MSM_DB; do
+    if eval "[ -n \"\${$var+set}\" ]"; then
+        leak="$leak $var"
+    fi
+done
+seen=$(env 2>/dev/null) || seen=
+for var in LOOP_ROOT MSM_DB; do
+    case "
+$seen" in
+        *"
+$var="*)
+            case " $leak " in *" $var "*) ;; *) leak="$leak $var" ;; esac ;;
+    esac
+done
+if [ -n "$leak" ]; then
+    echo "$me: refusing to run: still visible to the command:$leak" >&2
+    exit 2
+fi
+
+base=${TMPDIR:-/tmp}
+tmp=$(mktemp -d "${base%/}/isolated.XXXXXX") || {
+    echo "$me: cannot create a temporary directory under $base" >&2
+    exit 2
+}
+cleanup() { rm -rf "$tmp"; }
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+trap 'cleanup; exit 129' HUP
+TMPDIR=$tmp
+export TMPDIR
+
+"$@"
+status=$?
+cleanup
+exit "$status"

@@ -7,7 +7,8 @@ loops. [README.md](README.md) describes what it does, its settings and its secur
   Python) when keeping to them costs more than it gives; say so in your report so the operator
   is told, without stopping the loop. The page (`mtv/static/`) bundles its libraries and works
   offline; no CDNs.
-- Run `make test` before every commit. `make smoke` (a browser test) needs Playwright and is
+- Run `make test` before every commit. Inside a 10km loop, run tests only through
+  `scripts/isolated` (`scripts/isolated make test`), which hides the live loop from them. `make smoke` (a browser test) needs Playwright and is
   optional.
 - Layout: `mtv/data.py` reads a loop, `mtv/actions.py` runs the allowed 10km and msm commands,
   `mtv/server.py` serves the page and the JSON API, `mtv/cli.py` handles the command line and
