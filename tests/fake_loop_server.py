@@ -16,7 +16,23 @@ result, M34).
 --record appends one JSON line per process start ({"start": argv, "env": {...}})
 and per tools/call ({"tool", "arguments"}). --die-file: when that file exists, a
 tools/call makes the server exit 3 (a crash). --supported changes
-server/discover's supportedVersions (a revision mismatch). Standard library only.
+server/discover's supportedVersions (a revision mismatch).
+
+--sessions FILE adds operator sessions (spec §4), kept in that JSON file so tests can
+set them up and see what the write tools did to them:
+
+    {"sessions": {"<name>": {"row": {<loop.db session row>}, "kind": "one_shot",
+                             "usage": [], "commits": [], "removed": false,
+                             "worktrees": {<sessions.worktrees>}, "log": {<sessions.log>}}},
+     "issues": [{<issues.list row, plus description>}]}
+
+loop.live lists the rows of sessions not removed; sessions.get, sessions.worktrees
+and sessions.log answer for them (a removed session has no row, no worktrees, and its
+`commits`); issues.list with `q` answers from "issues" (open ones whose title or
+description contains q). The session write tools change the file:
+sessions.start_one_shot adds `operator-<user>-<n>`, running, and prints its name
+(M86); sessions.stop_agent sets alive false; sessions.cancel removes the session
+and prints its branches (M81); sessions.done sets status done. Standard library only.
 """
 import argparse
 import json
@@ -29,9 +45,11 @@ import fake_mcp_server as fake
 
 READ = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get',
         'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.log',
-        'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status', 'status.report')
+        'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
+        'status.report')
 WRITE = ('issues.answer', 'issues.resolve', 'issues.create_backlog', 'loop.stop', 'loop.kill',
-         'loop.resume', 'loop.start', 'loop.dispatch', 'sessions.done')
+         'loop.resume', 'loop.start', 'loop.dispatch', 'sessions.done', 'sessions.stop_agent',
+         'sessions.cancel', 'sessions.start_one_shot')
 GET = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'audits.get': 'id',
        'sessions.get': 'name', 'sessions.log': 'name', 'docs.get': 'name'}
 OBJ = {'type': 'object'}
@@ -93,6 +111,97 @@ def read(golden, tool, args, token_file):
     return v
 
 
+_sessions_lock = threading.Lock()
+
+
+class Sessions:
+    """The --sessions file: operator sessions, read and written on every call."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def load(self):
+        if not self.path or not os.path.exists(self.path):
+            return {'sessions': {}, 'issues': []}
+        with open(self.path, encoding='utf-8') as f:
+            d = json.load(f)
+        d.setdefault('sessions', {})
+        d.setdefault('issues', [])
+        return d
+
+    def save(self, d):
+        tmp = self.path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(d, f, indent=1)
+        os.replace(tmp, self.path)
+
+    def read(self, tool, args):
+        """The answer for an operator session, or None to fall back to the golden files."""
+        if not self.path:
+            return None
+        d = self.load()
+        ss = d['sessions']
+        if tool == 'loop.live':
+            return [e['row'] for e in ss.values() if not e.get('removed')]
+        if tool == 'issues.list' and args.get('q'):
+            q = args['q'].lower()
+            rows = [i for i in d['issues'] if i.get('status') == 'open' and args.get('status') in (None, 'open')
+                    and (q in (i.get('title') or '').lower() or q in (i.get('description') or '').lower())]
+            return {'total': len(rows), 'offset': 0, 'rows': rows}
+        e = ss.get(args.get('name')) if tool in ('sessions.get', 'sessions.worktrees', 'sessions.log') else None
+        if e is None:
+            return None
+        name = args['name']
+        if tool == 'sessions.get':
+            if e.get('removed'):
+                return {'name': name, 'session': None, 'usage': e.get('usage') or [], 'task': None,
+                        'kind': e.get('kind'), 'commits': e.get('commits') or []}
+            return {'name': name, 'session': e['row'], 'usage': e.get('usage') or [], 'task': None,
+                    'kind': e.get('kind')}
+        if tool == 'sessions.worktrees':
+            if e.get('removed') or not e.get('worktrees'):
+                raise Missing(name)
+            return e['worktrees']
+        return e.get('log') or {'exists': not e.get('removed'), 'events': []}
+
+    def write(self, tool, args):
+        """stdout for a session write tool that changed the file, or None."""
+        if not self.path:
+            return None
+        with _sessions_lock:
+            d = self.load()
+            ss = d['sessions']
+            if tool == 'sessions.start_one_shot':
+                name = f"operator-{args.get('user')}-{len(ss) + 1:04d}"
+                wd = f'/loops/alpha/{name}'
+                ss[name] = {'kind': 'one_shot', 'row': {
+                    'name': name, 'role': 'operator', 'cycle': None, 'status': 'active',
+                    'handle': 'process:4242:Mon Jan  1 00:00:00 2024', 'working_directory': wd,
+                    'created_at': '2024-01-01T00:00:00Z', 'updated_at': '2024-01-01T00:00:00Z', 'alive': True},
+                    'worktrees': {'name': name, 'working_directory': wd, 'repos': []},
+                    'log': {'exists': True, 'truncated': False,
+                            'events': [{'k': 'text', 't': args.get('message') or ''}]}}
+                out = name + '\n'
+            else:
+                e = ss.get(args.get('name'))
+                if e is None:
+                    return None
+                if tool == 'sessions.stop_agent':
+                    e['row']['alive'] = False
+                    out = ''
+                elif tool == 'sessions.cancel':
+                    e['removed'] = True
+                    out = ''.join(f"{r['repo']}: branch {r['branch']} at {(r.get('head') or '')[:12]}\n"
+                                  for r in (e.get('worktrees') or {}).get('repos') or [])
+                elif tool == 'sessions.done':
+                    e['row']['status'] = 'done'
+                    out = ''
+                else:
+                    return None
+            self.save(d)
+            return out
+
+
 def record(path, entry):
     if path:
         with _record_lock, open(path, 'a', encoding='utf-8') as f:
@@ -109,15 +218,22 @@ def call(a, rid, name, arguments):
     if name not in tools:
         return fake.error(rid, -32602, f'Unknown tool: {name}')
     if name in WRITE:
-        res = {'code': 0, 'stdout': json.dumps({'tool': name, 'arguments': arguments}), 'stderr': '',
-               'secs': 0.01}
+        out = a.sessions.write(name, arguments)
+        res = {'code': 0, 'stdout': json.dumps({'tool': name, 'arguments': arguments}) if out is None else out,
+               'stderr': '', 'secs': 0.01}
         if 'FAIL' in (arguments.get('resolution'), arguments.get('title')):
             res.update(code=1, stdout='', stderr='msm: refused')
             return fake.result(rid, {'content': [{'type': 'text', 'text': f'{name} exited 1: msm: refused'}],
                                      'structuredContent': res, 'isError': True})
         return fake.result(rid, fake.tool_result(res))
     try:
-        fake.result(rid, fake.tool_result(read(a.golden, name, arguments, a.token_file)))
+        v = a.sessions.read(name, arguments)
+        if name == 'loop.live':
+            v, extra = read(a.golden, name, arguments, a.token_file), v
+            v['sessions'] = v['sessions'] + (extra or [])
+        elif v is None:
+            v = read(a.golden, name, arguments, a.token_file)
+        fake.result(rid, fake.tool_result(v))
     except Missing as e:
         fake.result(rid, {'content': [{'type': 'text', 'text': f'{name}: no such record: {e}'}],
                           'isError': True})
@@ -137,7 +253,9 @@ def main():
     p.add_argument('--token-file')
     p.add_argument('--supported')
     p.add_argument('--drop', action='append', default=[])
+    p.add_argument('--sessions')
     a = p.parse_args()
+    a.sessions = Sessions(a.sessions)
     record(a.record, {'start': sys.argv[1:], 'env': {
         'keys': sorted(os.environ), 'LOOP_ROOT': os.environ.get('LOOP_ROOT')}})
 

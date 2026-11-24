@@ -26,6 +26,18 @@
   `10km metrics` from the page answer "not available".
 - `--read-only` (`read_only`): start every loop's server with `--read-only`. Servers also start
   read-only while actions are off.
+- Operator sessions from the console (spec §4, task A): `--allow-sessions` (`allow_sessions`,
+  default off, needs `allow_actions`) enables the launch page, which starts a one-shot session
+  with your instructions (`sessions.start_one_shot`: `10km session start <user> --detach --
+  <message>`) and opens its page; 0.1's no-agent launch is removed. Launch requests are refused
+  (403) without both settings. New actions `session-stop` (`sessions.stop_agent`) and
+  `session-cancel` (`sessions.cancel`) work with `allow_actions` alone, and are logged in
+  `actions.jsonl`. An operator session's page shows its state (running, agent exited, done and
+  waiting for the Curator, merged with its commits, escalated), its worktrees per repo (branch,
+  ahead/behind, uncommitted files, diffstat), its agent.log while the agent runs, and stop agent,
+  mark done and cancel session buttons with confirmations. The dashboard lists active operator
+  sessions. New routes: `/api/<loop>/worktrees?name=` (`sessions.worktrees`),
+  `/api/<loop>/opsession?name=` and `/api/<loop>/opsessions`.
 
 ## 0.1.0 (2026-11-23)
 
