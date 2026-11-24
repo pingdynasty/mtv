@@ -1,13 +1,15 @@
 # mtv, the monkey televisor
 
 A web console for [10km](https://github.com/pingdynasty/10km) loops: escalations, the current
-cycle, sessions, repositories, history, cost and metrics, with a small set of operator actions.
+cycle, sessions, repositories, history, cost and metrics, with a small set of operator actions
+and operator sessions (an agent working on the loop's repos, started and watched from the page).
 
 mtv is an MCP client of every loop it watches: each loop's own `10km mcp` serves its state and
 operator actions (MCP revision 2026-07-28, over stdio), and mtv reads no loop files itself. It
 needs loops on a 10km that has `10km mcp`; an older loop is shown as needing a 10km update.
 Python 3.9+, standard library only. The page bundles its chart library
-(Apache ECharts) and works offline. Demo: [tenkm.org](https://tenkm.org/).
+(Apache ECharts) and works offline. Demo: [tenkm.org](https://tenkm.org/). The design of 0.2 is
+in [docs/spec-10km-mcp.md](docs/spec-10km-mcp.md).
 
 ## Install
 
@@ -20,9 +22,36 @@ Or run it from a checkout without installing: `python3 -m mtv`.
 
     mtv ~/loops/myloop                       # read-only, http://127.0.0.1:8710/
     mtv ~/loops/a ~/loops/b --open           # several loops, with a switcher
-    mtv --allow-actions ~/loops/myloop
+    mtv --allow-actions ~/loops/myloop       # with the buttons that change a loop
+    mtv --allow-actions --allow-sessions ~/loops/myloop   # ... and operator sessions
+    mtv --read-only ~/loops/myloop           # loops' servers without write tools, whatever else is set
 
-Or put the loops in a settings file, `~/.config/mtv/config.json` (or `$MTV_CONFIG`, or `--config`):
+At startup mtv starts each loop's `10km mcp` and prints one line per loop (its root, its exec
+prefix if any, or why it is unavailable), then the address and whether actions and sessions
+are on.
+
+### What changed from 0.1
+
+- mtv 0.1 read each loop's database and files itself (`mtv/data.py`) and ran its `msm` and
+  `10km` commands, sourcing `host.env`. 0.2 does neither: every page request and every action
+  is a tool call of the loop's own `10km mcp`, so a loop needs a 10km that has it. The page
+  and its JSON API are unchanged.
+- Loops in containers are reached through an `exec` prefix (`docker exec -i ...`) instead of a
+  bind mount.
+- `--read-only` starts every loop's server without write tools.
+- *Run 10km metrics* works (the read tool `metrics.report`); `10km doctor` still runs from a
+  shell.
+- 0.1's launch of an operator session without an agent is gone: with `--allow-sessions`, the
+  console starts one-shot and interactive operator sessions, each with your agent.
+
+See [CHANGELOG.md](CHANGELOG.md) for the details.
+
+## Settings
+
+Settings come from a JSON file: `--config PATH`, else `$MTV_CONFIG`, else
+`~/.config/mtv/config.json` (a missing default file is fine when loops are given on the command
+line; a missing `--config` file is an error). Command-line loop roots are added to the file's
+loops, and command-line flags override the file's settings. An unknown top-level key is an error.
 
 ```json
 {
@@ -35,31 +64,40 @@ Or put the loops in a settings file, `~/.config/mtv/config.json` (or `$MTV_CONFI
 }
 ```
 
-| Setting | Default | Meaning |
-|---|---|---|
-| `loops` | `[]` | Loop roots (the folder holding `.10km/`), with optional names. Command-line roots are added. A loop may have an `exec` prefix (see [Container loops](#container-loops)): its `root` is then the loop as the exec command sees it. Two entries are the same loop when both `exec` and `root` match. |
-| `tenkm` | none | Optional override: serve every local loop with this 10km checkout (`<tenkm>/bin/10km mcp`, with `LOOP_ROOT=<root>`) instead of its own `central/loop`. It doesn't apply to loops with `exec`. |
-| `host`, `port` | `127.0.0.1`, `8710` | Where to listen. |
-| `allow_actions` | `false` | Enable the buttons that change a loop. While off, loops' servers start with `--read-only`. |
-| `allow_sessions` | `false` | (`--allow-sessions`) Also let the console start operator sessions and their agents (the launch page). Needs `allow_actions`; see [Operator sessions](#operator-sessions). |
-| `read_only` | `false` | (`--read-only`) Start every loop's server with `--read-only`: no write tools, so no actions even with `allow_actions`. |
-| `operator` | `$USER` | Name recorded with each action, and appended to escalation answers. |
-| `token_env` | `MTV_TOKEN` | Environment variable holding the access token for non-local requests. Generated and printed at startup if unset. |
-| `state_dir` | `~/.local/state/mtv` | Where mtv keeps its action log (`actions.jsonl`). |
+| Setting | Type | Default | Flag | Meaning |
+|---|---|---|---|---|
+| `loops` | list | `[]` | `LOOP_ROOT ...` | The loops to watch: objects with the keys below, or a root as a plain string. Two entries are the same loop when both `exec` and `root` match. |
+| `loops[].root` | string | required | | The loop's root (the folder holding `.10km/`). Without `exec`, a local path: `~` is expanded and it is made absolute. With `exec`, the loop as the exec command sees it, used as written. |
+| `loops[].name` | string | the root's last component (for an `exec` loop whose root has none, the prefix's last word) | | Shown in the switcher; its slug is the loop's id in URLs (`-2`, `-3` ... added to repeats). |
+| `loops[].exec` | list of strings | none | | A command prefix that runs the loop's `10km mcp`, such as `["docker", "exec", "-i", "beta"]`: see [How mtv reaches a loop](#how-mtv-reaches-a-loop). Non-empty, each string non-empty. |
+| `tenkm` | string (path) | none | `--tenkm DIR` | Serve every local loop with this 10km checkout (`<tenkm>/bin/10km mcp`, with `LOOP_ROOT=<root>`) instead of its own `central/loop`. Doesn't apply to loops with `exec`. |
+| `host` | string | `127.0.0.1` | `--host H` | Address to listen on. |
+| `port` | integer | `8710` | `--port N` | Port to listen on. |
+| `allow_actions` | boolean | `false` | `--allow-actions` | Enable the buttons that change a loop (see [Actions](#actions)). While off, loops' servers start with `--read-only`. |
+| `allow_sessions` | boolean | `false` | `--allow-sessions` | Also let the console start operator sessions and their agents, and type into their terminals. Needs `allow_actions`; see [Operator sessions](#operator-sessions). |
+| `read_only` | boolean | `false` | `--read-only` | Start every loop's server with `--read-only`: no write tools, so no actions even with `allow_actions`. |
+| `operator` | string | `$USER` | `--operator NAME` | Name recorded with each action in the action log, and passed with escalation answers and resolutions. |
+| `token_env` | string | `MTV_TOKEN` | | Environment variable holding the access token (see [Security](#security)). |
+| `state_dir` | string (path) | `~/.local/state/mtv` | | Where mtv keeps its action log, `actions.jsonl`. |
+
+Flags with no setting: `--config PATH`, `--no-token` (see [Security](#security)), `--open`
+(open the page in a browser) and `--version`.
 
 ## How mtv reaches a loop
 
-For each loop, mtv starts the loop's own MCP server, `<root>/central/loop/bin/10km mcp`, when it
-first needs the loop, and keeps one running per loop. 10km reads the loop's `host.env` and
-`config.env` itself; mtv sources nothing. The server runs with mtv's environment, less
-`LOOP_ROOT`, `MSM_DB`, `LOOP_SESSION`, `USAGE_LOG`, `MSM_LOG` and mtv's token, so it acts as the
-operator. Each page request is a tool call (`loop.live`, `cycles.list`, ...), and the live view is
-refreshed when `loop.changes` says the loop changed.
+For each loop, mtv runs the loop's own MCP server, `<root>/central/loop/bin/10km mcp`
+(`<tenkm>/bin/10km mcp` with `LOOP_ROOT=<root>` when `tenkm` is set), with `--read-only` when
+actions are off or `read_only` is set, and keeps one running per loop. 10km reads the loop's
+`host.env` and `config.env` itself; mtv sources nothing. The server runs with mtv's environment,
+less `LOOP_ROOT`, `MSM_DB`, `LOOP_SESSION`, `USAGE_LOG`, `MSM_LOG` and mtv's token variable, so
+it acts as the operator. Each page request is a tool call (`loop.live`, `cycles.list`, ...),
+and the live view is refreshed when `loop.changes` says the loop changed.
 
 If the server exits, mtv restarts it after 1, 2, 4 ... up to 60 seconds; meanwhile the page shows
 the loop as unavailable, with the reason. A loop whose `10km mcp` exits before answering (a 10km
-from before `mcp`) is shown as needing a 10km update, with the command to merge it; a server
-that speaks another MCP revision is shown with both revisions.
+from before `mcp`) is shown as needing a 10km update, with the commands that merge 10km's
+`origin/main` into the loop's `central/loop`; a server that speaks another MCP revision is shown
+with both revisions, and one that lacks a tool the page needs as needing a 10km update.
 
 ### Container loops
 
@@ -80,7 +118,7 @@ session variables above (`docker exec` passes none of it into the container). Re
 a 10km update" work as for a local loop; that message gives the merge commands through the exec
 prefix, and, since a failing exec command (say, a stopped container) also exits before answering,
 the exec command's last error. Any command that runs its arguments with stdio attached works as a
-prefix, such as `["ssh", "loophost"]`. The settings page shows the prefix.
+prefix, such as `["ssh", "loophost"]`. The settings page and mtv's startup lines show the prefix.
 
 ## Actions
 
@@ -88,8 +126,15 @@ With `--allow-actions`, the page can answer or resolve escalations, add backlog 
 start, resume, dispatch and mark a session done. Each is a call of one of the loop server's write
 tools (`issues.answer`, `loop.kill`, `sessions.done`, ...), which runs the loop's own `msm` or
 `10km` command, so the commands' own checks apply (for example, resume is refused while a blocking
-escalation is open). Answers and resolutions pass the `operator` name, and 10km appends
-`(by <operator> via mtv)`. Every action is logged with the operator's name in `actions.jsonl`.
+escalation is open). Answers and resolutions pass
+the `operator` name, and 10km appends `(by <operator> via mtv)`. A loop whose server lacks one of
+the write tools has its actions off, with the reason.
+
+Every write-tool call mtv makes is logged in `<state_dir>/actions.jsonl`, one JSON object per
+line with 0.1's fields: `at`, `loop`, `root`, `operator`, `argv` (the command the tool runs),
+`code`, `secs` and `err`; a call that couldn't be made is logged with `code` null. Keystrokes and
+terminal resizes are not logged (see [Security](#security)). Reads aren't logged.
+
 *Run 10km metrics* (on the cost and metrics page, and per cycle) calls the read tool
 `metrics.report` (with the cycle), so it works with actions off and on a `--read-only` server; a
 10km without that tool is reported as needing an update. `10km doctor` has no tool yet and runs
@@ -112,7 +157,8 @@ An operator session is a session with a worktree of every repo on its own branch
   refreshed while the agent runs. With actions on: *stop agent* (`10km session stop`),
   *mark done* (`10km session done`) and *cancel session* (`10km session cancel`: the work
   isn't merged, uncommitted changes are lost, the branches keep the commits). Their
-  confirmations list the uncommitted files that would be lost.
+  confirmations list the uncommitted files that would be lost. These three need
+  `allow_actions` only.
 - **Dashboard**: a panel of the operator sessions still in the loop (user, kind, age, state,
   commits ahead, uncommitted files), each linking to its page.
 
@@ -142,35 +188,52 @@ output only: no launch, no buttons and no typing. An interactive session's exit 
 from `sessions.terminal_read`; 10km's tools don't report a one-shot agent's exit code yet, so
 its page says "agent exited" without one.
 
+What is logged for sessions: launches, interactive starts, restarts, *stop agent*, *mark done*
+and *cancel session*, like other actions; for a terminal, that it was opened for typing (at the
+first keystroke under a lease, or at a take-over), by whom, never the keystrokes.
+
 mtv trusts a watched loop as much as it trusts itself: the loop's code runs with mtv's user and
-in mtv's environment. Run mtv inside the same sandbox as the loop, not outside it (see below).
+in mtv's environment. Run mtv inside the same sandbox as the loop, not outside it (see
+[Where to run it](#where-to-run-it)).
 
 ## Security
 
-- mtv listens on 127.0.0.1 by default and serves requests from this machine without a token.
-- On any other address, requests need a token: `Authorization: Bearer …`, or open the page once
-  with `?token=<token>`, which sets a cookie.
-  - **`$MTV_TOKEN` set** (or the variable named by `token_env`): that token is used and never printed.
-  - **Not set:** mtv generates one for the run and prints it with a login link, so
-    `docker logs <container>` shows it. It changes on every restart.
+- **Nothing beyond the host by default.** mtv listens on 127.0.0.1, with actions and sessions
+  off. With no token configured, it serves only requests from this machine, without a token.
+- **Tokens.** When mtv listens on any other address, or a token is set, every request needs the
+  token, local ones included: `Authorization: Bearer …`, or open the page once with
+  `?token=<token>`, which sets a cookie (`HttpOnly`, `SameSite=Strict`).
+  - **`$MTV_TOKEN` set** (or the variable named by `token_env`): that token is used, also on
+    127.0.0.1, and never printed. It is never read from a loop's files, and never passed to a
+    loop's server.
+  - **Not set, non-local address:** mtv generates one for the run and prints it with a login
+    link, so `docker logs <container>` shows it. It changes on every restart.
   - **`--no-token`:** no access control at all. Anyone who can reach the port can use mtv,
     including its actions if they're enabled. Use it only behind a proxy or network that does its
     own authentication.
-- Action requests from another origin are refused.
-- `allow_sessions` is a separate switch, off by default, because a session's agent runs
-  unattended with its harness's permission checks off: anyone who can use the console with it
-  on can have an agent change the loop's repos. The server refuses (403) any request that
-  starts a session or an agent, or types into one, unless both `allow_actions` and
-  `allow_sessions` are on; with `allow_actions` alone it can still stop, cancel and mark
-  sessions done. The same token and same-origin checks apply as to other actions.
-- A terminal is a shell-like channel into an agent with its permission checks off. Typing,
-  resizing, *restart agent*, starting an interactive session and taking the writer lease are
-  actions: refused (403) without `allow_actions` and `allow_sessions`, from another origin,
+- **Same origin.** Every action request (a POST) whose `Origin` names another host is refused
+  (403).
+- **Read-only.** With `allow_actions` off (the default) or `--read-only`, loops' servers start
+  with `--read-only`, so they have no write tools at all, and mtv refuses every action that writes (403); the reads
+  *status* and *Run 10km metrics* still work.
+  The page shows why its buttons are off.
+- **`allow_actions` and `allow_sessions`.** `allow_sessions` is a separate switch, off by
+  default, because a session's agent runs unattended with its harness's permission checks off:
+  anyone who can use the console with it on can have an agent change the loop's repos. The
+  server refuses (403), not only the page, any request that starts a session or an agent, or
+  types into one, unless both `allow_actions` and `allow_sessions` are on; with `allow_actions`
+  alone it can still stop, cancel and mark sessions done. The same token and same-origin checks
+  apply as to other actions.
+- **Terminals.** A terminal is a shell-like channel into an agent with its permission checks off.
+  Typing, resizing, *restart agent*, starting an interactive session and taking the writer lease
+  are actions: refused (403) without `allow_actions` and `allow_sessions`, from another origin,
   or with `--read-only`; a keystroke without the tab's current lease is refused (409).
   Reading a terminal is like reading agent.log: any authorised viewer can. The action log
   (`actions.jsonl`) records that a terminal was opened for typing (at the first keystroke or a
   take-over), by whom, but never the keystrokes; restarts and starts are logged like other
   actions.
+- **Docker.** A container loop's `exec` prefix makes mtv run `docker exec`, so mtv's user needs
+  access to the docker daemon, which is root-equivalent on the host.
 - For HTTPS, put mtv behind a reverse proxy (for example Caddy or nginx).
 
 ## Where to run it
@@ -200,6 +263,9 @@ or group.
     make conformance # mtv's MCP client against a server built on the official MCP SDK (needs MCP_SDK_PYTHON)
     make parity      # a real `10km mcp` against mtv 0.1's golden files (needs a 10km checkout)
 
+`make test` needs nothing beyond Python 3.9+ and git: no 10km, no MCP SDK, no Playwright. The
+GitHub workflow (`.github/workflows/test.yml`) runs it on Python 3.9 and 3.14.
+
 `make conformance` runs mtv's client under `python3` against `tests/sdk_server.py`, which runs
 under `$MCP_SDK_PYTHON`, the Python of a virtualenv with the official MCP SDK (`mcp` 2.3.0+, MCP
 2026-07-28; test-only, no network). Without it, the target fails with exit 2 and says so.
@@ -210,17 +276,12 @@ per golden file in `tests/golden/<fixture>/` and compares the output with the fi
 undoing 10km's stated differences from 0.1 and normalising paths, `alive` and the time). It also
 fails if a read tool has no golden file with content. The 10km is `$TENKM` if set, else the
 sibling checkout `../10km`; without one that has `mcp`, the target fails with exit 2 and says so.
-`make test` doesn't need a 10km.
 
 `scripts/isolated <command>` runs a command cut off from any live 10km loop: `LOOP_ROOT`,
 `MSM_DB`, `USAGE_LOG`, `MSM_LOG` and `LOOP_SESSION` unset, a fresh `TMPDIR`, and the loop's
 `msm` and `10km` off `PATH`. Run tests through it when working inside a loop:
 
     scripts/isolated make test
-
-## Roadmap
-
-- Interactive operator sessions: talk with your agent in a terminal on the session page.
 
 The server tests run against fake `10km mcp` servers (`tests/fake_loop_server.py`) that answer
 from the golden files, mtv 0.1's output on the synthetic loops of `tests/fixtures.py` (imported
@@ -229,15 +290,24 @@ never run). `tests/op_sessions.py` adds operator sessions in each state (`--sess
 
 Layout:
 
+    mtv/config.py    settings: the JSON file, defaults and checks
     mtv/loops.py     one watched loop: its `10km mcp` client, restarted with backoff
     mtv/actions.py   the allowed actions as write-tool calls, and the action log
     mtv/client.py    MCP client for a loop's `10km mcp`
     mtv/server.py    HTTP server: page, JSON API per loop (routes as tool calls), auth
-    mtv/cli.py       command line and settings
-    mtv/static/      the page and its bundled chart library
+    mtv/cli.py       command line
+    mtv/static/      the page and its bundled libraries
+
+## Roadmap
+
+- `10km doctor` and 0.1's `10km stop` from the page, once 10km has tools for them.
+- A one-shot agent's exit code on its session page, once 10km's tools report it.
+- Manual operator sessions (without an agent) under `allow_sessions`.
 
 ## License
 
-mtv is MIT licensed: see LICENSE. Apache ECharts (`mtv/static/vendor/echarts.min.js`) is
-Apache-2.0: see `mtv/static/vendor/ECHARTS-LICENSE` and `ECHARTS-NOTICE`. xterm.js, once
-bundled (`mtv/static/vendor/xterm.js`, `xterm.css`), is MIT: see `mtv/static/vendor/XTERM-LICENSE`.
+mtv is MIT licensed: see LICENSE. It bundles, in `mtv/static/vendor/`, each with its licence:
+
+- Apache ECharts (`echarts.min.js`), Apache-2.0: see `ECHARTS-LICENSE` and `ECHARTS-NOTICE`.
+- xterm.js and its fit add-on (`@xterm/addon-fit`), both MIT, for the terminal: see their
+  licence files next to them (`XTERM-LICENSE` for xterm.js).
