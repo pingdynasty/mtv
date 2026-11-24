@@ -1,7 +1,7 @@
 """HTTP server: static page, JSON API per loop, actions.
 
     GET  /                          the page
-    GET  /static/...                bundled assets (ECharts, fonts)
+    GET  /static/...                bundled assets (ECharts, xterm.js and its fit addon)
     GET  /api/loops                 watched loops and their state in one line each
     GET  /api/<loop>/live           small live state, with an ETag (304 when unchanged)
     GET  /api/<loop>/{cycles,issues,cycle,task,issue,audit,audits,session,metrics,timeline,docs,log,status}
@@ -62,7 +62,8 @@ TERM_POLL = 65536          # sessions.terminal_read's max_bytes for the page's p
 TERM_REPLAY = 1 << 20      # opening the page replays the last 1 MB of terminal.log (spec §4 task B)
 TERM_CHUNK = 256 * 1024    # ... in chunks of this size
 LEASE_TTL = 15.0           # seconds a terminal's writer lease lasts unless renewed
-XTERM = ('xterm.js', 'xterm.css')    # in static/vendor/, with XTERM-LICENSE (README: Operator sessions)
+XTERM = ('xterm.js', 'xterm.css')    # in static/vendor/, with XTERM-LICENSE and XTERM-NOTICE (README)
+FIT = 'addon-fit.js'                 # xterm.js's fit addon, in static/vendor/ with ADDON-FIT-LICENSE
 TERMINAL_CMDS = ('session-start-interactive', 'session-restart', 'terminal-write', 'terminal-resize')
 LEASED = ('terminal-write', 'terminal-resize')
 # Content types of the bundled files, not left to the platform's mimetypes tables.
@@ -78,17 +79,21 @@ STATE_LABELS = {
     'escalated': 'escalated',
     'merged': 'merged',
     'removed': 'removed, with no commits on main (cancelled, or merged with none)',
+    'cancelled': 'cancelled',
     'expired': 'expired',
 }
 
 
 def op_state(got, escalations=()):
-    """The state of an operator session (spec §4) from sessions.get (M50, M85) and the open
-    issues naming it: merged (removed from loop.db, with commits on main), removed (no
-    commits), escalated (an open issue names it), done (waiting for the Curator), expired,
+    """The state of an operator session (spec §4) from sessions.get (M50, M85, M111) and the
+    open issues naming it: cancelled (M111's record of `session cancel`; never merged, even
+    with commits on main), merged (removed from loop.db, with commits on main), removed (no
+    commits and no cancel record), escalated (an open issue names it), done (waiting for the Curator), expired,
     running or exited (its agent's process, `alive`), or active (no agent run through the
     launcher: kind null, alive unknown)."""
     s = got.get('session')
+    if got.get('cancelled') is True:
+        return 'cancelled'
     if s is None:
         return 'merged' if got.get('commits') else 'removed'
     if escalations:
@@ -163,17 +168,19 @@ class App:
         return st
 
     def terminal_state(self, loop, sessions):
-        """{enabled, reason, xterm}: whether the page may start interactive sessions and type
-        into their terminals (allow_sessions and the loop's terminal tools, M96-M100), and
-        whether xterm.js is bundled (else the terminal is shown as plain text, read-only)."""
-        xterm = all(os.path.isfile(os.path.join(STATIC, 'vendor', f)) for f in XTERM)
+        """{enabled, reason, xterm, fit}: whether the page may start interactive sessions and
+        type into their terminals (allow_sessions and the loop's terminal tools, M96-M100),
+        whether xterm.js is bundled (else the terminal is shown as plain text, read-only), and
+        whether its fit addon is (else the page estimates the terminal's size itself)."""
+        vendor = lambda f: os.path.isfile(os.path.join(STATIC, 'vendor', f))
+        files = {'xterm': all(vendor(f) for f in XTERM), 'fit': vendor(FIT)}
         if not sessions['enabled']:
-            return {'enabled': False, 'reason': sessions['reason'], 'xterm': xterm}
+            return {'enabled': False, 'reason': sessions['reason'], **files}
         missing = loop.missing_write_tools(TERMINAL_TOOLS) if loop is not None else None
         if missing:
             return {'enabled': False, 'reason': f"The loop's MCP server lacks {', '.join(missing)}: "
-                                                'it needs a 10km update.', 'xterm': xterm}
-        return {'enabled': True, 'reason': '', 'xterm': xterm}
+                                                'it needs a 10km update.', **files}
+        return {'enabled': True, 'reason': '', **files}
 
     def sessions_state(self, loop, st):
         if not st['enabled']:
@@ -389,25 +396,35 @@ class App:
 
     def op_session(self, loop, name, got=None):
         """An operator session's page: its state (op_state), kind (M85), commits once merged
-        (M85), the open issues naming it, and its worktrees (M84) while it has them. An
-        interactive session's `exit_code` is terminal_read's `code` (M97, read with max_bytes
-        0); for a one-shot session no 10km tool gives it, so it is null."""
+        (M85), the open issues naming it, and its worktrees (M84) while it has them. Its
+        `exit_code` is sessions.get's (M110), for one-shot and interactive sessions alike:
+        null while the agent runs or when unknown; a 10km older than M110 doesn't give it, and
+        then an interactive session's is terminal_read's `code` (M97, read with max_bytes 0).
+        A cancelled session (M111) adds `cancelled_at` and `branches`, each repo's kept
+        branch with its last commit; its user is the record's."""
         got = got or self.get(loop, 'sessions.get', {'name': name})
         s = got.get('session')
+        cancelled = got.get('cancelled') is True
         esc = self.op_escalations(loop, name) if s is not None else []
         state = op_state(got, esc)
-        code = None
-        if got.get('kind') == 'interactive' and s is not None and s.get('status') in ('active', 'done'):
+        code = got.get('exit_code') if isinstance(got.get('exit_code'), int) else None
+        if ('exit_code' not in got and got.get('kind') == 'interactive' and s is not None
+                and s.get('status') in ('active', 'done')):
             try:
                 code = loop.call('sessions.terminal_read', {'name': name, 'offset': 0, 'max_bytes': 0}).get('code')
             except ToolError:
                 code = None
-            if code is not None and state == 'running':    # the host records the exit before it is gone
-                state = 'exited'
-        out = {'name': name, 'user': op_user(name), 'role': s.get('role') if s else None,
-               'kind': got.get('kind'), 'state': state, 'label': STATE_LABELS[state], 'exit_code': code,
-               'alive': (s.get('alive') if code is None else False) if s else None, 'status': s.get('status') if s else 'removed',
+        if code is not None and state == 'running':        # the exit is recorded before the process is gone
+            state = 'exited'
+        label = STATE_LABELS[state] + (f' {code}' if state == 'exited' and code is not None else '')
+        out = {'name': name, 'user': (got.get('user') if cancelled else None) or op_user(name),
+               'role': s.get('role') if s else None,
+               'kind': got.get('kind'), 'state': state, 'label': label, 'exit_code': code,
+               'alive': (s.get('alive') if code is None else False) if s else None,
+               'status': s.get('status') if s else 'cancelled' if cancelled else 'removed',
                'created_at': s.get('created_at') if s else None, 'commits': got.get('commits') or [],
+               'cancelled': cancelled, 'cancelled_at': got.get('cancelled_at') if cancelled else None,
+               'branches': (got.get('branches') or []) if cancelled else [],
                'escalations': esc, 'worktrees': None, 'worktrees_error': None}
         if s is not None and s.get('status') in ('active', 'done'):
             try:
@@ -430,7 +447,7 @@ class App:
             except NotFound:
                 continue
             w = (d['worktrees'] or {}).get('repos')
-            rows.append({k: d[k] for k in ('name', 'user', 'kind', 'state', 'label', 'created_at')}
+            rows.append({k: d[k] for k in ('name', 'user', 'kind', 'state', 'label', 'exit_code', 'created_at')}
                         | {'ahead': sum(r.get('ahead') or 0 for r in w) if w is not None else None,
                            'uncommitted': sum(r.get('files_total') or 0 for r in w) if w is not None else None,
                            'worktrees_error': d['worktrees_error']})

@@ -2,8 +2,9 @@
 fixture loops (tests/fake_loop_server.py, answering from tests/golden/) and fails on any
 script error or empty chart. Then, on a console with --allow-actions and --allow-sessions,
 the operator-session views (spec §4): the dashboard's panel, the session page in each
-state (tests/op_sessions.py), and a launch from the launch page; an interactive
-session's terminal (typing and the echo when xterm.js is in mtv/static/vendor/, else the
+state (tests/op_sessions.py: exit codes, M110; a cancelled session and its kept branches,
+M111), and a launch from the launch page; an interactive session's terminal (typing and
+the echo with the bundled xterm.js, fitted to its box by the fit addon; else the
 plain-text terminal), take over, restart and an interactive launch; and, read-only, the
 launch page disabled with its reason.
 
@@ -78,15 +79,25 @@ def check_sessions(p, tmp, fails, ro_port):
     try:
         page.goto(f'http://127.0.0.1:{port}/#/')
         page.wait_for_selector('#ops tr.r', timeout=10000)
-        ok('ops dashboard panel', page.locator('#ops tr.r').count() == 7)
+        ok('ops dashboard panel', page.locator('#ops tr.r').count() == 8)
+        ok('ops dashboard panel: exit code', 'agent exited 3' in page.inner_text('#ops'))
         for name, state in op_sessions.STATES.items():
             page.goto(f'http://127.0.0.1:{port}/#/session/{name}')
             page.wait_for_selector('#opstate', timeout=10000)
             got = page.get_attribute('#opstate', 'data-state')
             buttons = page.locator('#opbtn button').count()
-            live = state not in ('merged', 'removed')
+            live = state not in ('merged', 'removed', 'cancelled')
             ok(f'ops session {state:10} {name}', got == state and buttons == (3 if live else 0),
                f'state {got}, {buttons} buttons')
+        page.goto(f'http://127.0.0.1:{port}/#/session/{op_sessions.FAIL}')
+        page.wait_for_selector('#opstate', timeout=10000)
+        ok('ops one-shot exit code', page.text_content('#opstate') == 'agent exited 3', page.text_content('#opstate'))
+        page.goto(f'http://127.0.0.1:{port}/#/session/{op_sessions.CANC}')
+        page.wait_for_selector('#opcancel', timeout=10000)
+        main = page.inner_text('main')
+        ok('ops cancelled: kept branches, not merged',
+           page.locator('#opbranches tr').count() == 3 and 'COMMITS ON MAIN' not in main and 'merged' not in
+           page.text_content('#opstate') and page.locator('#opbtn').count() == 0, main[:300])
         page.goto(f'http://127.0.0.1:{port}/#/launch')
         page.wait_for_selector('#lb', timeout=10000)
         ok('ops launch page, empty: launch disabled', page.is_disabled('#lb'))
@@ -99,7 +110,7 @@ def check_sessions(p, tmp, fails, ro_port):
         ok('ops launch opens the new session', '#/session/operator-alice-' in page.url, page.url)
         page.click('#opbtn button:has-text("stop agent")')
         page.wait_for_selector('#opstate[data-state=exited]', timeout=15000)
-        ok('ops stop agent: agent exited', True)
+        ok('ops stop agent: agent exited 143', page.text_content('#opstate') == 'agent exited 143')
         page.click('#opbtn button:has-text("cancel session")')
         page.wait_for_url('**/#/', timeout=10000)
         ok('ops cancel: back on the dashboard', 'cancelled' in page.inner_text('main'))
@@ -136,6 +147,9 @@ def check_terminal(page, browser, port, ok):
         page.wait_for_function(f'({SCREEN})().includes("helloecho hi")', timeout=10000)   # after the log's "$ hello"
         page.wait_for_function(f'/echo hi\\n\\$/.test(({SCREEN})())', timeout=10000)      # Enter: the next prompt
         ok('terminal: typing shows the echo', 'helloecho hi' in page.evaluate(SCREEN))
+        fit = page.evaluate("""() => { const d = TERM.fit && TERM.fit.proposeDimensions();
+            return d && {cols: TERM.x.cols, rows: TERM.x.rows, want: [d.cols, d.rows]}; }""")
+        ok('terminal: fitted by the fit addon', bool(fit) and [fit['cols'], fit['rows']] == fit['want'], repr(fit))
         other = browser.new_page()
         other.on('dialog', lambda d: d.accept())
         other.goto(url + op_sessions.TERM)
@@ -152,7 +166,7 @@ def check_terminal(page, browser, port, ok):
         ok('terminal without xterm.js: plain text, escapes stripped', 'fake agent\n$ hello' in text and '\x1b' not in text,
            repr(text))
         ok('terminal without xterm.js: the note, no input',
-           "isn't bundled" in page.text_content('#tnote') and not page.is_visible('#ttake'))
+           'is missing' in page.text_content('#tnote') and not page.is_visible('#ttake'))
         print('  skip terminal typing: xterm.js is not in mtv/static/vendor/')
     page.goto(url + op_sessions.TERMX)
     page.wait_for_selector('#trestart', state='visible', timeout=10000)
