@@ -1,4 +1,4 @@
-.PHONY: test smoke conformance check build clean
+.PHONY: test smoke conformance parity check build clean
 
 test:
 	python3 -m unittest discover -s tests -v
@@ -9,6 +9,11 @@ conformance:
 	@if [ -z "$(MCP_SDK_PYTHON)" ]; then \
 	  echo "make conformance: MCP_SDK_PYTHON is not set; set it to the Python of a virtualenv with the official MCP SDK (mcp 2.3.0+, MCP 2026-07-28)" >&2; exit 2; fi
 	python3 tests/conformance.py
+
+# Parity (spec §6): mtv's client drives a real `10km mcp` (TENKM, else the sibling ../10km) on
+# every fixture loop; every golden file must equal the server's output. Exit 2 without a 10km.
+parity:
+	python3 tests/parity.py
 
 smoke:
 	python3 tests/smoke_browser.py

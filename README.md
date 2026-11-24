@@ -94,10 +94,19 @@ mtv as the loop's user (uid 1000 in the 10km image) or group.
     make test        # unit tests (standard library only)
     make smoke       # optional browser smoke test (needs: pip install playwright && playwright install chromium)
     make conformance # mtv's MCP client against a server built on the official MCP SDK (needs MCP_SDK_PYTHON)
+    make parity      # a real `10km mcp` against mtv 0.1's golden files (needs a 10km checkout)
 
 `make conformance` runs mtv's client under `python3` against `tests/sdk_server.py`, which runs
 under `$MCP_SDK_PYTHON`, the Python of a virtualenv with the official MCP SDK (`mcp` 2.3.0+, MCP
 2026-07-28; test-only, no network). Without it, the target fails with exit 2 and says so.
+
+`make parity` checks that a real `10km mcp` serves what mtv 0.1 showed: `tests/parity.py` builds
+each fixture loop, starts `<10km>/bin/10km mcp` on it through `mtv/client.py`, makes one call
+per golden file in `tests/golden/<fixture>/` and compares the output with the file (after
+undoing 10km's stated differences from 0.1 and normalising paths, `alive` and the time). It also
+fails if a read tool has no golden file with content. The 10km is `$TENKM` if set, else the
+sibling checkout `../10km`; without one that has `mcp`, the target fails with exit 2 and says so.
+`make test` doesn't need a 10km.
 
 `scripts/isolated <command>` runs a command cut off from any live 10km loop: `LOOP_ROOT`,
 `MSM_DB`, `USAGE_LOG`, `MSM_LOG` and `LOOP_SESSION` unset, a fresh `TMPDIR`, and the loop's
