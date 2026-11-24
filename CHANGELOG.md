@@ -4,6 +4,11 @@
 
 - `scripts/isolated <command>`: runs a command (such as `make test`) cut off from any live 10km
   loop, with its tests in `make test`.
+- `mtv/client.py`: an MCP (revision 2026-07-28) stdio client for a loop's `10km mcp`, with
+  pipelined calls, per-call time-outs, clear errors for an old 10km, a revision mismatch, a
+  crash, a missing tool and protocol errors, and restart with backoff. Not used by the server
+  yet. Tested against a fake server (`make test`) and a server built on the official MCP SDK
+  (`make conformance`, needs `MCP_SDK_PYTHON`).
 
 ## 0.1.0 (2026-11-23)
 

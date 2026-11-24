@@ -93,6 +93,11 @@ mtv as the loop's user (uid 1000 in the 10km image) or group.
 
     make test        # unit tests (standard library only)
     make smoke       # optional browser smoke test (needs: pip install playwright && playwright install chromium)
+    make conformance # mtv's MCP client against a server built on the official MCP SDK (needs MCP_SDK_PYTHON)
+
+`make conformance` runs mtv's client under `python3` against `tests/sdk_server.py`, which runs
+under `$MCP_SDK_PYTHON`, the Python of a virtualenv with the official MCP SDK (`mcp` 2.3.0+, MCP
+2026-07-28; test-only, no network). Without it, the target fails with exit 2 and says so.
 
 `scripts/isolated <command>` runs a command cut off from any live 10km loop: `LOOP_ROOT`,
 `MSM_DB`, `USAGE_LOG`, `MSM_LOG` and `LOOP_SESSION` unset, a fresh `TMPDIR`, and the loop's
@@ -113,6 +118,7 @@ Layout:
 
     mtv/data.py      read-only access to a loop (database, usage log, logs, repos)
     mtv/actions.py   the allowed 10km / msm commands and the action log
+    mtv/client.py    MCP client for a loop's `10km mcp` (not yet used by the server)
     mtv/server.py    HTTP server: page, JSON API per loop, auth
     mtv/cli.py       command line and settings
     mtv/static/      the page and its bundled chart library
