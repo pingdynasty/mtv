@@ -1,0 +1,18 @@
+xterm.js and its fit addon, bundled unmodified from their npm packages
+(MIT; licences in XTERM-LICENSE and ADDON-FIT-LICENSE).
+
+package           version  file                     copied as
+@xterm/xterm      6.0.0    lib/xterm.js             xterm.js
+@xterm/xterm      6.0.0    css/xterm.css            xterm.css
+@xterm/xterm      6.0.0    LICENSE                  XTERM-LICENSE
+@xterm/addon-fit  0.11.0   lib/addon-fit.js         addon-fit.js
+@xterm/addon-fit  0.11.0   LICENSE                  ADDON-FIT-LICENSE
+
+The source maps the scripts name (xterm.js.map, addon-fit.js.map) are not bundled.
+
+sha256
+14903579ff54664cd72f8e8699e6961a6272c21863ec1c3b118cdc8af5d4a972  xterm.js
+854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6  xterm.css
+ba3ea256ce0620a0992a197d6c9baea64823fc93d8da07a9e366ca9943c18527  addon-fit.js
+b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd  XTERM-LICENSE
+e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f  ADDON-FIT-LICENSE
