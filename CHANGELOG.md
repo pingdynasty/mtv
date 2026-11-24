@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `scripts/isolated <command>`: runs a command (such as `make test`) cut off from any live 10km
+  loop, with its tests in `make test`.
+
 ## 0.1.0 (2026-11-23)
 
 First release as mtv (previously the 10km console).
