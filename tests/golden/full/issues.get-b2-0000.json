@@ -1,0 +1,17 @@
+{
+  "answered_at": null,
+  "assignee_role": "planner",
+  "assigner_role": "worker",
+  "assigner_session": null,
+  "branch": null,
+  "created_at": "2026-11-18T13:00:00Z",
+  "description": null,
+  "id": "b2-0000",
+  "resolution": "Done in cycle 2.",
+  "resolved_at": "2026-11-19T08:00:00Z",
+  "severity": "high",
+  "status": "resolved",
+  "title": "Old item",
+  "type": "backlog",
+  "urgent_if": null
+}

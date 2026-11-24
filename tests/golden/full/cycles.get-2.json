@@ -1,0 +1,88 @@
+{
+  "curated_at": "2026-11-19T11:00:00Z",
+  "curator_session": "cycle2-curator-bbbb",
+  "headline": "PH2: cycle 2 work",
+  "id": 2,
+  "planned_at": "2026-11-19T09:00:00Z",
+  "planner_session": "cycle2-planner-aaaa",
+  "report": "# Cycle 2 curated\n\n- **t2a** accepted",
+  "status": "closed",
+  "tasks": [
+    {
+      "branch": "cycle2-worker1",
+      "created_at": "2026-11-19T09:05:00Z",
+      "curated_at": "2026-11-19T11:00:00Z",
+      "cycle": 2,
+      "done_at": "2026-11-19T10:00:00Z",
+      "id": "2-1-0000-0000",
+      "seq": 1,
+      "session": "cycle2-worker1-cccc",
+      "shortname": "t2a",
+      "started_at": "2026-11-19T09:10:00Z",
+      "status": "accepted"
+    },
+    {
+      "branch": "cycle2-worker2",
+      "created_at": "2026-11-19T09:05:00Z",
+      "curated_at": "2026-11-19T11:00:00Z",
+      "cycle": 2,
+      "done_at": "2026-11-19T10:00:00Z",
+      "id": "2-2-0000-0000",
+      "seq": 2,
+      "session": "cycle2-worker2-cccc",
+      "shortname": "t2b",
+      "started_at": "2026-11-19T09:10:00Z",
+      "status": "rejected"
+    }
+  ],
+  "usage": [
+    {
+      "cache_creation_input_tokens": null,
+      "cache_read_input_tokens": null,
+      "credits": null,
+      "cycle": 2,
+      "duration_ms": 3000000,
+      "harness": "claude",
+      "input_tokens": null,
+      "num_turns": 40,
+      "output_tokens": null,
+      "recorded_at": "2026-11-19T10:00:00Z",
+      "role": "worker",
+      "session": "cycle2-worker1-cccc",
+      "t": 1795082400.0,
+      "total_cost_usd": 2.5
+    },
+    {
+      "cache_creation_input_tokens": null,
+      "cache_read_input_tokens": null,
+      "credits": null,
+      "cycle": 2,
+      "duration_ms": 3000000,
+      "harness": "claude",
+      "input_tokens": null,
+      "num_turns": 40,
+      "output_tokens": null,
+      "recorded_at": "2026-11-19T10:00:00Z",
+      "role": "worker",
+      "session": "cycle2-worker2-cccc",
+      "t": 1795082400.0,
+      "total_cost_usd": 5.0
+    },
+    {
+      "cache_creation_input_tokens": null,
+      "cache_read_input_tokens": null,
+      "credits": null,
+      "cycle": 2,
+      "duration_ms": 200000,
+      "harness": "claude",
+      "input_tokens": null,
+      "num_turns": null,
+      "output_tokens": null,
+      "recorded_at": "2026-11-19T09:04:00Z",
+      "role": "planner",
+      "session": "cycle2-planner-aaaa",
+      "t": 1795079040.0,
+      "total_cost_usd": 0.5
+    }
+  ]
+}

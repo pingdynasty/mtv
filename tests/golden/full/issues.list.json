@@ -1,0 +1,58 @@
+{
+  "offset": 0,
+  "rows": [
+    {
+      "answered_at": null,
+      "assignee_role": "planner",
+      "assigner_role": "operator",
+      "assigner_session": null,
+      "created_at": "2026-11-19T14:00:00Z",
+      "id": "e2-0000",
+      "resolved_at": null,
+      "severity": "high",
+      "status": "open",
+      "title": "Do the parser rewrite next",
+      "type": "escalation"
+    },
+    {
+      "answered_at": null,
+      "assignee_role": "planner",
+      "assigner_role": "operator",
+      "assigner_session": null,
+      "created_at": "2026-11-19T13:00:00Z",
+      "id": "b1-0000",
+      "resolved_at": null,
+      "severity": "low",
+      "status": "open",
+      "title": "Tidy the settings page",
+      "type": "backlog"
+    },
+    {
+      "answered_at": null,
+      "assignee_role": "operator",
+      "assigner_role": "curator",
+      "assigner_session": "cycle2-curator-bbbb",
+      "created_at": "2026-11-19T12:00:00Z",
+      "id": "e1-0000",
+      "resolved_at": null,
+      "severity": "blocking",
+      "status": "open",
+      "title": "ESC1: Pick a license",
+      "type": "escalation"
+    },
+    {
+      "answered_at": null,
+      "assignee_role": "planner",
+      "assigner_role": "worker",
+      "assigner_session": null,
+      "created_at": "2026-11-18T13:00:00Z",
+      "id": "b2-0000",
+      "resolved_at": "2026-11-19T08:00:00Z",
+      "severity": "high",
+      "status": "resolved",
+      "title": "Old item",
+      "type": "backlog"
+    }
+  ],
+  "total": 4
+}

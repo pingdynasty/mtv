@@ -1,0 +1,23 @@
+{
+  "name": "cycle2-planner-aaaa",
+  "session": null,
+  "task": null,
+  "usage": [
+    {
+      "cache_creation_input_tokens": null,
+      "cache_read_input_tokens": null,
+      "credits": null,
+      "cycle": 2,
+      "duration_ms": 200000,
+      "harness": "claude",
+      "input_tokens": null,
+      "num_turns": null,
+      "output_tokens": null,
+      "recorded_at": "2026-11-19T09:04:00Z",
+      "role": "planner",
+      "session": "cycle2-planner-aaaa",
+      "t": 1795079040.0,
+      "total_cost_usd": 0.5
+    }
+  ]
+}

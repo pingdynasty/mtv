@@ -1,0 +1,46 @@
+{
+  "buckets": [
+    {
+      "accepted": 2,
+      "cost": 8.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 1,
+      "cost": 8.0,
+      "credits": 0.0,
+      "failed": 1,
+      "progress": 0
+    },
+    {
+      "accepted": 1,
+      "cost": 8.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 1
+    }
+  ],
+  "by": "day",
+  "credits": 0,
+  "keys": [
+    1794978000,
+    1795064400,
+    1795150800
+  ],
+  "roles": [
+    [
+      "worker",
+      22.5,
+      0
+    ],
+    [
+      "planner",
+      1.5,
+      0
+    ]
+  ],
+  "sessions": 9,
+  "total": 24.0
+}
