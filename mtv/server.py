@@ -5,7 +5,11 @@
     GET  /api/loops                 watched loops and their state in one line each
     GET  /api/<loop>/live           small live state, with an ETag (304 when unchanged)
     GET  /api/<loop>/{cycles,issues,cycle,task,issue,audit,audits,session,metrics,timeline,docs,log,status}
-    POST /api/<loop>/action/<name>  run an allowed action, a write tool (when actions are on)
+    GET  /api/<loop>/worktrees?name=<session>    sessions.worktrees, with explicit limits (M84)
+    GET  /api/<loop>/opsession?name=<session>    an operator session's page: state and worktrees
+    GET  /api/<loop>/opsessions                  the dashboard's panel of operator sessions
+    POST /api/<loop>/action/<name>  run an allowed action, a write tool (when actions are on;
+                                    launching a session also needs allow_sessions, spec §4)
 
 Every /api/<loop>/... route is a call of the loop's MCP tools (mtv/loops.py), with
 the limits mtv 0.1's page relied on passed explicitly (pages of 50, every audit, a
@@ -45,6 +49,47 @@ LOG_TAIL = 2_000_000       # 0.1 read the last 2 MB of agent.log
 BUCKETS = ('cycle', 'hour', 'day', 'month')
 DOCS = ('GOALS', 'PLAN', 'LEARNINGS')
 SESSION_NAME = re.compile(r'[A-Za-z0-9._-]+')
+OPERATOR_NAME = re.compile(r'operator-(.+)-[^-]+')   # operator-<user>-<suffix> (10km's docs/usage.md)
+MAX_COMMITS = 50           # sessions.worktrees' limits, passed explicitly (M84)
+MAX_FILES = 200
+ISSUES_FOR_SESSION = 50    # open issues naming a session, for its `escalated` state
+
+# An operator session's states (spec §4 "Session page"), as the page words them.
+STATE_LABELS = {
+    'running': 'running',
+    'exited': 'agent exited',
+    'active': 'active, no agent from the console',
+    'done': 'done, waiting for the Curator',
+    'escalated': 'escalated',
+    'merged': 'merged',
+    'removed': 'removed, with no commits on main (cancelled, or merged with none)',
+    'expired': 'expired',
+}
+
+
+def op_state(got, escalations=()):
+    """The state of an operator session (spec §4) from sessions.get (M50, M85) and the open
+    issues naming it: merged (removed from loop.db, with commits on main), removed (no
+    commits), escalated (an open issue names it), done (waiting for the Curator), expired,
+    running or exited (its agent's process, `alive`), or active (no agent run through the
+    launcher: kind null, alive unknown)."""
+    s = got.get('session')
+    if s is None:
+        return 'merged' if got.get('commits') else 'removed'
+    if escalations:
+        return 'escalated'
+    if s.get('status') in ('done', 'expired'):
+        return s['status']
+    if s.get('alive') is True:
+        return 'running'
+    if s.get('alive') is False:
+        return 'exited'
+    return 'active'
+
+
+def op_user(name):
+    m = OPERATOR_NAME.fullmatch(name or '')
+    return m.group(1) if m else None
 
 
 class NotFound(Exception):
@@ -83,6 +128,7 @@ class App:
         self.token = token or None
         self.open_access = bool(open_access)
         self.allow = bool(cfg.get('allow_actions'))
+        self.allow_sessions = bool(cfg.get('allow_sessions'))
         self.read_only = bool(cfg.get('read_only'))
         self.operator = cfg.get('operator') or ''
         self._live = {}
@@ -93,6 +139,25 @@ class App:
             l.close()
 
     def actions_state(self, loop=None):
+        """{enabled, reason, sessions: {enabled, reason}}: whether the page may run actions,
+        and whether it may start sessions and agents (allow_sessions, spec §4), with why not."""
+        st = self._actions_state(loop)
+        st['sessions'] = self.sessions_state(loop, st)
+        return st
+
+    def sessions_state(self, loop, st):
+        if not st['enabled']:
+            return {'enabled': False, 'reason': st['reason']}
+        if not self.allow_sessions:
+            return {'enabled': False, 'reason': 'Starting sessions is off: start mtv with --allow-sessions '
+                                                '(and --allow-actions) to launch operator sessions.'}
+        missing = loop.missing_session_tools() if loop is not None else None
+        if missing:
+            return {'enabled': False, 'reason': f"The loop's MCP server lacks {', '.join(missing)}: "
+                                                'it needs a 10km update.'}
+        return {'enabled': True, 'reason': ''}
+
+    def _actions_state(self, loop=None):
         if self.read_only:
             return {'enabled': False, 'reason': 'Read-only: mtv was started with --read-only, and so are '
                                                 "the loops' servers."}
@@ -203,7 +268,68 @@ class App:
             return self.get(loop, 'sessions.log', {'name': name, 'tail_bytes': LOG_TAIL})
         if path == 'status':                                         # M56
             return self.actions.run(loop, build('status', {}))
+        if path == 'worktrees':                                      # M84
+            name = a.get('name') or ''
+            if not SESSION_NAME.fullmatch(name):
+                raise NotFound('not found')
+            return self.get(loop, 'sessions.worktrees', {'name': name, 'max_commits': MAX_COMMITS,
+                                                         'max_files': MAX_FILES})
+        if path == 'opsession':
+            name = a.get('name') or ''
+            if not SESSION_NAME.fullmatch(name):
+                raise NotFound('not found')
+            return self.op_session(loop, name)
+        if path == 'opsessions':
+            return self.op_sessions(loop)
         raise NotFound('not found')
+
+    # ---------------------------------------------------------------- operator sessions (spec §4)
+    def op_escalations(self, loop, name):
+        """Open issues naming the session (issues.list's q: title, description, resolution; M47)."""
+        r = self.get(loop, 'issues.list', {'status': 'open', 'q': name, 'offset': 0,
+                                           'limit': ISSUES_FOR_SESSION})
+        return [{k: i.get(k) for k in ('id', 'type', 'title', 'severity', 'assignee_role')}
+                for i in r.get('rows') or []]
+
+    def op_session(self, loop, name, got=None):
+        """An operator session's page: its state (op_state), kind (M85), commits once merged
+        (M85), the open issues naming it, and its worktrees (M84) while it has them. No 10km
+        tool gives the agent's exit code, so `exit_code` is always null."""
+        got = got or self.get(loop, 'sessions.get', {'name': name})
+        s = got.get('session')
+        esc = self.op_escalations(loop, name) if s is not None else []
+        state = op_state(got, esc)
+        out = {'name': name, 'user': op_user(name), 'role': s.get('role') if s else None,
+               'kind': got.get('kind'), 'state': state, 'label': STATE_LABELS[state], 'exit_code': None,
+               'alive': s.get('alive') if s else None, 'status': s.get('status') if s else 'removed',
+               'created_at': s.get('created_at') if s else None, 'commits': got.get('commits') or [],
+               'escalations': esc, 'worktrees': None, 'worktrees_error': None}
+        if s is not None and s.get('status') in ('active', 'done'):
+            try:
+                out['worktrees'] = loop.call('sessions.worktrees', {'name': name, 'max_commits': MAX_COMMITS,
+                                                                    'max_files': MAX_FILES})
+            except ToolError as e:
+                out['worktrees_error'] = str(e)
+        return out
+
+    def op_sessions(self, loop):
+        """The dashboard's panel: each operator session still in loop.db (active, or done and
+        waiting for the Curator) with its user, kind, age, state, commits ahead and
+        uncommitted files, summed over its repos."""
+        rows = []
+        for s in loop.call('loop.live').get('sessions') or []:
+            if s.get('role') != 'operator' or s.get('status') not in ('active', 'done'):
+                continue
+            try:
+                d = self.op_session(loop, s['name'])
+            except NotFound:
+                continue
+            w = (d['worktrees'] or {}).get('repos')
+            rows.append({k: d[k] for k in ('name', 'user', 'kind', 'state', 'label', 'created_at')}
+                        | {'ahead': sum(r.get('ahead') or 0 for r in w) if w is not None else None,
+                           'uncommitted': sum(r.get('files_total') or 0 for r in w) if w is not None else None,
+                           'worktrees_error': d['worktrees_error']})
+        return {'sessions': rows}
 
 
 def make_handler(app):
@@ -346,6 +472,8 @@ def make_handler(app):
             st = app.actions_state(loop)
             if action.writes and not st['enabled']:
                 return self.send(403, {'error': st['reason'], 'argv': action.argv})
+            if action.drives and not st['sessions']['enabled']:      # spec §4: allow_sessions
+                return self.send(403, {'error': st['sessions']['reason'], 'argv': action.argv})
             if action.unavailable:
                 return self.send(501, {'error': action.unavailable, 'argv': action.argv})
             try:

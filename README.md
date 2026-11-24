@@ -41,6 +41,7 @@ Or put the loops in a settings file, `~/.config/mtv/config.json` (or `$MTV_CONFI
 | `tenkm` | none | Optional override: serve every local loop with this 10km checkout (`<tenkm>/bin/10km mcp`, with `LOOP_ROOT=<root>`) instead of its own `central/loop`. |
 | `host`, `port` | `127.0.0.1`, `8710` | Where to listen. |
 | `allow_actions` | `false` | Enable the buttons that change a loop. While off, loops' servers start with `--read-only`. |
+| `allow_sessions` | `false` | (`--allow-sessions`) Also let the console start operator sessions and their agents (the launch page). Needs `allow_actions`; see [Operator sessions](#operator-sessions). |
 | `read_only` | `false` | (`--read-only`) Start every loop's server with `--read-only`: no write tools, so no actions even with `allow_actions`. |
 | `operator` | `$USER` | Name recorded with each action, and appended to escalation answers. |
 | `token_env` | `MTV_TOKEN` | Environment variable holding the access token for non-local requests. Generated and printed at startup if unset. |
@@ -68,8 +69,32 @@ tools (`issues.answer`, `loop.kill`, `sessions.done`, ...), which runs the loop'
 `10km` command, so the commands' own checks apply (for example, resume is refused while a blocking
 escalation is open). Answers and resolutions pass the `operator` name, and 10km appends
 `(by <operator> via mtv)`. Every action is logged with the operator's name in `actions.jsonl`.
-Starting an operator session from the page is not available yet; `10km doctor` and
-`10km metrics` have no tool yet and run from a shell.
+`10km doctor` and `10km metrics` have no tool yet and run from a shell.
+
+### Operator sessions
+
+An operator session is a session with a worktree of every repo on its own branch and your agent
+(`OPERATOR_AGENT`) working in it; when it is marked done, the Curator merges it (10km's
+`docs/usage.md`). The console has no session without an agent.
+
+- **Launch** (needs `--allow-sessions` and `--allow-actions`): the launch page takes your
+  username and the instructions (required), shows the command it runs,
+  `10km session start <user> --detach -- <instructions>` (the tool `sessions.start_one_shot`),
+  and opens the new session's page. The agent runs unattended in the background, with its
+  harness's permission checks off, as the loop's agents do; closing the browser doesn't stop it.
+- **Session page**: its state (running; agent exited; done, waiting for the Curator; merged,
+  with its commits on main; escalated, when an open issue names it), and per repo its branch,
+  commits ahead and behind, uncommitted files and diffstat (`sessions.worktrees`); agent.log,
+  refreshed while the agent runs. With actions on: *stop agent* (`10km session stop`),
+  *mark done* (`10km session done`) and *cancel session* (`10km session cancel`: the work
+  isn't merged, uncommitted changes are lost, the branches keep the commits). Their
+  confirmations list the uncommitted files that would be lost.
+- **Dashboard**: a panel of the operator sessions still in the loop (user, kind, age, state,
+  commits ahead, uncommitted files), each linking to its page.
+
+With actions off, or `--read-only`, the console shows sessions' state and worktrees only: no
+launch and no buttons. 10km's tools don't report an agent's exit code yet, so the page says
+"agent exited" without one.
 
 mtv trusts a watched loop as much as it trusts itself: the loop's code runs with mtv's user and
 in mtv's environment. Run mtv inside the same sandbox as the loop, not outside it (see below).
@@ -86,6 +111,12 @@ in mtv's environment. Run mtv inside the same sandbox as the loop, not outside i
     including its actions if they're enabled. Use it only behind a proxy or network that does its
     own authentication.
 - Action requests from another origin are refused.
+- `allow_sessions` is a separate switch, off by default, because a session's agent runs
+  unattended with its harness's permission checks off: anyone who can use the console with it
+  on can have an agent change the loop's repos. The server refuses (403) any request that
+  starts a session or an agent, or types into one, unless both `allow_actions` and
+  `allow_sessions` are on; with `allow_actions` alone it can still stop, cancel and mark
+  sessions done. The same token and same-origin checks apply as to other actions.
 - For HTTPS, put mtv behind a reverse proxy (for example Caddy or nginx).
 
 ## Where to run it
@@ -136,12 +167,12 @@ sibling checkout `../10km`; without one that has `mcp`, the target fails with ex
 ## Roadmap
 
 - Container loops through `docker exec -i … 10km mcp` (an `exec` setting per loop).
-- Operator sessions with an agent, started from the page.
+- Interactive operator sessions: talk with your agent in a terminal on the session page.
 
 The server tests run against fake `10km mcp` servers (`tests/fake_loop_server.py`) that answer
 from the golden files, mtv 0.1's output on the synthetic loops of `tests/fixtures.py` (imported
 history, Kiro credits, malformed usage lines, sessions whose folder is missing, a loop that has
-never run).
+never run). `tests/op_sessions.py` adds operator sessions in each state (`--sessions`).
 
 Layout:
 

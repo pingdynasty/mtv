@@ -22,7 +22,8 @@ from mtv import client, config, loops                               # noqa: E402
 from mtv.actions import Actions, build                              # noqa: E402
 from mtv.client import Backoff                                      # noqa: E402
 from mtv.loops import Loop, LoopUnavailable, from_config, server_env, unwrap  # noqa: E402
-from mtv.server import App, serve                                   # noqa: E402
+from mtv.server import App, op_state, op_user, serve                # noqa: E402
+import op_sessions                                                  # noqa: E402
 
 FAKE = os.path.join(HERE, 'fake_loop_server.py')
 GOLDEN = os.path.join(HERE, 'golden')
@@ -134,12 +135,29 @@ class TestActions(unittest.TestCase):
         self.assertEqual(json.loads(b.argv[3])['assignee_role'], 'planner')
 
     def test_not_available(self):
-        for cmd, p in (('doctor', {}), ('metrics', {'cycle': '3'}), ('stop', {}), ('session-start', {'user': 'u'})):
+        for cmd, p in (('doctor', {}), ('metrics', {'cycle': '3'}), ('stop', {})):
             a = build(cmd, p)
             self.assertIsNone(a.tool, cmd)
             self.assertTrue(a.unavailable, cmd)
         self.assertEqual(build('metrics', {'cycle': '3'}).argv, ['10km', 'metrics', '--cycle', '3'])
-        self.assertIsNone(build('session-start', {}))
+
+    def test_session_actions(self):
+        """spec §4: launch is sessions.start_one_shot (M89), message required; stop and cancel (M83)."""
+        a = build('session-start', {'user': 'alice', 'message': 'Fix the plan'})
+        self.assertEqual((a.tool, a.arguments, a.writes, a.drives, a.unavailable),
+                         ('sessions.start_one_shot', {'user': 'alice', 'message': 'Fix the plan'}, True, True, None))
+        self.assertEqual(a.argv, ['10km', 'session', 'start', 'alice', '--detach', '--', 'Fix the plan'])
+        for p in ({}, {'user': 'alice'}, {'user': 'alice', 'message': '  '}, {'message': 'm'},
+                  {'user': 'alice', 'noagent': True}):
+            self.assertIsNone(build('session-start', p), p)                   # no session without an agent
+        for cmd, tool, verb in (('session-stop', 'sessions.stop_agent', 'stop'),
+                                ('session-cancel', 'sessions.cancel', 'cancel'),
+                                ('session-done', 'sessions.done', 'done')):
+            a = build(cmd, {'name': 'operator-alice-x'})
+            self.assertEqual((a.tool, a.arguments, a.argv, a.writes, a.drives),
+                             (tool, {'name': 'operator-alice-x'}, ['10km', 'session', verb, 'operator-alice-x'],
+                              True, False))
+            self.assertIsNone(build(cmd, {}))
 
 
 class TestLoops(Tmp):
@@ -268,12 +286,14 @@ class TestLoops(Tmp):
 
 
 class TestServer(Tmp):
-    def start(self, token=None, allow=False, open_access=False, read_only=False, extra=()):
-        self.loops = [Loop('basic', 'basic', self.loop_root('basic', 'basic', *extra), read_only=read_only),
+    def start(self, token=None, allow=False, open_access=False, read_only=False, extra=(), sessions=False):
+        self.sessions = op_sessions.write(os.path.join(self.tmp, 'sessions.json'))
+        self.loops = [Loop('basic', 'basic', self.loop_root('basic', 'basic', '--sessions', self.sessions, *extra),
+                           read_only=read_only),
                       Loop('mixed', 'mixed', self.loop_root('mixed', 'mixed'), read_only=read_only),
                       Loop('gone', 'gone', os.path.join(self.tmp, 'gone'))]
         self.state = os.path.join(self.tmp, 'state')
-        cfg = {'allow_actions': allow, 'operator': 'tester', 'read_only': read_only}
+        cfg = {'allow_actions': allow, 'allow_sessions': sessions, 'operator': 'tester', 'read_only': read_only}
         self.app = App(cfg, self.loops, Actions(self.state), token, open_access)
         self.httpd = serve(self.app, '127.0.0.1', 0)
         self.port = self.httpd.server_address[1]
@@ -383,6 +403,8 @@ class TestServer(Tmp):
             ('metrics?by=day', 'metrics.buckets', {'by': 'day', 'from': 0}),
             ('metrics?by=bogus', 'metrics.buckets', {'by': 'cycle', 'from': 0}),
             ('status', 'status.report', {}),
+            ('worktrees?name=operator-alice-run1', 'sessions.worktrees',             # M84: explicit limits
+             {'name': 'operator-alice-run1', 'max_commits': 50, 'max_files': 200}),
         ]
         for path, tool, args in cases:
             before = len(self.calls())
@@ -395,6 +417,9 @@ class TestServer(Tmp):
                          [('docs.get', {'name': n}) for n in ('GOALS', 'PLAN', 'LEARNINGS')])
         before = len(self.calls())
         self.json('/api/basic/log?session=../etc')
+        for bad in ('../etc', '', 'a%20b', 'x;rm'):                            # validated as /api/log does
+            self.assertEqual(self.req('/api/basic/worktrees?name=' + bad)[0], 404, bad)
+            self.assertEqual(self.req('/api/basic/opsession?name=' + bad)[0], 404, bad)
         self.assertEqual(self.calls()[before:], [])
 
     def test_live_etag(self):                                                # M37-M39
@@ -494,9 +519,9 @@ class TestServer(Tmp):
         code, r = self.post('answer', {'id': 'e1-0000', 'resolution': 'FAIL'})   # the command fails (M34)
         self.assertEqual(code, 200)
         self.assertEqual((r['code'], r['err']), (1, 'msm: refused'))
-        code, r = self.post('session-start', {'user': 'alice'})            # PH5: not available yet
-        self.assertEqual(code, 501)
-        self.assertIn('not available yet', r['error'])
+        code, r = self.post('session-start', {'user': 'alice', 'message': 'm'})   # no allow_sessions
+        self.assertEqual(code, 403)
+        self.assertIn('--allow-sessions', r['error'])
         code, r = self.post('metrics', {})
         self.assertEqual(code, 501)
         self.assertEqual(self.post('status', {})[1]['code'], 0)
@@ -549,6 +574,138 @@ class TestServer(Tmp):
         self.assertFalse(h.authed({}))         # no token and not local: refused
         self.app.open_access = True
         self.assertTrue(h.authed({}))          # --no-token: served
+
+
+class TestOperatorSessions(TestServer):
+    """spec §4 (console): allow_sessions, the session actions (M83, M89, M66), the session
+    page's state and worktrees (M84, M85) and the dashboard's panel."""
+
+    def test_state_and_user(self):
+        row = lambda **k: {'session': dict({'status': 'active', 'alive': True}, **k)}
+        self.assertEqual(op_state(row()), 'running')
+        self.assertEqual(op_state(row(alive=False)), 'exited')
+        self.assertEqual(op_state(row(alive=None)), 'active')
+        self.assertEqual(op_state(row(status='done', alive=None)), 'done')
+        self.assertEqual(op_state(row(status='done'), [{'id': 'e'}]), 'escalated')
+        self.assertEqual(op_state({'session': None, 'commits': [{'sha': 'a'}]}, [{'id': 'e'}]), 'merged')
+        self.assertEqual(op_state({'session': None, 'commits': []}), 'removed')
+        self.assertEqual(op_user('operator-alice-ab12'), 'alice')
+        self.assertEqual(op_user('operator-al-ice-ab12'), 'al-ice')
+        self.assertIsNone(op_user('cycle1-worker1-x'))
+
+    def test_states_on_the_page(self):
+        self.start()
+        for name, state in op_sessions.STATES.items():
+            d = self.json('/api/basic/opsession?name=' + name)
+            self.assertEqual(d['state'], state, name)
+            self.assertIsNone(d['exit_code'])                    # no 10km tool gives it (backlog item)
+        run = self.json('/api/basic/opsession?name=' + op_sessions.RUN)
+        self.assertEqual((run['user'], run['kind'], run['label']), ('alice', 'one_shot', 'running'))
+        loop = run['worktrees']['repos'][0]
+        self.assertEqual((loop['branch'], loop['ahead'], loop['behind'], loop['files']),
+                         (op_sessions.RUN, 2, 1, [' M PLAN.md', '?? notes.txt']))
+        self.assertEqual(loop['diffstat']['rows'][0]['path'], 'GOALS.md')
+        self.assertEqual(self.json('/api/basic/opsession?name=' + op_sessions.DONE)['label'],
+                         'done, waiting for the Curator')
+        esc = self.json('/api/basic/opsession?name=' + op_sessions.ESC)
+        self.assertEqual([e['id'] for e in esc['escalations']], ['e9-0000'])
+        self.assertIn({'tool': 'issues.list', 'arguments': {'status': 'open', 'q': op_sessions.ESC, 'offset': 0,
+                                                            'limit': 50}}, self.calls('issues.list'))
+        merged = self.json('/api/basic/opsession?name=' + op_sessions.MERGED)
+        self.assertEqual(([c['subject'] for c in merged['commits']], merged['worktrees']),
+                         (['PLAN.md: phase 2'], None))                  # M85: commits once removed
+        self.assertIn('sessions.worktrees', [c['tool'] for c in self.calls()])
+        self.assertEqual(self.req('/api/basic/opsession?name=operator-nobody-zz')[0], 404)   # isError: unknown
+        self.assertEqual(self.json('/api/basic/worktrees?name=' + op_sessions.EXIT)['repos'][1]['files'],
+                         [' M src/app.py'])
+        self.assertEqual(self.req('/api/basic/worktrees?name=' + op_sessions.MERGED)[0], 404)   # isError
+
+    def test_dashboard_panel(self):
+        self.start()
+        rows = {r['name']: r for r in self.json('/api/basic/opsessions')['sessions']}
+        self.assertEqual(sorted(rows), sorted([op_sessions.RUN, op_sessions.EXIT, op_sessions.DONE, op_sessions.ESC,
+                                               op_sessions.NOAGENT]))                 # in loop.db
+        r = rows[op_sessions.RUN]
+        self.assertEqual((r['user'], r['kind'], r['state'], r['ahead'], r['uncommitted'], r['created_at']),
+                         ('alice', 'one_shot', 'running', 2, 2, '2024-03-01T10:00:00Z'))
+        self.assertEqual((rows[op_sessions.EXIT]['ahead'], rows[op_sessions.EXIT]['uncommitted']), (1, 1))
+        self.assertEqual(rows[op_sessions.ESC]['state'], 'escalated')
+        self.assertEqual(self.json('/api/mixed/opsessions'), {'sessions': []})
+
+    def test_launch_needs_allow_sessions(self):
+        body = {'user': 'alice', 'message': 'Fix the plan'}
+        self.start(allow=True)                                   # actions only
+        st = self.json('/api/basic/live')['actions']
+        self.assertTrue(st['enabled'])
+        self.assertEqual(st['sessions']['enabled'], False)
+        self.assertIn('--allow-sessions', st['sessions']['reason'])
+        code, r = self.post('session-start', body)
+        self.assertEqual(code, 403)
+        self.assertIn('--allow-sessions', r['error'])
+        self.assertEqual(self.calls('sessions.start_one_shot'), [])
+        for cmd, tool in (('session-stop', 'sessions.stop_agent'), ('session-cancel', 'sessions.cancel'),
+                          ('session-done', 'sessions.done')):              # work with allow_actions alone
+            code, r = self.post(cmd, {'name': op_sessions.RUN if cmd != 'session-done' else op_sessions.EXIT})
+            self.assertEqual((code, r['code']), (200, 0), cmd)
+            self.assertEqual(len(self.calls(tool)), 1, tool)
+        self.assertEqual(self.calls('sessions.stop_agent')[0]['arguments'], {'name': op_sessions.RUN})
+        self.assertEqual(self.calls('sessions.cancel')[0]['arguments'], {'name': op_sessions.RUN})
+        self.assertEqual(self.json('/api/basic/opsession?name=' + op_sessions.EXIT)['state'], 'done')
+
+    def test_launch_without_actions(self):
+        self.start(sessions=True)                                # allow_sessions needs allow_actions
+        st = self.json('/api/basic/live')['actions']
+        self.assertEqual((st['enabled'], st['sessions']['enabled']), (False, False))
+        self.assertIn('--allow-actions', st['sessions']['reason'])
+        self.assertEqual(self.post('session-start', {'user': 'alice', 'message': 'm'})[0], 403)
+        for cmd in ('session-stop', 'session-cancel', 'session-done'):
+            self.assertEqual(self.post(cmd, {'name': op_sessions.RUN})[0], 403, cmd)
+        self.assertEqual([c for c in self.calls() if c['tool'] in ('sessions.start_one_shot', 'sessions.stop_agent',
+                                                                   'sessions.cancel', 'sessions.done')], [])
+        self.assertFalse(os.path.exists(os.path.join(self.state, 'actions.jsonl')))
+
+    def test_read_only_refuses_sessions(self):
+        self.start(allow=True, sessions=True, read_only=True)
+        st = self.json('/api/basic/live')['actions']
+        self.assertEqual((st['enabled'], st['sessions']['enabled']), (False, False))
+        self.assertEqual(self.post('session-start', {'user': 'alice', 'message': 'm'})[0], 403)
+        self.assertEqual(self.post('session-cancel', {'name': op_sessions.RUN})[0], 403)
+        self.assertEqual(self.json('/api/basic/opsession?name=' + op_sessions.RUN)['state'], 'running')  # state stays
+
+    def test_launch_stop_cancel(self):
+        self.start(allow=True, sessions=True)
+        self.assertTrue(self.json('/api/basic/live')['actions']['sessions']['enabled'])
+        code, r = self.post('session-start', {'user': 'alice', 'message': 'Fix the plan\nthen mark done'})
+        self.assertEqual((code, r['code']), (200, 0))
+        name = r['out'].strip()                                  # M86: the session name alone on stdout
+        self.assertTrue(name.startswith('operator-alice-'), name)
+        self.assertEqual(self.calls('sessions.start_one_shot')[-1]['arguments'],
+                         {'user': 'alice', 'message': 'Fix the plan\nthen mark done'})
+        self.assertIn(name, [s['name'] for s in self.json('/api/basic/live')['sessions']])   # next refresh
+        self.assertEqual(self.json('/api/basic/opsession?name=' + name)['state'], 'running')
+        self.assertEqual(self.post('session-start', {'user': 'alice', 'message': ''})[0], 400)   # required
+        self.assertEqual(self.post('session-stop', {'name': name})[0], 200)
+        self.assertEqual(self.json('/api/basic/opsession?name=' + name)['state'], 'exited')
+        code, r = self.post('session-cancel', {'name': op_sessions.RUN})
+        self.assertEqual(code, 200)
+        self.assertIn(f'branch {op_sessions.RUN}', r['out'])               # M81: its branches
+        self.assertNotIn(op_sessions.RUN, [s['name'] for s in self.json('/api/basic/opsessions')['sessions']])
+        code, _ = self.post('session-cancel', {'name': name}, headers={'Origin': 'http://evil.example'})
+        self.assertEqual(code, 403)                              # another origin
+        with open(os.path.join(self.state, 'actions.jsonl')) as f:
+            log = [json.loads(l) for l in f]
+        self.assertEqual([l['argv'][:3] + l['argv'][3:4] for l in log],
+                         [['10km', 'session', 'start', 'alice'], ['10km', 'session', 'stop', name],
+                          ['10km', 'session', 'cancel', op_sessions.RUN]])
+        self.assertEqual(log[0]['argv'][4:], ['--detach', '--', 'Fix the plan\nthen mark done'])
+        self.assertEqual({l['operator'] for l in log}, {'tester'})
+
+    def test_missing_session_tool(self):
+        self.start(allow=True, sessions=True, extra=('--drop', 'sessions.start_one_shot'))
+        st = self.json('/api/basic/live')['actions']
+        self.assertTrue(st['enabled'])                           # other actions still work
+        self.assertIn('sessions.start_one_shot', st['sessions']['reason'])
+        self.assertEqual(self.post('session-start', {'user': 'alice', 'message': 'm'})[0], 403)
 
 
 if __name__ == '__main__':

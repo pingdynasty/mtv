@@ -1,7 +1,7 @@
 """mtv command line.
 
     mtv [LOOP_ROOT ...] [--config PATH] [--host H] [--port N]
-        [--tenkm DIR] [--allow-actions] [--read-only] [--operator NAME] [--no-token] [--open]
+        [--tenkm DIR] [--allow-actions] [--allow-sessions] [--read-only] [--operator NAME] [--no-token] [--open]
 
 Loop roots given here are added to those in the settings file. mtv serves each
 loop through the loop's own `10km mcp` (an MCP client per loop, started on
@@ -35,6 +35,8 @@ def main(argv=None):
     ap.add_argument('--port', type=int, help='port (default 8710)')
     ap.add_argument('--tenkm', help="override: serve local loops with this checkout's 10km mcp instead of each loop's central/loop")
     ap.add_argument('--allow-actions', action='store_true', default=None, help='enable buttons that change a loop')
+    ap.add_argument('--allow-sessions', action='store_true', default=None,
+                    help='also let the console start operator sessions and their agents (needs --allow-actions)')
     ap.add_argument('--read-only', action='store_true', default=None,
                     help="start every loop's MCP server with --read-only (no actions, even with --allow-actions)")
     ap.add_argument('--operator', help='name recorded with actions')
@@ -47,7 +49,8 @@ def main(argv=None):
     try:
         cfg = config.load(ns.config, ns.roots, {
             'host': ns.host, 'port': ns.port, 'tenkm': ns.tenkm,
-            'allow_actions': ns.allow_actions, 'read_only': ns.read_only, 'operator': ns.operator,
+            'allow_actions': ns.allow_actions, 'allow_sessions': ns.allow_sessions,
+            'read_only': ns.read_only, 'operator': ns.operator,
         })
     except config.ConfigError as e:
         sys.exit(f'mtv: {e}')
@@ -80,7 +83,9 @@ def main(argv=None):
     except OSError as e:
         sys.exit(f'mtv: can\'t listen on {cfg["host"]}:{cfg["port"]}: {e}')
     url = f'http://{"127.0.0.1" if cfg["host"] in ("0.0.0.0", "::") else cfg["host"]}:{cfg["port"]}/'
-    print(f'mtv {__version__}  {url}  ({"actions on" if st["enabled"] else st["reason"]})')
+    print(f'mtv {__version__}  {url}  ({"actions on" if st["enabled"] else st["reason"]})'
+          + (f'  (sessions: {"on" if st["sessions"]["enabled"] else st["sessions"]["reason"]})'
+             if st['enabled'] else ''))
     if ns.no_token:
         print('  no token (--no-token): anyone who can reach this port can use mtv'
               + (', including its actions' if st['enabled'] else ''))

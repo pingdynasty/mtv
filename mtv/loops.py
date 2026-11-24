@@ -24,10 +24,15 @@ from .client import Client, ClientError, Reconnector, Backoff, ToolError  # noqa
 # of them needs a 10km update (client.MissingToolsError).
 READ_TOOLS = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get',
               'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.log',
-              'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status', 'status.report')
-# The write tools mtv's actions call (M58-M66); absent with --read-only (M31).
+              'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
+              'status.report')
+# The write tools mtv's actions call (M58-M66, M83); absent with --read-only (M31).
 WRITE_TOOLS = ('issues.answer', 'issues.resolve', 'issues.create_backlog', 'loop.stop', 'loop.kill',
-               'loop.resume', 'loop.start', 'loop.dispatch', 'sessions.done')
+               'loop.resume', 'loop.start', 'loop.dispatch', 'sessions.done', 'sessions.stop_agent',
+               'sessions.cancel')
+# The write tools that start sessions or agents (M89), used only with allow_sessions (spec §4):
+# a server without them still serves every other action.
+SESSION_TOOLS = ('sessions.start_one_shot',)
 
 READ_TIMEOUT = 30.0
 # status.report and writes have the server's 120 s time-out (M33, M56); repos.status runs git.
@@ -109,7 +114,7 @@ class Loop:
         be used; client.ToolError when the tool returns isError."""
         c = self.client()
         if timeout is None:
-            timeout = WRITE_TIMEOUT if tool in WRITE_TOOLS else SLOW.get(tool, READ_TIMEOUT)
+            timeout = WRITE_TIMEOUT if tool in WRITE_TOOLS + SESSION_TOOLS else SLOW.get(tool, READ_TIMEOUT)
         try:
             return unwrap(tool, c.call(tool, arguments, timeout))
         except ToolError:
@@ -117,13 +122,17 @@ class Loop:
         except ClientError as e:
             raise LoopUnavailable(f'{tool}: {self._reason(e)}')
 
-    def missing_write_tools(self):
+    def missing_write_tools(self, tools=WRITE_TOOLS):
         """Write tools the running server lacks (all of them with --read-only); None when
         no server is running."""
         c = self.reconnector.current
         if c is None or not c.alive:
             return None
-        return [t for t in WRITE_TOOLS if t not in c.tools]
+        return [t for t in tools if t not in c.tools]
+
+    def missing_session_tools(self):
+        """SESSION_TOOLS the running server lacks; None when no server is running."""
+        return self.missing_write_tools(SESSION_TOOLS)
 
     def close(self):
         self.reconnector.close()

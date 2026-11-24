@@ -12,6 +12,7 @@ Command-line loop roots are added to the file's loops. Example:
       "host": "127.0.0.1",
       "port": 8710,
       "allow_actions": false,
+      "allow_sessions": false,
       "read_only": false,
       "operator": "alice",
       "token_env": "MTV_TOKEN"
@@ -22,6 +23,8 @@ mcp` (10km reads the loop's host.env itself). "tenkm" is optional: set it to ser
 loop from one 10km checkout instead (`<tenkm>/bin/10km mcp` with LOOP_ROOT=<root>).
 "read_only" starts every loop's server with --read-only (no write tools), as does leaving
 "allow_actions" off.
+"allow_sessions" (needs "allow_actions") lets the console start operator sessions and
+their agents (spec §4); without it, actions can still stop, cancel and mark them done.
 """
 import json
 import os
@@ -33,6 +36,7 @@ DEFAULTS = {
     'host': '127.0.0.1',
     'port': 8710,
     'allow_actions': False,
+    'allow_sessions': False,
     'read_only': False,
     'operator': '',
     'token_env': 'MTV_TOKEN',

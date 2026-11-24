@@ -9,8 +9,13 @@ to an action log in mtv's state directory (`actions.jsonl`, the fields of mtv
 0.1: at, loop, root, operator, argv, code, secs, err), `argv` being the command
 the tool runs.
 
-Actions mtv 0.1 had that no tool serves yet (`doctor`, `metrics`, `stop`, and
-`session-start`, whose one-shot form is sessions.start_one_shot, PH5) answer
+Operator sessions (spec §4): `session-start` is sessions.start_one_shot(user,
+message) (M89), the message required (the console has no session without an
+agent); `session-stop` and `session-cancel` are sessions.stop_agent and
+sessions.cancel (M83). An action that starts a session or an agent, or types into
+one, `drives` it: the server also needs allow_sessions for it (spec §4).
+
+Actions mtv 0.1 had that no tool serves yet (`doctor`, `metrics`, `stop`) answer
 "not available".
 """
 import json
@@ -29,20 +34,26 @@ NOT_AVAILABLE = {
     'doctor': "the loop's MCP server has no tool for 10km doctor; run it in a shell",
     'metrics': "the loop's MCP server has no tool for 10km metrics; run it in a shell",
     'stop': "the loop's MCP server has no tool for 10km stop; use stop or kill (10km pause)",
-    'session-start': 'not available yet: operator sessions from the console come with '
-                     "sessions.start_one_shot (10km session start <user> --detach); start one "
-                     'in a shell meanwhile',
+}
+
+
+# Session commands that take a session name: name -> (tool, `10km session` verb).
+SESSION_COMMANDS = {
+    'session-done': ('sessions.done', 'done'),            # M66
+    'session-stop': ('sessions.stop_agent', 'stop'),      # M83
+    'session-cancel': ('sessions.cancel', 'cancel'),      # M83
 }
 
 
 class Action:
     """One action: the tool, its arguments, the command it runs (for the page and the
-    log) and whether it writes."""
-    __slots__ = ('cmd', 'tool', 'arguments', 'argv', 'writes', 'unavailable')
+    log), whether it writes, and whether it drives a session (starts a session or an
+    agent, or types into one: needs allow_sessions too)."""
+    __slots__ = ('cmd', 'tool', 'arguments', 'argv', 'writes', 'unavailable', 'drives')
 
-    def __init__(self, cmd, tool, arguments, argv, writes=True, unavailable=None):
+    def __init__(self, cmd, tool, arguments, argv, writes=True, unavailable=None, drives=False):
         self.cmd, self.tool, self.arguments, self.argv = cmd, tool, arguments, argv
-        self.writes, self.unavailable = writes, unavailable
+        self.writes, self.unavailable, self.drives = writes, unavailable, drives
 
     def __repr__(self):
         return f'Action({self.cmd!r}, {self.tool!r}, {self.arguments!r})'
@@ -78,15 +89,17 @@ def build(cmd, p):
                       unavailable=NOT_AVAILABLE[cmd])
     if cmd == 'dispatch':
         return Action(cmd, 'loop.dispatch', {}, ['10km', 'dispatch'])
-    if cmd == 'session-done':                           # M66
+    if cmd in SESSION_COMMANDS:                         # M66, M83
         if not s('name'):
             return None
-        return Action(cmd, 'sessions.done', {'name': s('name')}, ['10km', 'session', 'done', s('name')])
-    if cmd == 'session-start':
-        if not s('user'):
+        tool, verb = SESSION_COMMANDS[cmd]
+        return Action(cmd, tool, {'name': s('name')}, ['10km', 'session', verb, s('name')])
+    if cmd == 'session-start':                          # M89; spec §4: no session without an agent
+        user, message = s('user').strip(), s('message')
+        if not user or not message.strip():
             return None
-        return Action(cmd, None, {}, ['10km', 'session', 'start', s('user')],
-                      unavailable=NOT_AVAILABLE[cmd])
+        return Action(cmd, 'sessions.start_one_shot', {'user': user, 'message': message},
+                      ['10km', 'session', 'start', user, '--detach', '--', message], drives=True)
     if cmd in ('answer', 'resolve'):                    # M58, M59, M60, M62
         if not s('id') or not s('resolution').strip():
             return None
