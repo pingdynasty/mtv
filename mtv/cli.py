@@ -60,14 +60,15 @@ def main(argv=None):
 
     loops = from_config(cfg)
     for l in loops:
+        where = (' '.join(l.exec_prefix) + ': ' if l.exec_prefix else '') + l.root
         try:
             v, ok, missing = l.call('loop.schema')
             note = '' if ok else f'  (schema version {v} not supported by its 10km)'
             if missing:
                 note += f'  missing: {missing}'
-            print(f'  {l.id:<20} {l.root}{note}')
+            print(f'  {l.id:<20} {where}{note}')
         except (LoopUnavailable, ToolError) as e:
-            print(f'  {l.id:<20} {l.root}  UNAVAILABLE: {e}')
+            print(f'  {l.id:<20} {where}  UNAVAILABLE: {e}')
 
     local_only = cfg['host'] in ('127.0.0.1', '::1', 'localhost')
     env_token = os.environ.get(cfg['token_env']) or None

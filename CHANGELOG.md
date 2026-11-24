@@ -22,8 +22,8 @@
 - Removed: `mtv/data.py` (mtv reads no loop files) and the subprocess runner with its `host.env`
   sourcing. Actions are write-tool calls; the action log (`actions.jsonl`) keeps 0.1's fields.
   10km appends the operator's name to answers. Starting an operator session from the page
-  (0.1's no-agent launch) is gone until one-shot sessions arrive; `10km doctor` and
-  `10km metrics` from the page answer "not available".
+  (0.1's no-agent launch) is gone until one-shot sessions arrive; `10km doctor` from the page
+  answers "not available".
 - `--read-only` (`read_only`): start every loop's server with `--read-only`. Servers also start
   read-only while actions are off.
 - Operator sessions from the console (spec §4, task A): `--allow-sessions` (`allow_sessions`,
@@ -52,6 +52,15 @@
   action log records a terminal opened (first keystroke or take-over) and by whom, never the
   keystrokes. An interactive session's exit code comes from `sessions.terminal_read`. Static
   files are served with fixed content types for `.js` and `.css`.
+- Container loops: a loop's settings may have `exec`, a command prefix such as
+  `["docker", "exec", "-i", "beta"]`; mtv then runs `<exec...> <root>/central/loop/bin/10km mcp
+  [--read-only]`, `root` being the loop as the exec command sees it (used as written, not
+  checked on the host). `tenkm` doesn't apply to such loops; two loops are the same only when
+  both `exec` and `root` match. Restarts and "needs a 10km update" work through the prefix,
+  whose merge commands and last error the message gives. The settings page and mtv's startup
+  lines show the prefix.
+- *Run 10km metrics* buttons call `metrics.report(cycle?)` (10km's M109) instead of answering
+  "not available"; it is a read, so it works with actions off and on a `--read-only` server.
 
 ## 0.1.0 (2026-11-23)
 
