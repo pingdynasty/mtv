@@ -1,0 +1,43 @@
+{
+  "curated_at": null,
+  "curator_session": null,
+  "headline": "DEL12: real work",
+  "id": 12,
+  "planned_at": "2026-11-22T08:00:00Z",
+  "planner_session": "cycle12-planner-k",
+  "report": null,
+  "status": "open",
+  "tasks": [
+    {
+      "branch": "b",
+      "created_at": "2026-11-22T08:05:00Z",
+      "curated_at": null,
+      "cycle": 12,
+      "done_at": null,
+      "id": "r-12",
+      "seq": 1,
+      "session": "cycle12-worker1-k",
+      "shortname": "real",
+      "started_at": "2026-11-22T08:06:00Z",
+      "status": "active"
+    }
+  ],
+  "usage": [
+    {
+      "cache_creation_input_tokens": null,
+      "cache_read_input_tokens": null,
+      "credits": null,
+      "cycle": 12,
+      "duration_ms": null,
+      "harness": "kiro-cli",
+      "input_tokens": null,
+      "num_turns": null,
+      "output_tokens": null,
+      "recorded_at": "2026-11-22T08:30:00Z",
+      "role": "worker",
+      "session": "cycle12-worker1-k",
+      "t": 1795336200.0,
+      "total_cost_usd": null
+    }
+  ]
+}

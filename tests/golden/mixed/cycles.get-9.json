@@ -1,0 +1,26 @@
+{
+  "curated_at": "2026-10-19T10:00:00Z",
+  "curator_session": null,
+  "headline": "Imported from project history: w9",
+  "id": 9,
+  "planned_at": "2026-10-19T10:00:00Z",
+  "planner_session": null,
+  "report": null,
+  "status": "closed",
+  "tasks": [
+    {
+      "branch": "main",
+      "created_at": "2026-10-19T10:00:00Z",
+      "curated_at": null,
+      "cycle": 9,
+      "done_at": null,
+      "id": "imp-9",
+      "seq": 1,
+      "session": null,
+      "shortname": "w9",
+      "started_at": null,
+      "status": "accepted"
+    }
+  ],
+  "usage": []
+}

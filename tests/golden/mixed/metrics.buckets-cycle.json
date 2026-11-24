@@ -1,0 +1,128 @@
+{
+  "buckets": [
+    {
+      "accepted": 1,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 1,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 1,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 1,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 1,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 1,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 1,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 1,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 1,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 1,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 1.58,
+      "credits": 35.5,
+      "failed": 0,
+      "progress": 1
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 1
+    }
+  ],
+  "by": "cycle",
+  "credits": 35.5,
+  "keys": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+  ],
+  "roles": [
+    [
+      "planner",
+      1.0,
+      0
+    ],
+    [
+      "curator",
+      0.58,
+      0
+    ],
+    [
+      "auditor",
+      0.3,
+      0
+    ],
+    [
+      "worker",
+      0,
+      35.5
+    ]
+  ],
+  "sessions": 5,
+  "total": 1.88
+}

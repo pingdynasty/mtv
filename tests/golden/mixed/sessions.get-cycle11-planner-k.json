@@ -1,0 +1,23 @@
+{
+  "name": "cycle11-planner-k",
+  "session": null,
+  "task": null,
+  "usage": [
+    {
+      "cache_creation_input_tokens": null,
+      "cache_read_input_tokens": null,
+      "credits": null,
+      "cycle": 11,
+      "duration_ms": null,
+      "harness": "claude",
+      "input_tokens": null,
+      "num_turns": null,
+      "output_tokens": null,
+      "recorded_at": "2026-11-21T08:04:00Z",
+      "role": "planner",
+      "session": "cycle11-planner-k",
+      "t": 1795248240.0,
+      "total_cost_usd": 1.0
+    }
+  ]
+}

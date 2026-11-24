@@ -1,0 +1,23 @@
+{
+  "name": "cycle11-curator-k",
+  "session": null,
+  "task": null,
+  "usage": [
+    {
+      "cache_creation_input_tokens": null,
+      "cache_read_input_tokens": null,
+      "credits": null,
+      "cycle": 11,
+      "duration_ms": 43000,
+      "harness": "unknown",
+      "input_tokens": null,
+      "num_turns": null,
+      "output_tokens": null,
+      "recorded_at": "2026-11-21T09:30:00Z",
+      "role": "curator",
+      "session": "cycle11-curator-k",
+      "t": 1795253400.0,
+      "total_cost_usd": 0.58
+    }
+  ]
+}

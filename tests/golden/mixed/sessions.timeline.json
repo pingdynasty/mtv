@@ -1,0 +1,53 @@
+{
+  "from": 0.0,
+  "rows": [
+    {
+      "active": false,
+      "cycle": null,
+      "e": 1795244400.0,
+      "harness": "claude",
+      "n": "auditor1-x",
+      "role": "auditor",
+      "s": 1795244400.0
+    },
+    {
+      "active": false,
+      "cycle": 11,
+      "e": 1795248240.0,
+      "harness": "claude",
+      "n": "cycle11-planner-k",
+      "role": "planner",
+      "s": 1795248240.0
+    },
+    {
+      "active": false,
+      "cycle": 11,
+      "e": 1795251600.0,
+      "harness": "kiro-cli",
+      "n": "cycle11-worker1-k",
+      "role": "worker",
+      "s": 1795249800.0
+    },
+    {
+      "active": false,
+      "cycle": 11,
+      "e": 1795253400.0,
+      "harness": "unknown",
+      "n": "cycle11-curator-k",
+      "role": "curator",
+      "s": 1795253357.0
+    },
+    {
+      "active": true,
+      "cycle": 12,
+      "e": "<now>",
+      "harness": "kiro-cli",
+      "n": "cycle12-worker1-k",
+      "role": "worker",
+      "s": 1795334760.0
+    }
+  ],
+  "start": 1791712800.0,
+  "to": "<now>",
+  "total": 5
+}

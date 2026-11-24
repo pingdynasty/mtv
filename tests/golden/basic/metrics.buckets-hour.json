@@ -1,0 +1,422 @@
+{
+  "buckets": [
+    {
+      "accepted": 0,
+      "cost": 0.5,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 7.5,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 2,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.5,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 7.5,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 1,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 1,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.5,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 1
+    },
+    {
+      "accepted": 1,
+      "cost": 7.5,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    }
+  ],
+  "by": "hour",
+  "credits": 0,
+  "keys": [
+    1794992400,
+    1794996000,
+    1794999600,
+    1795003200,
+    1795006800,
+    1795010400,
+    1795014000,
+    1795017600,
+    1795021200,
+    1795024800,
+    1795028400,
+    1795032000,
+    1795035600,
+    1795039200,
+    1795042800,
+    1795046400,
+    1795050000,
+    1795053600,
+    1795057200,
+    1795060800,
+    1795064400,
+    1795068000,
+    1795071600,
+    1795075200,
+    1795078800,
+    1795082400,
+    1795086000,
+    1795089600,
+    1795093200,
+    1795096800,
+    1795100400,
+    1795104000,
+    1795107600,
+    1795111200,
+    1795114800,
+    1795118400,
+    1795122000,
+    1795125600,
+    1795129200,
+    1795132800,
+    1795136400,
+    1795140000,
+    1795143600,
+    1795147200,
+    1795150800,
+    1795154400,
+    1795158000,
+    1795161600,
+    1795165200,
+    1795168800
+  ],
+  "roles": [
+    [
+      "worker",
+      22.5,
+      0
+    ],
+    [
+      "planner",
+      1.5,
+      0
+    ]
+  ],
+  "sessions": 9,
+  "total": 24.0
+}

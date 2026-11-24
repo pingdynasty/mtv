@@ -1,0 +1,15 @@
+{
+  "branch": "main",
+  "created_at": "2026-10-17T10:00:00Z",
+  "curated_at": null,
+  "cycle": 7,
+  "done_at": null,
+  "id": "imp-7",
+  "instructions": "imported",
+  "report": "ok",
+  "seq": 1,
+  "session": null,
+  "shortname": "w7",
+  "started_at": null,
+  "status": "accepted"
+}

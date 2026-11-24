@@ -1,0 +1,23 @@
+{
+  "name": "auditor1-x",
+  "session": null,
+  "task": null,
+  "usage": [
+    {
+      "cache_creation_input_tokens": null,
+      "cache_read_input_tokens": null,
+      "credits": null,
+      "cycle": null,
+      "duration_ms": null,
+      "harness": "claude",
+      "input_tokens": null,
+      "num_turns": null,
+      "output_tokens": null,
+      "recorded_at": "2026-11-21T07:00:00Z",
+      "role": "auditor",
+      "session": "auditor1-x",
+      "t": 1795244400.0,
+      "total_cost_usd": 0.3
+    }
+  ]
+}

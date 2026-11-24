@@ -1,0 +1,35 @@
+{
+  "name": "cycle11-worker1-k",
+  "session": null,
+  "task": {
+    "branch": "b",
+    "created_at": "2026-11-21T08:05:00Z",
+    "curated_at": null,
+    "cycle": 11,
+    "done_at": "2026-11-21T09:00:00Z",
+    "id": "r-11",
+    "seq": 1,
+    "session": "cycle11-worker1-k",
+    "shortname": "real",
+    "started_at": "2026-11-21T08:06:00Z",
+    "status": "done"
+  },
+  "usage": [
+    {
+      "cache_creation_input_tokens": null,
+      "cache_read_input_tokens": null,
+      "credits": 35.5,
+      "cycle": 11,
+      "duration_ms": 1800000,
+      "harness": "kiro-cli",
+      "input_tokens": null,
+      "num_turns": null,
+      "output_tokens": null,
+      "recorded_at": "2026-11-21T09:00:00Z",
+      "role": "worker",
+      "session": "cycle11-worker1-k",
+      "t": 1795251600.0,
+      "total_cost_usd": null
+    }
+  ]
+}
