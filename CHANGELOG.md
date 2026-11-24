@@ -41,8 +41,8 @@ shapes. Needs loops on a 10km that has `10km mcp`.
   `/api/<loop>/opsessions`.
 - Interactive operator sessions (spec §4, task B): the launch page's *interactive* choice
   starts one (`sessions.start_interactive`) and opens its page, which shows the agent's
-  terminal: xterm.js when `mtv/static/vendor/xterm.js` and `xterm.css` are there (see the
-  README), else read-only plain text. The page replays the last 1 MB of terminal.log, polls
+  terminal: the bundled xterm.js (below), else read-only plain text. The page replays the last
+  1 MB of terminal.log, polls
   from its offset (250 ms while visible and busy, backing off), sends keystrokes and its size,
   and on exit shows the exit code and *restart agent* (`sessions.restart_interactive`). One tab
   types at a time, holding a writer lease from mtv's server; other tabs are read-only with
@@ -57,6 +57,13 @@ shapes. Needs loops on a 10km that has `10km mcp`.
   a golden file with content.
 - `scripts/isolated <command>`: runs a command (such as `make test`) cut off from any live 10km
   loop, with its tests in `make test`.
+- xterm.js 6.0.0 and its fit addon 0.11.0 are bundled in `mtv/static/vendor/` (MIT; licences
+  and `XTERM-NOTICE`, with each file's sha256, next to them), so interactive sessions' terminals
+  take input out of the box. The page fits the terminal to its box with the addon and sends the
+  fitted size; plain text remains the fallback when the files are missing.
+- Session page: the exit code is `sessions.get`'s (10km's M110) for one-shot and interactive
+  sessions ("agent exited 3", also on the dashboard's panel); a cancelled session (M111) has
+  its own state, with when, by whom and each kept branch with its last commit, and no buttons.
 - A test that the README's Settings table lists every setting `config.py` accepts, and that the
   README's relative links resolve.
 
@@ -82,14 +89,6 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 - The subprocess runner in `actions.py`, with its `host.env` sourcing: 10km reads `host.env`.
 - 0.1's launch of an operator session without an agent: the console has no session without
   one. `10km doctor` from the page answers "not available" (no tool yet).
-
-- xterm.js 6.0.0 and its fit addon 0.11.0 are bundled in `mtv/static/vendor/` (MIT; licences
-  and `XTERM-NOTICE`, with each file's sha256, next to them), so interactive sessions' terminals
-  take input out of the box. The page fits the terminal to its box with the addon and sends the
-  fitted size; plain text remains the fallback when the files are missing.
-- Session page: the exit code is `sessions.get`'s (10km's M110) for one-shot and interactive
-  sessions ("agent exited 3", also on the dashboard's panel); a cancelled session (M111) has
-  its own state, with when, by whom and each kept branch with its last commit, and no buttons.
 
 ## 0.1.0 (2026-11-23)
 

@@ -151,8 +151,9 @@ An operator session is a session with a worktree of every repo on its own branch
   `10km session start <user> --detach -- <instructions>` (the tool `sessions.start_one_shot`),
   and opens the new session's page. The agent runs unattended in the background, with its
   harness's permission checks off, as the loop's agents do; closing the browser doesn't stop it.
-- **Session page**: its state (running; agent exited; done, waiting for the Curator; merged,
-  with its commits on main; escalated, when an open issue names it), and per repo its branch,
+- **Session page**: its state (running; agent exited, with its exit code; done, waiting for the
+  Curator; merged, with its commits on main; escalated, when an open issue names it; cancelled,
+  with when, by whom and each kept branch with its last commit, and no buttons), and per repo its branch,
   commits ahead and behind, uncommitted files and diffstat (`sessions.worktrees`); agent.log,
   refreshed while the agent runs. With actions on: *stop agent* (`10km session stop`),
   *mark done* (`10km session done`) and *cancel session* (`10km session cancel`: the work
@@ -184,9 +185,9 @@ An operator session is a session with a worktree of every repo on its own branch
   text (escape sequences stripped), read-only, with a note saying so.
 
 With actions off, or `--read-only`, the console shows sessions' state, worktrees and terminal
-output only: no launch, no buttons and no typing. An interactive session's exit code comes
-from `sessions.terminal_read`; 10km's tools don't report a one-shot agent's exit code yet, so
-its page says "agent exited" without one.
+output only: no launch, no buttons and no typing. A session's exit code, one-shot or
+interactive, comes from `sessions.get`'s `exit_code` (10km's M110; a 10km older than that gives
+an interactive session's from `sessions.terminal_read` and a one-shot's not at all).
 
 What is logged for sessions: launches, interactive starts, restarts, *stop agent*, *mark done*
 and *cancel session*, like other actions; for a terminal, that it was opened for typing (at the
@@ -301,7 +302,6 @@ Layout:
 ## Roadmap
 
 - `10km doctor` and 0.1's `10km stop` from the page, once 10km has tools for them.
-- A one-shot agent's exit code on its session page, once 10km's tools report it.
 - Manual operator sessions (without an agent) under `allow_sessions`.
 
 ## License
@@ -309,5 +309,5 @@ Layout:
 mtv is MIT licensed: see LICENSE. It bundles, in `mtv/static/vendor/`, each with its licence:
 
 - Apache ECharts (`echarts.min.js`), Apache-2.0: see `ECHARTS-LICENSE` and `ECHARTS-NOTICE`.
-- xterm.js and its fit add-on (`@xterm/addon-fit`), both MIT, for the terminal: see their
-  licence files next to them (`XTERM-LICENSE` for xterm.js).
+- xterm.js 6.0.0 and its fit add-on (`@xterm/addon-fit` 0.11.0), both MIT, for the terminal:
+  see `XTERM-LICENSE`, `ADDON-FIT-LICENSE` and `XTERM-NOTICE` (versions and sha256).
