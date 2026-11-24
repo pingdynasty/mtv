@@ -4,8 +4,10 @@ servers (tests/fake_loop_server.py, answering from tests/golden/). Standard libr
     python3 -m unittest discover -s tests
 """
 import base64
+import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -16,6 +18,7 @@ import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, '..'))
 sys.path.insert(0, HERE)
 
@@ -802,6 +805,8 @@ class TestOperatorSessions(TestServer):
         self.assertEqual(op_state(row(status='done'), [{'id': 'e'}]), 'escalated')
         self.assertEqual(op_state({'session': None, 'commits': [{'sha': 'a'}]}, [{'id': 'e'}]), 'merged')
         self.assertEqual(op_state({'session': None, 'commits': []}), 'removed')
+        self.assertEqual(op_state({'session': None, 'commits': [{'sha': 'a'}], 'cancelled': True}), 'cancelled')  # M111
+        self.assertEqual(op_state({'session': None, 'commits': [], 'cancelled': False}), 'removed')
         self.assertEqual(op_user('operator-alice-ab12'), 'alice')
         self.assertEqual(op_user('operator-al-ice-ab12'), 'al-ice')
         self.assertIsNone(op_user('cycle1-worker1-x'))
@@ -811,7 +816,8 @@ class TestOperatorSessions(TestServer):
         for name, state in op_sessions.STATES.items():
             d = self.json('/api/basic/opsession?name=' + name)
             self.assertEqual(d['state'], state, name)
-            self.assertEqual(d['exit_code'], 1 if name == op_sessions.TERMX else None, name)   # M97's code
+            self.assertEqual(d['exit_code'], op_sessions.EXIT_CODES.get(name), name)          # M110
+            self.assertEqual(d['cancelled'], name == op_sessions.CANC, name)
         run = self.json('/api/basic/opsession?name=' + op_sessions.RUN)
         self.assertEqual((run['user'], run['kind'], run['label']), ('alice', 'one_shot', 'running'))
         loop = run['worktrees']['repos'][0]
@@ -833,16 +839,52 @@ class TestOperatorSessions(TestServer):
                          [' M src/app.py'])
         self.assertEqual(self.req('/api/basic/worktrees?name=' + op_sessions.MERGED)[0], 404)   # isError
 
+    def test_exit_codes_and_cancelled(self):
+        """M110: the exit code is sessions.get's for one-shot and interactive sessions alike;
+        M111: a cancelled session is its own state, with its kept branches, never merged."""
+        self.start()
+        fail = self.json('/api/basic/opsession?name=' + op_sessions.FAIL)
+        self.assertEqual((fail['state'], fail['label'], fail['exit_code'], fail['alive']),
+                         ('exited', 'agent exited 3', 3, False))
+        self.assertEqual(self.json('/api/basic/opsession?name=' + op_sessions.EXIT)['label'], 'agent exited 0')
+        self.assertEqual(self.json('/api/basic/opsession?name=' + op_sessions.RUN)['label'], 'running')
+        c = self.json('/api/basic/opsession?name=' + op_sessions.CANC)
+        self.assertEqual((c['state'], c['label'], c['status'], c['user'], c['cancelled_at'], c['exit_code']),
+                         ('cancelled', 'cancelled', 'cancelled', 'alice', '2024-03-01T11:30:00Z', 143))
+        self.assertEqual(c['branches'], op_sessions.CANC_BRANCHES)
+        self.assertEqual((c['worktrees'], c['escalations'], c['alive']), (None, [], None))
+        self.assertNotIn('sessions.terminal_read', [x['tool'] for x in self.calls()])   # sessions.get's code only
+        merged = self.json('/api/basic/opsession?name=' + op_sessions.MERGED)
+        self.assertEqual((merged['cancelled'], merged['cancelled_at'], merged['branches']), (False, None, []))
+
+    def test_exit_code_before_m110(self):
+        """A 10km older than M110: an interactive session's code is terminal_read's (M97)."""
+        self.start()
+        with open(self.sessions) as f:
+            d = json.load(f)
+        for n in (op_sessions.TERMX, op_sessions.FAIL):
+            d['sessions'][n]['pre_m110'] = True
+        with open(self.sessions, 'w') as f:
+            json.dump(d, f)
+        x = self.json('/api/basic/opsession?name=' + op_sessions.TERMX)
+        self.assertEqual((x['state'], x['exit_code'], x['label']), ('exited', 1, 'agent exited 1'))
+        self.assertIn({'tool': 'sessions.terminal_read', 'arguments': {'name': op_sessions.TERMX, 'offset': 0,
+                                                                        'max_bytes': 0}}, self.calls())
+        f = self.json('/api/basic/opsession?name=' + op_sessions.FAIL)
+        self.assertEqual((f['state'], f['exit_code'], f['label']), ('exited', None, 'agent exited'))
+
     def test_dashboard_panel(self):
         self.start()
         rows = {r['name']: r for r in self.json('/api/basic/opsessions')['sessions']}
         self.assertEqual(sorted(rows), sorted([op_sessions.RUN, op_sessions.EXIT, op_sessions.DONE, op_sessions.ESC,
-                                               op_sessions.NOAGENT, op_sessions.TERM, op_sessions.TERMX]))  # in loop.db
+                                               op_sessions.NOAGENT, op_sessions.TERM, op_sessions.TERMX,
+                                               op_sessions.FAIL]))  # in loop.db
         r = rows[op_sessions.RUN]
         self.assertEqual((r['user'], r['kind'], r['state'], r['ahead'], r['uncommitted'], r['created_at']),
                          ('alice', 'one_shot', 'running', 2, 2, '2024-03-01T10:00:00Z'))
         self.assertEqual((rows[op_sessions.EXIT]['ahead'], rows[op_sessions.EXIT]['uncommitted']), (1, 1))
         self.assertEqual(rows[op_sessions.ESC]['state'], 'escalated')
+        self.assertEqual((rows[op_sessions.FAIL]['label'], rows[op_sessions.FAIL]['exit_code']), ('agent exited 3', 3))
         self.assertEqual(self.json('/api/mixed/opsessions'), {'sessions': []})
 
     def test_launch_needs_allow_sessions(self):
@@ -898,10 +940,14 @@ class TestOperatorSessions(TestServer):
         self.assertEqual(self.json('/api/basic/opsession?name=' + name)['state'], 'running')
         self.assertEqual(self.post('session-start', {'user': 'alice', 'message': ''})[0], 400)   # required
         self.assertEqual(self.post('session-stop', {'name': name})[0], 200)
-        self.assertEqual(self.json('/api/basic/opsession?name=' + name)['state'], 'exited')
+        d = self.json('/api/basic/opsession?name=' + name)
+        self.assertEqual((d['state'], d['exit_code'], d['label']), ('exited', 143, 'agent exited 143'))   # M110
         code, r = self.post('session-cancel', {'name': op_sessions.RUN})
         self.assertEqual(code, 200)
         self.assertIn(f'branch {op_sessions.RUN}', r['out'])               # M81: its branches
+        d = self.json('/api/basic/opsession?name=' + op_sessions.RUN)
+        self.assertEqual((d['state'], d['exit_code'], [b['repo'] for b in d['branches']]),
+                         ('cancelled', 143, ['loop', 'project']))           # M111
         self.assertNotIn(op_sessions.RUN, [s['name'] for s in self.json('/api/basic/opsessions')['sessions']])
         code, _ = self.post('session-cancel', {'name': name}, headers={'Origin': 'http://evil.example'})
         self.assertEqual(code, 403)                              # another origin
@@ -961,9 +1007,7 @@ class TestTerminal(TestServer):
         x = self.json(f'/api/basic/terminal?name={op_sessions.TERMX}')
         self.assertEqual((x['alive'], x['code']), (False, 1))
         d = self.json('/api/basic/opsession?name=' + op_sessions.TERMX)
-        self.assertEqual((d['state'], d['exit_code'], d['alive']), ('exited', 1, False))
-        self.assertIn({'tool': 'sessions.terminal_read', 'arguments': {'name': op_sessions.TERMX, 'offset': 0,
-                                                                        'max_bytes': 0}}, self.calls())
+        self.assertEqual((d['state'], d['exit_code'], d['alive']), ('exited', 1, False))   # M110: sessions.get's
 
     def test_replay_last_mb(self):
         self.start()
@@ -1104,27 +1148,89 @@ class TestTerminal(TestServer):
         self.assertEqual(self.lease()[0], 403)
 
     def test_vendor_files_served(self):
-        """xterm.js and its stylesheet, once dropped into static/vendor/, with their types."""
+        """The bundled xterm.js, its stylesheet and fit addon, with their licences and NOTICE,
+        each served with its content type; the page is told both are present."""
+        from mtv import server
+        self.start()
+        t = self.json('/api/loops')['actions']['terminal']
+        self.assertEqual((t['xterm'], t['fit']), (True, True))
+        for f, ctype in (('xterm.js', 'text/javascript'), ('xterm.css', 'text/css'), ('addon-fit.js', 'text/javascript'),
+                         ('XTERM-LICENSE', 'text/plain'), ('ADDON-FIT-LICENSE', 'text/plain'),
+                         ('XTERM-NOTICE', 'text/plain')):
+            code, h, body = self.req('/static/vendor/' + f)
+            self.assertEqual((code, h['Content-Type'].split(';')[0]), (200, ctype), f)
+            with open(os.path.join(server.STATIC, 'vendor', f), 'rb') as fh:
+                self.assertEqual(body, fh.read(), f)
+        self.assertEqual(self.req('/static/vendor/../../calls.jsonl')[0], 404)
+
+    def test_vendor_files_missing(self):
+        """Without the files the page is told so, and shows the terminal as plain text."""
         from mtv import server
         static = os.path.join(self.tmp, 'static')
         os.makedirs(os.path.join(static, 'vendor'))
         shutil.copy(os.path.join(server.STATIC, 'index.html'), static)
-        for f, body in (('xterm.js', 'window.Terminal=function(){}'), ('xterm.css', '.xterm{}'),
-                        ('XTERM-LICENSE', 'MIT')):
-            with open(os.path.join(static, 'vendor', f), 'w') as fh:
-                fh.write(body)
         self.start()
-        bundled = all(os.path.isfile(os.path.join(server.STATIC, 'vendor', f)) for f in ('xterm.js', 'xterm.css'))
-        self.assertEqual(self.json('/api/loops')['actions']['terminal']['xterm'], bundled)
         old, server.STATIC = server.STATIC, static
         try:
-            for f, ctype in (('xterm.js', 'text/javascript'), ('xterm.css', 'text/css'), ('XTERM-LICENSE', 'text/plain')):
-                code, h, _ = self.req('/static/vendor/' + f)
-                self.assertEqual((code, h['Content-Type'].split(';')[0]), (200, ctype), f)
-            self.assertTrue(self.json('/api/loops')['actions']['terminal']['xterm'])
-            self.assertEqual(self.req('/static/vendor/../../calls.jsonl')[0], 404)
+            t = self.json('/api/loops')['actions']['terminal']
+            self.assertEqual((t['xterm'], t['fit']), (False, False))
+            self.assertEqual(self.req('/static/vendor/xterm.js')[0], 404)
+            with open(os.path.join(static, 'vendor', 'xterm.js'), 'w') as fh:
+                fh.write('window.Terminal=function(){}')
+            with open(os.path.join(static, 'vendor', 'xterm.css'), 'w') as fh:
+                fh.write('.xterm{}')
+            t = self.json('/api/loops')['actions']['terminal']
+            self.assertEqual((t['xterm'], t['fit']), (True, False))   # xterm.js without the fit addon
         finally:
             server.STATIC = old
+
+
+class TestVendor(unittest.TestCase):
+    """xterm.js 6.0.0 and @xterm/addon-fit 0.11.0, vendored in mtv/static/vendor/ as ECharts is:
+    each file with its licence next to it, and XTERM-NOTICE giving packages, versions and sha256."""
+    VENDOR = os.path.join(ROOT, 'mtv', 'static', 'vendor')
+    FILES = {'xterm.js': ('@xterm/xterm', '6.0.0'), 'xterm.css': ('@xterm/xterm', '6.0.0'),
+             'XTERM-LICENSE': ('@xterm/xterm', '6.0.0'), 'addon-fit.js': ('@xterm/addon-fit', '0.11.0'),
+             'ADDON-FIT-LICENSE': ('@xterm/addon-fit', '0.11.0')}
+
+    def notice(self):
+        with open(os.path.join(self.VENDOR, 'XTERM-NOTICE'), encoding='utf-8') as f:
+            return f.read()
+
+    def test_files_and_licences(self):
+        for f in list(self.FILES) + ['XTERM-NOTICE']:
+            self.assertTrue(os.path.isfile(os.path.join(self.VENDOR, f)), f)
+        for f in ('XTERM-LICENSE', 'ADDON-FIT-LICENSE'):
+            with open(os.path.join(self.VENDOR, f), encoding='utf-8') as fh:
+                text = fh.read()
+            self.assertIn('The xterm.js authors', text, f)
+            self.assertIn('Permission is hereby granted, free of charge', text, f)   # MIT
+
+    def test_notice_versions_and_sha256(self):
+        text = self.notice()
+        rows = {}
+        for line in text.splitlines():
+            parts = line.split()
+            if len(parts) == 4 and parts[0].startswith('@xterm/'):
+                rows[parts[3]] = (parts[0], parts[1])
+        self.assertEqual(rows, self.FILES)
+        sums = dict(reversed(line.split()) for line in text.splitlines() if re.fullmatch(r'[0-9a-f]{64}  \S+', line))
+        self.assertEqual(set(sums), set(self.FILES))
+        for f, want in sums.items():
+            with open(os.path.join(self.VENDOR, f), 'rb') as fh:
+                self.assertEqual(hashlib.sha256(fh.read()).hexdigest(), want, f)
+
+    def test_packaged(self):
+        """pyproject.toml's package data takes everything in static/vendor/."""
+        with open(os.path.join(ROOT, 'pyproject.toml'), encoding='utf-8') as f:
+            self.assertIn('"static/vendor/*"', f.read())
+
+    def test_page_uses(self):
+        """The page loads the fit addon only when the server reports it, as for xterm.js."""
+        with open(os.path.join(ROOT, 'mtv', 'static', 'index.html'), encoding='utf-8') as f:
+            page = f.read()
+        self.assertIn('/static/vendor/addon-fit.js', page)
+        self.assertIn('TT().fit', page)
 
 
 if __name__ == '__main__':

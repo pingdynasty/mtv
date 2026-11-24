@@ -62,6 +62,14 @@
 - *Run 10km metrics* buttons call `metrics.report(cycle?)` (10km's M109) instead of answering
   "not available"; it is a read, so it works with actions off and on a `--read-only` server.
 
+- xterm.js 6.0.0 and its fit addon 0.11.0 are bundled in `mtv/static/vendor/` (MIT; licences
+  and `XTERM-NOTICE`, with each file's sha256, next to them), so interactive sessions' terminals
+  take input out of the box. The page fits the terminal to its box with the addon and sends the
+  fitted size; plain text remains the fallback when the files are missing.
+- Session page: the exit code is `sessions.get`'s (10km's M110) for one-shot and interactive
+  sessions ("agent exited 3", also on the dashboard's panel); a cancelled session (M111) has
+  its own state, with when, by whom and each kept branch with its last commit, and no buttons.
+
 ## 0.1.0 (2026-11-23)
 
 First release as mtv (previously the 10km console).

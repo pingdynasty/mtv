@@ -129,13 +129,13 @@ An operator session is a session with a worktree of every repo on its own branch
   every 5 s and lost after 15 s without renewal; other tabs show the terminal read-only, with
   *take over*. The shared buttons (*stop agent*, *mark done*, *cancel session*) work as for
   one-shot sessions.
-- **The terminal emulator** is [xterm.js](https://xtermjs.org/) (MIT), bundled like ECharts and
-  loaded from mtv's own server. It isn't in this source tree yet: copy xterm.js's
-  `lib/xterm.js` to `mtv/static/vendor/xterm.js` and `css/xterm.css` to
-  `mtv/static/vendor/xterm.css`, with its `LICENSE` file next to them as
-  `mtv/static/vendor/XTERM-LICENSE` (the licence must ship with the files). No add-on is
-  needed: mtv fits the terminal to the page itself. Without xterm.js, the page shows the terminal as plain text (escape
-  sequences stripped), read-only, with a note saying so.
+- **The terminal emulator** is [xterm.js](https://xtermjs.org/) 6.0.0 with its fit addon
+  (`@xterm/addon-fit` 0.11.0), both MIT, bundled unmodified like ECharts and loaded from mtv's
+  own server: `mtv/static/vendor/xterm.js`, `xterm.css` and `addon-fit.js`, with their licences
+  next to them (`XTERM-LICENSE`, `ADDON-FIT-LICENSE`) and `XTERM-NOTICE` giving each file's
+  package, version and sha256. The fit addon sizes the terminal to its box, and mtv sends that
+  size to the agent's terminal. If the files are missing, the page shows the terminal as plain
+  text (escape sequences stripped), read-only, with a note saying so.
 
 With actions off, or `--read-only`, the console shows sessions' state, worktrees and terminal
 output only: no launch, no buttons and no typing. An interactive session's exit code comes

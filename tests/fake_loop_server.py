@@ -22,17 +22,22 @@ server/discover's supportedVersions (a revision mismatch).
 set them up and see what the write tools did to them:
 
     {"sessions": {"<name>": {"row": {<loop.db session row>}, "kind": "one_shot",
-                             "usage": [], "commits": [], "removed": false,
+                             "usage": [], "commits": [], "removed": false, "exit_code": null,
+                             "cancelled": null or {"cancelled_at", "user", "branches"},
                              "worktrees": {<sessions.worktrees>}, "log": {<sessions.log>}}},
      "issues": [{<issues.list row, plus description>}]}
 
 loop.live lists the rows of sessions not removed; sessions.get, sessions.worktrees
 and sessions.log answer for them (a removed session has no row, no worktrees, and its
-`commits`); issues.list with `q` answers from "issues" (open ones whose title or
+`commits`). sessions.get gives M110's `exit_code` (the entry's, or an interactive
+session's terminal code) and M111's `cancelled`, with the record's fields once cancelled;
+neither when the entry has "pre_m110" (a 10km older than M110).
+issues.list with `q` answers from "issues" (open ones whose title or
 description contains q). The session write tools change the file:
 sessions.start_one_shot adds `operator-<user>-<n>`, running, and prints its name
-(M86); sessions.stop_agent sets alive false; sessions.cancel removes the session
-and prints its branches (M81); sessions.done sets status done.
+(M86); sessions.stop_agent sets alive false and exit code 143; sessions.cancel removes the
+session, records it as cancelled (M111) and prints its branches (M81); sessions.done sets
+status done.
 
 An interactive session (kind "interactive", spec §4 task B) also has
 "terminal": {"log": <terminal.log, base64>, "code": <exit code or null>, "size": [cols, rows]},
@@ -75,6 +80,11 @@ class Missing(Exception):
 
 class Refused(Exception):
     """A write tool's isError without a command result (M98: the agent isn't alive)."""
+
+
+def name_user(name):
+    """operator-<user>-<suffix>'s user."""
+    return (name or '').split('-', 1)[-1].rsplit('-', 1)[0]
 
 
 def term_log(e):
@@ -197,11 +207,19 @@ class Sessions:
             return {'data': base64.b64encode(data).decode('ascii'), 'offset': off + len(data),
                     'alive': code is None and e['row'].get('alive') is True, 'code': code}
         if tool == 'sessions.get':
+            out = {'name': name, 'session': None if e.get('removed') else e['row'], 'usage': e.get('usage') or [],
+                   'task': None, 'kind': e.get('kind')}
             if e.get('removed'):
-                return {'name': name, 'session': None, 'usage': e.get('usage') or [], 'task': None,
-                        'kind': e.get('kind'), 'commits': e.get('commits') or []}
-            return {'name': name, 'session': e['row'], 'usage': e.get('usage') or [], 'task': None,
-                    'kind': e.get('kind')}
+                out['commits'] = e.get('commits') or []
+            if e.get('pre_m110'):                                         # a 10km older than M110
+                return out
+            term = e.get('terminal')
+            out['exit_code'] = term.get('code') if term else e.get('exit_code')          # M110
+            c = e.get('cancelled')
+            out['cancelled'] = bool(c)                                                    # M111
+            if c:
+                out.update({'cancelled_at': c['cancelled_at'], 'user': c.get('user'), 'branches': c.get('branches') or []})
+            return out
         if tool == 'sessions.worktrees':
             if e.get('removed') or not e.get('worktrees'):
                 raise Missing(name)
@@ -266,9 +284,21 @@ class Sessions:
                     e['row']['alive'] = False
                     if term is not None and term.get('code') is None:
                         term['code'] = 143                        # M93: 128 + SIGTERM
+                    elif term is None:
+                        e['exit_code'] = 143                      # M110: agent.json
                     out = ''
                 elif tool == 'sessions.cancel':
                     e['removed'] = True
+                    if e['row'].get('alive') and not (term or {}).get('code'):
+                        e['row']['alive'] = False
+                        e['exit_code'] = 143
+                        if term is not None:
+                            term['code'] = 143
+                    e['cancelled'] = {'cancelled_at': '2024-03-01T12:30:00Z', 'user': name_user(args.get('name')),
+                                      'branches': [{'repo': r['repo'], 'branch': r['branch'], 'sha': r.get('head'),
+                                                    'subject': (r.get('commits') or [{}])[0].get('subject', ''),
+                                                    'time': (r.get('commits') or [{}])[0].get('time')}
+                                                   for r in (e.get('worktrees') or {}).get('repos') or []]}
                     out = ''.join(f"{r['repo']}: branch {r['branch']} at {(r.get('head') or '')[:12]}\n"
                                   for r in (e.get('worktrees') or {}).get('repos') or [])
                 elif tool == 'sessions.done':
