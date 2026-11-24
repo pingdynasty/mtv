@@ -5,6 +5,7 @@ smoke test.
     write(path)        # the fixture, as the fake server reads it
     STATES             # session name -> the state mtv shows for it
 """
+import base64
 import json
 
 ROOT = '/loops/alpha'
@@ -41,8 +42,15 @@ RUN, EXIT, DONE, ESC, MERGED, GONE, NOAGENT = (
     'operator-alice-run1', 'operator-alice-exit', 'operator-alice-done', 'operator-alice-esc1',
     'operator-alice-mrgd', 'operator-alice-gone', 'operator-alice-hand')
 
+TERM, TERMX = 'operator-alice-term', 'operator-alice-tdie'      # interactive: running, exited 1
+TERM_LOG = b'fake agent\r\n$ \x1b[1mhello\x1b[0m'                # terminal.log of TERM
+
 STATES = {RUN: 'running', EXIT: 'exited', DONE: 'done', ESC: 'escalated', MERGED: 'merged', GONE: 'removed',
-          NOAGENT: 'active'}
+          NOAGENT: 'active', TERM: 'running', TERMX: 'exited'}
+
+
+def _terminal(log, code=None):
+    return {'log': base64.b64encode(log).decode('ascii'), 'code': code, 'size': [120, 36]}
 
 
 def state():
@@ -76,6 +84,12 @@ def state():
         NOAGENT: {'kind': None, 'row': _row(NOAGENT, alive=None),
                   'worktrees': _worktrees(NOAGENT, _repo(NOAGENT, 'loop')),
                   'log': {'exists': False, 'events': []}},
+        TERM: {'kind': 'interactive', 'row': _row(TERM),
+               'worktrees': _worktrees(TERM, _repo(TERM, 'loop', ahead=1, diff=[('PLAN.md', 1, 0)])),
+               'terminal': _terminal(TERM_LOG)},
+        TERMX: {'kind': 'interactive', 'row': _row(TERMX),        # the host recorded the exit; alive lags
+                'worktrees': _worktrees(TERMX, _repo(TERMX, 'loop')),
+                'terminal': _terminal(b'fake agent\r\n$ exit\r\n', code=1)},
     }
     issues = [{'id': 'e9-0000', 'type': 'escalation', 'title': f'Merge conflict in {ESC}',
                'description': f'Session {ESC} conflicts with main in config.env.', 'assigner_session': 'c-cur',

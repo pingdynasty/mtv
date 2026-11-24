@@ -3,6 +3,7 @@ servers (tests/fake_loop_server.py, answering from tests/golden/). Standard libr
 
     python3 -m unittest discover -s tests
 """
+import base64
 import json
 import os
 import shutil
@@ -158,6 +159,32 @@ class TestActions(unittest.TestCase):
                              (tool, {'name': 'operator-alice-x'}, ['10km', 'session', verb, 'operator-alice-x'],
                               True, False))
             self.assertIsNone(build(cmd, {}))
+
+    def test_terminal_actions(self):
+        """spec §4 task B: the interactive start and restart (M96), typing and resizing (M98, M99)."""
+        a = build('session-start-interactive', {'user': 'alice', 'cols': 100, 'rows': 30})
+        self.assertEqual((a.tool, a.arguments, a.drives, a.logged),
+                         ('sessions.start_interactive', {'user': 'alice', 'cols': 100, 'rows': 30}, True, True))
+        self.assertEqual(a.argv, ['10km', 'session', 'start', 'alice', '--terminal', '--cols', '100', '--rows', '30'])
+        self.assertEqual(build('session-start-interactive', {'user': 'alice'}).arguments,
+                         {'user': 'alice', 'cols': 120, 'rows': 36})
+        for p in ({}, {'user': ' '}, {'user': 'a', 'cols': 0}, {'user': 'a', 'rows': 1001}, {'user': 'a', 'cols': '80'},
+                  {'user': 'a', 'cols': True}):
+            self.assertIsNone(build('session-start-interactive', p), p)
+        r = build('session-restart', {'name': 'operator-alice-x'})
+        self.assertEqual((r.tool, r.arguments, r.argv, r.drives, r.logged),
+                         ('sessions.restart_interactive', {'name': 'operator-alice-x'},
+                          ['10km', 'session', 'run', 'operator-alice-x', '--terminal'], True, True))
+        w = build('terminal-write', {'name': 'n', 'data': 'aGk=', 'lease': 'x'})
+        self.assertEqual((w.tool, w.arguments, w.drives, w.logged),
+                         ('sessions.terminal_write', {'name': 'n', 'data': 'aGk='}, True, False))   # not logged
+        self.assertNotIn('aGk=', w.argv)                                    # keystrokes never in argv
+        z = build('terminal-resize', {'name': 'n', 'cols': 80, 'rows': 24})
+        self.assertEqual((z.tool, z.arguments, z.logged), ('sessions.terminal_resize',
+                                                            {'name': 'n', 'cols': 80, 'rows': 24}, False))
+        for cmd, p in (('terminal-write', {'name': 'n'}), ('terminal-write', {'data': 'aGk='}),
+                       ('terminal-resize', {'name': 'n', 'cols': 80}), ('session-restart', {})):
+            self.assertIsNone(build(cmd, p), (cmd, p))
 
 
 class TestLoops(Tmp):
@@ -598,7 +625,7 @@ class TestOperatorSessions(TestServer):
         for name, state in op_sessions.STATES.items():
             d = self.json('/api/basic/opsession?name=' + name)
             self.assertEqual(d['state'], state, name)
-            self.assertIsNone(d['exit_code'])                    # no 10km tool gives it (backlog item)
+            self.assertEqual(d['exit_code'], 1 if name == op_sessions.TERMX else None, name)   # M97's code
         run = self.json('/api/basic/opsession?name=' + op_sessions.RUN)
         self.assertEqual((run['user'], run['kind'], run['label']), ('alice', 'one_shot', 'running'))
         loop = run['worktrees']['repos'][0]
@@ -624,7 +651,7 @@ class TestOperatorSessions(TestServer):
         self.start()
         rows = {r['name']: r for r in self.json('/api/basic/opsessions')['sessions']}
         self.assertEqual(sorted(rows), sorted([op_sessions.RUN, op_sessions.EXIT, op_sessions.DONE, op_sessions.ESC,
-                                               op_sessions.NOAGENT]))                 # in loop.db
+                                               op_sessions.NOAGENT, op_sessions.TERM, op_sessions.TERMX]))  # in loop.db
         r = rows[op_sessions.RUN]
         self.assertEqual((r['user'], r['kind'], r['state'], r['ahead'], r['uncommitted'], r['created_at']),
                          ('alice', 'one_shot', 'running', 2, 2, '2024-03-01T10:00:00Z'))
@@ -706,6 +733,212 @@ class TestOperatorSessions(TestServer):
         self.assertTrue(st['enabled'])                           # other actions still work
         self.assertIn('sessions.start_one_shot', st['sessions']['reason'])
         self.assertEqual(self.post('session-start', {'user': 'alice', 'message': 'm'})[0], 403)
+
+
+def b64(b):
+    return base64.b64encode(b).decode('ascii')
+
+
+class TestTerminal(TestServer):
+    """spec §4 task B: the terminal routes (M96-M99), the writer lease, the action log."""
+
+    TERM = op_sessions.TERM
+
+    def lease(self, take=False, lease=None, name=None):
+        body = {'name': name or self.TERM, 'take': take}
+        if lease:
+            body['lease'] = lease
+        return self.post('terminal-lease', body)
+
+    def log(self):
+        p = os.path.join(self.state, 'actions.jsonl')
+        if not os.path.exists(p):
+            return []
+        with open(p) as f:
+            return [json.loads(l) for l in f]
+
+    def test_read_with_limits(self):                                     # M97
+        self.start()
+        r = self.json(f'/api/basic/terminal?name={self.TERM}')
+        self.assertEqual((base64.b64decode(r['data']), r['offset'], r['alive'], r['code']),
+                         (op_sessions.TERM_LOG, len(op_sessions.TERM_LOG), True, None))
+        self.assertEqual(self.calls('sessions.terminal_read')[-1]['arguments'],
+                         {'name': self.TERM, 'offset': 0, 'max_bytes': 65536})          # the 64 KB poll
+        r = self.json(f'/api/basic/terminal?name={self.TERM}&offset=4&max_bytes=6')
+        self.assertEqual((base64.b64decode(r['data']), r['offset']), (op_sessions.TERM_LOG[4:10], 10))
+        self.json(f'/api/basic/terminal?name={self.TERM}&offset=-3&max_bytes=99999999')
+        self.assertEqual(self.calls('sessions.terminal_read')[-1]['arguments'],
+                         {'name': self.TERM, 'offset': 0, 'max_bytes': 1 << 20})        # capped at 1 MB
+        for bad in ('../etc', 'a%20b', ''):
+            self.assertEqual(self.req('/api/basic/terminal?name=' + bad)[0], 404, bad)  # validated as /api/log
+        self.assertEqual(self.req('/api/basic/terminal?name=operator-nobody-zz')[0], 404)   # isError
+        x = self.json(f'/api/basic/terminal?name={op_sessions.TERMX}')
+        self.assertEqual((x['alive'], x['code']), (False, 1))
+        d = self.json('/api/basic/opsession?name=' + op_sessions.TERMX)
+        self.assertEqual((d['state'], d['exit_code'], d['alive']), ('exited', 1, False))
+        self.assertIn({'tool': 'sessions.terminal_read', 'arguments': {'name': op_sessions.TERMX, 'offset': 0,
+                                                                        'max_bytes': 0}}, self.calls())
+
+    def test_replay_last_mb(self):
+        self.start()
+        with open(self.sessions) as f:
+            d = json.load(f)
+        big = bytes(range(256)) * 6000 + b'END'                           # 1.5 MB
+        d['sessions'][self.TERM]['terminal']['log'] = b64(big)
+        with open(self.sessions, 'w') as f:
+            json.dump(d, f)
+        r = self.json(f'/api/basic/terminal?name={self.TERM}&replay=1')
+        start = len(big) - (1 << 20)
+        self.assertEqual(r['start'], start)
+        self.assertEqual(base64.b64decode(r['data']), big[start:start + 256 * 1024])     # in chunks
+        self.assertEqual(r['offset'], start + 256 * 1024)
+        d['sessions'][self.TERM]['terminal']['log'] = b64(b'short')
+        with open(self.sessions, 'w') as f:
+            json.dump(d, f)
+        r = self.json(f'/api/basic/terminal?name={self.TERM}&replay=1')
+        self.assertEqual((r['start'], base64.b64decode(r['data'])), (0, b'short'))
+
+    def test_write_resize_restart(self):
+        self.start(allow=True, sessions=True)
+        self.assertTrue(self.json('/api/basic/live')['actions']['terminal']['enabled'])
+        code, l = self.lease()
+        self.assertEqual((code, l['writer']), (200, True))
+        code, r = self.post('terminal-write', {'name': self.TERM, 'data': b64(b'ls\r'), 'lease': l['lease']})
+        self.assertEqual((code, r['code']), (200, 0))
+        self.assertEqual(self.calls('sessions.terminal_write')[-1]['arguments'], {'name': self.TERM, 'data': b64(b'ls\r')})
+        t = self.json(f'/api/basic/terminal?name={self.TERM}&offset={len(op_sessions.TERM_LOG)}')
+        self.assertEqual(base64.b64decode(t['data']), b'ls\r\n$ ')                     # the fake agent echoes
+        code, r = self.post('terminal-resize', {'name': self.TERM, 'cols': 90, 'rows': 20, 'lease': l['lease']})
+        self.assertEqual((code, r['code']), (200, 0))
+        self.assertEqual(self.calls('sessions.terminal_resize')[-1]['arguments'], {'name': self.TERM, 'cols': 90, 'rows': 20})
+        self.assertEqual(self.post('terminal-resize', {'name': self.TERM, 'cols': 0, 'rows': 20,
+                                                        'lease': l['lease']})[0], 400)
+        code, r = self.post('session-restart', {'name': self.TERM})       # refused while alive: 10km's error
+        self.assertEqual(code, 200)
+        self.assertNotEqual(r['code'], 0)
+        self.assertIn('refused', r['err'])
+        self.assertEqual(self.post('session-stop', {'name': self.TERM})[0], 200)
+        self.assertEqual(self.json('/api/basic/opsession?name=' + self.TERM)['exit_code'], 143)
+        code, r = self.post('terminal-write', {'name': self.TERM, 'data': b64(b'x'), 'lease': l['lease']})
+        self.assertIn("isn't alive", r['err'])                             # M98's error, shown
+        code, r = self.post('session-restart', {'name': self.TERM})
+        self.assertEqual((code, r['code']), (200, 0))
+        self.assertEqual(self.calls('sessions.restart_interactive')[-1]['arguments'], {'name': self.TERM})
+        self.assertEqual(self.json('/api/basic/opsession?name=' + self.TERM)['state'], 'running')
+        code, r = self.post('session-start-interactive', {'user': 'alice', 'cols': 100, 'rows': 30})
+        self.assertEqual((code, r['code']), (200, 0))
+        self.assertEqual(self.calls('sessions.start_interactive')[-1]['arguments'],
+                         {'user': 'alice', 'cols': 100, 'rows': 30})
+        name = r['out'].strip()
+        o = self.json('/api/basic/opsession?name=' + name)
+        self.assertEqual((o['kind'], o['state']), ('interactive', 'running'))
+        self.assertEqual(base64.b64decode(self.json(f'/api/basic/terminal?name={name}')['data']), b'fake agent\r\n$ ')
+        log = self.log()                                                   # opened once; no keystrokes
+        self.assertEqual([x['argv'] for x in log],
+                         [['mtv', 'terminal', 'open', self.TERM], ['10km', 'session', 'run', self.TERM, '--terminal'],
+                          ['10km', 'session', 'stop', self.TERM], ['10km', 'session', 'run', self.TERM, '--terminal'],
+                          ['10km', 'session', 'start', 'alice', '--terminal', '--cols', '100', '--rows', '30']])
+        self.assertEqual((log[0]['event'], log[0]['how'], log[0]['operator']), ('terminal opened', 'first write', 'tester'))
+        with open(os.path.join(self.state, 'actions.jsonl')) as f:
+            raw = f.read()
+        self.assertNotIn(b64(b'ls\r'), raw)
+        self.assertNotIn('ls\\r', raw)
+
+    def test_lease_and_take_over(self):
+        self.start(allow=True, sessions=True)
+        _, a = self.lease()                                                # tab A
+        code, b = self.lease()                                             # tab B: read-only
+        self.assertEqual((code, b['writer']), (409, False))
+        self.assertEqual(self.lease(lease=a['lease'])[1]['lease'], a['lease'])       # A renews
+        code, r = self.post('terminal-write', {'name': self.TERM, 'data': b64(b'x')})   # no lease
+        self.assertEqual((code, r['writer']), (409, False))
+        code, _ = self.post('terminal-write', {'name': self.TERM, 'data': b64(b'x'), 'lease': 'forged'})
+        self.assertEqual(code, 409)
+        self.assertEqual(self.post('terminal-resize', {'name': self.TERM, 'cols': 80, 'rows': 24})[0], 409)
+        self.assertEqual(self.calls('sessions.terminal_write') + self.calls('sessions.terminal_resize'), [])
+        code, b = self.lease(take=True)                                     # B takes over
+        self.assertEqual((code, b['writer']), (200, True))
+        self.assertNotEqual(b['lease'], a['lease'])
+        self.assertEqual(self.post('terminal-write', {'name': self.TERM, 'data': b64(b'y'), 'lease': a['lease']})[0], 409)
+        self.assertEqual(self.lease(lease=a['lease'])[0], 409)             # A is read-only now
+        self.assertEqual(self.post('terminal-write', {'name': self.TERM, 'data': b64(b'y'), 'lease': b['lease']})[0], 200)
+        self.assertEqual(self.lease(name=op_sessions.TERMX)[0], 200)       # one lease per session
+        log = self.log()
+        self.assertEqual([(x['argv'], x['how']) for x in log], [(['mtv', 'terminal', 'open', self.TERM], 'take over')])
+
+    def test_lease_expires(self):
+        self.start(allow=True, sessions=True)
+        _, a = self.lease()
+        with self.app._lock:
+            self.app._leases[('basic', self.TERM)]['at'] -= 60              # A stopped renewing
+        code, b = self.lease()
+        self.assertEqual(code, 200)
+        self.assertNotEqual(b['lease'], a['lease'])
+
+    def test_refused_without_actions_sessions_or_origin(self):
+        cases = ((dict(), '--allow-actions'), (dict(allow=True), '--allow-sessions'),
+                 (dict(sessions=True), '--allow-actions'),
+                 (dict(allow=True, sessions=True, read_only=True), 'Read-only'))
+        for kw, why in cases:
+            with self.subTest(**kw):
+                self.start(**kw)
+                st = self.json('/api/basic/live')['actions']['terminal']
+                self.assertEqual(st['enabled'], False)
+                self.assertIn(why, st['reason'])
+                self.assertEqual(self.json(f'/api/basic/terminal?name={self.TERM}')['alive'], True)   # reading works
+                for cmd, body in (('terminal-lease', {'name': self.TERM}),
+                                  ('terminal-write', {'name': self.TERM, 'data': b64(b'x'), 'lease': 'l'}),
+                                  ('terminal-resize', {'name': self.TERM, 'cols': 80, 'rows': 24, 'lease': 'l'}),
+                                  ('session-restart', {'name': op_sessions.TERMX}),
+                                  ('session-start-interactive', {'user': 'alice'})):
+                    code, r = self.post(cmd, body)
+                    self.assertEqual(code, 403, cmd)
+                    self.assertIn(why, r['error'], cmd)
+                self.tearDown()
+                self.setUp()
+        self.start(allow=True, sessions=True)
+        _, l = self.lease()
+        evil = {'Origin': 'http://evil.example'}
+        for cmd, body in (('terminal-lease', {'name': self.TERM, 'take': True}),
+                          ('terminal-write', {'name': self.TERM, 'data': b64(b'x'), 'lease': l['lease']}),
+                          ('terminal-resize', {'name': self.TERM, 'cols': 80, 'rows': 24, 'lease': l['lease']}),
+                          ('session-restart', {'name': op_sessions.TERMX}),
+                          ('session-start-interactive', {'user': 'alice'})):
+            self.assertEqual(self.post(cmd, body, headers=evil)[0], 403, cmd)
+        self.assertEqual([c for c in self.calls() if c['tool'] in (
+            'sessions.terminal_write', 'sessions.terminal_resize', 'sessions.restart_interactive',
+            'sessions.start_interactive')], [])
+
+    def test_missing_terminal_tools(self):
+        self.start(allow=True, sessions=True, extra=('--drop', 'sessions.terminal_write'))
+        st = self.json('/api/basic/live')['actions']
+        self.assertTrue(st['sessions']['enabled'])                          # one-shot launch still works
+        self.assertIn('sessions.terminal_write', st['terminal']['reason'])
+        self.assertEqual(self.post('session-start-interactive', {'user': 'alice'})[0], 403)
+        self.assertEqual(self.lease()[0], 403)
+
+    def test_vendor_files_served(self):
+        """xterm.js and its stylesheet, once dropped into static/vendor/, with their types."""
+        from mtv import server
+        static = os.path.join(self.tmp, 'static')
+        os.makedirs(os.path.join(static, 'vendor'))
+        shutil.copy(os.path.join(server.STATIC, 'index.html'), static)
+        for f, body in (('xterm.js', 'window.Terminal=function(){}'), ('xterm.css', '.xterm{}'),
+                        ('XTERM-LICENSE', 'MIT')):
+            with open(os.path.join(static, 'vendor', f), 'w') as fh:
+                fh.write(body)
+        self.start()
+        bundled = all(os.path.isfile(os.path.join(server.STATIC, 'vendor', f)) for f in ('xterm.js', 'xterm.css'))
+        self.assertEqual(self.json('/api/loops')['actions']['terminal']['xterm'], bundled)
+        old, server.STATIC = server.STATIC, static
+        try:
+            for f, ctype in (('xterm.js', 'text/javascript'), ('xterm.css', 'text/css'), ('XTERM-LICENSE', 'text/plain')):
+                code, h, _ = self.req('/static/vendor/' + f)
+                self.assertEqual((code, h['Content-Type'].split(';')[0]), (200, ctype), f)
+            self.assertTrue(self.json('/api/loops')['actions']['terminal']['xterm'])
+            self.assertEqual(self.req('/static/vendor/../../calls.jsonl')[0], 404)
+        finally:
+            server.STATIC = old
 
 
 if __name__ == '__main__':

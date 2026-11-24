@@ -33,6 +33,10 @@ WRITE_TOOLS = ('issues.answer', 'issues.resolve', 'issues.create_backlog', 'loop
 # The write tools that start sessions or agents (M89), used only with allow_sessions (spec §4):
 # a server without them still serves every other action.
 SESSION_TOOLS = ('sessions.start_one_shot',)
+# Interactive sessions' tools (M96-M100), likewise optional: without them the console has no
+# terminal, everything else works. sessions.terminal_read is the one read tool.
+TERMINAL_TOOLS = ('sessions.start_interactive', 'sessions.restart_interactive', 'sessions.terminal_write',
+                  'sessions.terminal_resize', 'sessions.terminal_read')
 
 READ_TIMEOUT = 30.0
 # status.report and writes have the server's 120 s time-out (M33, M56); repos.status runs git.
@@ -114,7 +118,8 @@ class Loop:
         be used; client.ToolError when the tool returns isError."""
         c = self.client()
         if timeout is None:
-            timeout = WRITE_TIMEOUT if tool in WRITE_TOOLS + SESSION_TOOLS else SLOW.get(tool, READ_TIMEOUT)
+            timeout = (WRITE_TIMEOUT if tool in WRITE_TOOLS + SESSION_TOOLS + TERMINAL_TOOLS[:4]
+                       else SLOW.get(tool, READ_TIMEOUT))
         try:
             return unwrap(tool, c.call(tool, arguments, timeout))
         except ToolError:

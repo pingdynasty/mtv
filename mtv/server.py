@@ -8,8 +8,11 @@
     GET  /api/<loop>/worktrees?name=<session>    sessions.worktrees, with explicit limits (M84)
     GET  /api/<loop>/opsession?name=<session>    an operator session's page: state and worktrees
     GET  /api/<loop>/opsessions                  the dashboard's panel of operator sessions
+    GET  /api/<loop>/terminal?name=&offset=&max_bytes=   sessions.terminal_read (M97), 64 KB by default,
+                                    at most 1 MB; with replay=1 instead, from the last 1 MB of the log
     POST /api/<loop>/action/<name>  run an allowed action, a write tool (when actions are on;
-                                    launching a session also needs allow_sessions, spec §4)
+                                    launching a session, or typing into one, also needs allow_sessions)
+    POST /api/<loop>/action/terminal-lease   become the one tab that types into a terminal
 
 Every /api/<loop>/... route is a call of the loop's MCP tools (mtv/loops.py), with
 the limits mtv 0.1's page relied on passed explicitly (pages of 50, every audit, a
@@ -29,14 +32,16 @@ import json
 import mimetypes
 import os
 import re
+import secrets
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 from . import __version__
 from .actions import Actions, build
 from .client import ToolError
-from .loops import LoopUnavailable
+from .loops import TERMINAL_TOOLS, LoopUnavailable
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
@@ -53,6 +58,16 @@ OPERATOR_NAME = re.compile(r'operator-(.+)-[^-]+')   # operator-<user>-<suffix> 
 MAX_COMMITS = 50           # sessions.worktrees' limits, passed explicitly (M84)
 MAX_FILES = 200
 ISSUES_FOR_SESSION = 50    # open issues naming a session, for its `escalated` state
+TERM_POLL = 65536          # sessions.terminal_read's max_bytes for the page's polls (M97)
+TERM_REPLAY = 1 << 20      # opening the page replays the last 1 MB of terminal.log (spec §4 task B)
+TERM_CHUNK = 256 * 1024    # ... in chunks of this size
+LEASE_TTL = 15.0           # seconds a terminal's writer lease lasts unless renewed
+XTERM = ('xterm.js', 'xterm.css')    # in static/vendor/, with XTERM-LICENSE (README: Operator sessions)
+TERMINAL_CMDS = ('session-start-interactive', 'session-restart', 'terminal-write', 'terminal-resize')
+LEASED = ('terminal-write', 'terminal-resize')
+# Content types of the bundled files, not left to the platform's mimetypes tables.
+CTYPES = {'.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json',
+          '.map': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml'}
 
 # An operator session's states (spec §4 "Session page"), as the page words them.
 STATE_LABELS = {
@@ -133,6 +148,7 @@ class App:
         self.operator = cfg.get('operator') or ''
         self._live = {}
         self._lock = threading.Lock()
+        self._leases = {}          # (loop id, session) -> {token, at, opened}: the tab that types
 
     def close(self):
         for l in self.loops.values():
@@ -143,7 +159,21 @@ class App:
         and whether it may start sessions and agents (allow_sessions, spec §4), with why not."""
         st = self._actions_state(loop)
         st['sessions'] = self.sessions_state(loop, st)
+        st['terminal'] = self.terminal_state(loop, st['sessions'])
         return st
+
+    def terminal_state(self, loop, sessions):
+        """{enabled, reason, xterm}: whether the page may start interactive sessions and type
+        into their terminals (allow_sessions and the loop's terminal tools, M96-M100), and
+        whether xterm.js is bundled (else the terminal is shown as plain text, read-only)."""
+        xterm = all(os.path.isfile(os.path.join(STATIC, 'vendor', f)) for f in XTERM)
+        if not sessions['enabled']:
+            return {'enabled': False, 'reason': sessions['reason'], 'xterm': xterm}
+        missing = loop.missing_write_tools(TERMINAL_TOOLS) if loop is not None else None
+        if missing:
+            return {'enabled': False, 'reason': f"The loop's MCP server lacks {', '.join(missing)}: "
+                                                'it needs a 10km update.', 'xterm': xterm}
+        return {'enabled': True, 'reason': '', 'xterm': xterm}
 
     def sessions_state(self, loop, st):
         if not st['enabled']:
@@ -274,6 +304,16 @@ class App:
                 raise NotFound('not found')
             return self.get(loop, 'sessions.worktrees', {'name': name, 'max_commits': MAX_COMMITS,
                                                          'max_files': MAX_FILES})
+        if path == 'terminal':                                       # M97
+            name = a.get('name') or ''
+            if not SESSION_NAME.fullmatch(name):
+                raise NotFound('not found')
+            if a.get('replay'):
+                return self.terminal_replay(loop, name)
+            off, mb = _int(a.get('offset')), _int(a.get('max_bytes'))
+            off = off if off is not None and off >= 0 else 0
+            mb = min(TERM_REPLAY, max(1, mb)) if mb is not None else TERM_POLL
+            return self.get(loop, 'sessions.terminal_read', {'name': name, 'offset': off, 'max_bytes': mb})
         if path == 'opsession':
             name = a.get('name') or ''
             if not SESSION_NAME.fullmatch(name):
@@ -282,6 +322,61 @@ class App:
         if path == 'opsessions':
             return self.op_sessions(loop)
         raise NotFound('not found')
+
+    # ---------------------------------------------------------------- terminals (spec §4 task B)
+    def terminal_replay(self, loop, name):
+        """The first chunk of the last TERM_REPLAY bytes of terminal.log, with `start`, the
+        offset it starts at. terminal_read doesn't give the log's size, so it is found with
+        one-byte reads: doubling past TERM_REPLAY, then halving."""
+        read = lambda off, n: self.get(loop, 'sessions.terminal_read', {'name': name, 'offset': off, 'max_bytes': n})
+        has = lambda off: bool(read(off, 1).get('data'))      # the log is longer than off bytes
+        start = 0
+        if has(TERM_REPLAY):
+            lo, hi = TERM_REPLAY, TERM_REPLAY * 2              # has(lo), and not has(hi) once found
+            while has(hi):
+                lo, hi = hi, hi * 2
+            while hi - lo > 1:
+                mid = (lo + hi) // 2
+                lo, hi = (mid, hi) if has(mid) else (lo, mid)
+            start = hi - TERM_REPLAY                           # hi: the log's size
+        r = read(start, TERM_CHUNK)
+        r['start'] = start
+        return r
+
+    def lease(self, loop, name, token, take):
+        """The writer lease of a session's terminal: renewed for its holder; granted, with a
+        new token, when no tab holds it (or the holder stopped renewing it for LEASE_TTL), or
+        when `take` (take over). None when another tab holds it. A take-over is logged."""
+        now, key = time.monotonic(), (loop.id, name)
+        with self._lock:
+            cur = self._leases.get(key)
+            if cur and token and hmac.compare_digest(cur['token'], str(token)):
+                cur['at'] = now
+                return {'lease': cur['token'], 'writer': True}
+            if cur and now - cur['at'] <= LEASE_TTL and not take:
+                return None
+            new = self._leases[key] = {'token': secrets.token_urlsafe(18), 'at': now, 'opened': bool(take)}
+        if take:
+            self.actions.opened(loop, self.operator, name, 'take over')
+        return {'lease': new['token'], 'writer': True}
+
+    def holds(self, loop, name, token):
+        """Whether `token` is the session's current lease (renewing it); False otherwise."""
+        with self._lock:
+            cur = self._leases.get((loop.id, name))
+            if not cur or not token or not hmac.compare_digest(cur['token'], str(token)):
+                return False
+            cur['at'] = time.monotonic()
+            return True
+
+    def first_write(self, loop, name, token):
+        """Log the terminal as opened at the first write under a lease (not a take-over's)."""
+        with self._lock:
+            cur = self._leases.get((loop.id, name))
+            if not cur or cur['token'] != token or cur['opened']:
+                return
+            cur['opened'] = True
+        self.actions.opened(loop, self.operator, name, 'first write')
 
     # ---------------------------------------------------------------- operator sessions (spec §4)
     def op_escalations(self, loop, name):
@@ -293,15 +388,24 @@ class App:
 
     def op_session(self, loop, name, got=None):
         """An operator session's page: its state (op_state), kind (M85), commits once merged
-        (M85), the open issues naming it, and its worktrees (M84) while it has them. No 10km
-        tool gives the agent's exit code, so `exit_code` is always null."""
+        (M85), the open issues naming it, and its worktrees (M84) while it has them. An
+        interactive session's `exit_code` is terminal_read's `code` (M97, read with max_bytes
+        0); for a one-shot session no 10km tool gives it, so it is null."""
         got = got or self.get(loop, 'sessions.get', {'name': name})
         s = got.get('session')
         esc = self.op_escalations(loop, name) if s is not None else []
         state = op_state(got, esc)
+        code = None
+        if got.get('kind') == 'interactive' and s is not None and s.get('status') in ('active', 'done'):
+            try:
+                code = loop.call('sessions.terminal_read', {'name': name, 'offset': 0, 'max_bytes': 0}).get('code')
+            except ToolError:
+                code = None
+            if code is not None and state == 'running':    # the host records the exit before it is gone
+                state = 'exited'
         out = {'name': name, 'user': op_user(name), 'role': s.get('role') if s else None,
-               'kind': got.get('kind'), 'state': state, 'label': STATE_LABELS[state], 'exit_code': None,
-               'alive': s.get('alive') if s else None, 'status': s.get('status') if s else 'removed',
+               'kind': got.get('kind'), 'state': state, 'label': STATE_LABELS[state], 'exit_code': code,
+               'alive': (s.get('alive') if code is None else False) if s else None, 'status': s.get('status') if s else 'removed',
                'created_at': s.get('created_at') if s else None, 'commits': got.get('commits') or [],
                'escalations': esc, 'worktrees': None, 'worktrees_error': None}
         if s is not None and s.get('status') in ('active', 'done'):
@@ -423,7 +527,9 @@ def make_handler(app):
             p = os.path.normpath(os.path.join(STATIC, rel))
             if not p.startswith(STATIC + os.sep) or not os.path.isfile(p):
                 return self.send(404, {'error': 'not found'})
-            ctype = mimetypes.guess_type(p)[0] or 'application/octet-stream'
+            ctype = (CTYPES.get(os.path.splitext(p)[1].lower()) or mimetypes.guess_type(p)[0]
+                     or ('text/plain' if os.path.basename(p).endswith(('LICENSE', 'NOTICE')) else None)
+                     or 'application/octet-stream')
             with open(p, 'rb') as f:
                 body = f.read()
             self.send(200, body, ctype, extra={'Cache-Control': 'public, max-age=86400'})
@@ -466,6 +572,8 @@ def make_handler(app):
             except ValueError:
                 return self.send(400, {'error': 'bad json'})
             p['operator'] = app.operator
+            if parts[4] == 'terminal-lease':
+                return self.terminal_lease(loop, p)
             action = build(parts[4], p)
             if not action:
                 return self.send(400, {'error': f'unknown command or missing argument: {parts[4]}'})
@@ -474,6 +582,11 @@ def make_handler(app):
                 return self.send(403, {'error': st['reason'], 'argv': action.argv})
             if action.drives and not st['sessions']['enabled']:      # spec §4: allow_sessions
                 return self.send(403, {'error': st['sessions']['reason'], 'argv': action.argv})
+            if action.cmd in TERMINAL_CMDS and not st['terminal']['enabled']:
+                return self.send(403, {'error': st['terminal']['reason'], 'argv': action.argv})
+            if action.cmd in LEASED and not app.holds(loop, p.get('name'), p.get('lease')):
+                return self.send(409, {'error': 'Another tab is typing into this terminal: take over to type '
+                                                'here.', 'writer': False, 'argv': action.argv})
             if action.unavailable:
                 return self.send(501, {'error': action.unavailable, 'argv': action.argv})
             try:
@@ -482,7 +595,27 @@ def make_handler(app):
                 return self.send(503, {'error': str(e), 'unavailable': True, 'argv': action.argv})
             except Exception as e:                      # keep the server up; report the failure
                 return self.send(500, {'error': f'{type(e).__name__}: {e}', 'argv': action.argv})
-            app.forget(loop)
+            if action.cmd == 'terminal-write' and r.get('code') == 0:
+                app.first_write(loop, p['name'], p.get('lease'))
+            if action.cmd not in LEASED:                # typing changes no loop state
+                app.forget(loop)
+            self.send(200, r)
+
+        def terminal_lease(self, loop, p):
+            """{name, lease?, take?} -> {lease, writer: true}, or 409 while another tab holds it.
+            A drives action: refused (403) as typing is."""
+            name = str(p.get('name') or '')
+            if not SESSION_NAME.fullmatch(name):
+                return self.send(400, {'error': 'missing argument: name'})
+            st = app.actions_state(loop)
+            if not st['enabled']:
+                return self.send(403, {'error': st['reason']})
+            for part in ('sessions', 'terminal'):
+                if not st[part]['enabled']:
+                    return self.send(403, {'error': st[part]['reason']})
+            r = app.lease(loop, name, p.get('lease'), bool(p.get('take')))
+            if r is None:
+                return self.send(409, {'error': 'Another tab is typing into this terminal.', 'writer': False})
             self.send(200, r)
 
     return H
