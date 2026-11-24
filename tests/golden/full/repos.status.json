@@ -1,0 +1,22 @@
+[
+  {
+    "ahead": 0,
+    "behind": 0,
+    "branch": "main",
+    "commit": "4f1b46c",
+    "dirty": 0,
+    "message": "Plan and learnings",
+    "name": "loop",
+    "when": 1794990600
+  },
+  {
+    "ahead": 2,
+    "behind": 1,
+    "branch": "feature/parser",
+    "commit": "5224064",
+    "dirty": 2,
+    "message": "Parser: split on spaces",
+    "name": "proj",
+    "when": 1795168800
+  }
+]

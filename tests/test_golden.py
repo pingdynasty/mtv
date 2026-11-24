@@ -54,6 +54,18 @@ class TestGolden(unittest.TestCase):
             for d in generate.DOCS:
                 self.assertIn(os.path.join(kind, f'docs.get-{d}.json'), old)
 
+    def test_full_fixture_has_repos_and_docs(self):
+        # Without central/ repos and docs every golden repos.status is [] and docs.get is "",
+        # and parity would prove nothing for those tools.
+        import json
+        old = tree(GOLDEN)
+        repos = json.loads(old[os.path.join('full', 'repos.status.json')])
+        self.assertEqual([r['name'] for r in repos], ['loop', 'proj'])
+        proj = repos[1]
+        self.assertEqual((proj['branch'], proj['ahead'], proj['behind'], proj['dirty']), ('feature/parser', 2, 1, 2))
+        for d in generate.DOCS:
+            self.assertTrue(json.loads(old[os.path.join('full', f'docs.get-{d}.json')]), d)
+
     def test_normalise(self):
         root = '/tmp/x/basic'
         v = generate.normalise('sessions.timeline', {

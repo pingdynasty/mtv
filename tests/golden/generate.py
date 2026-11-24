@@ -2,7 +2,8 @@
 
     python3 tests/golden/generate.py [OUT_DIR]      (default: tests/golden)
 
-Builds each fixture loop of tests/fixtures.py (kinds 'fresh', 'basic', 'mixed') in a temporary
+Builds each fixture loop of tests/fixtures.py (kinds 'fresh', 'basic', 'mixed', 'full'; only
+'full' has central/ repos and docs, so it alone gives repos.status and docs.get content) in a temporary
 directory and saves, for every read tool of the spec with an mtv 0.1 source, what that
 mtv/data.py `Loop` method returns, as JSON at `<OUT_DIR>/<fixture>/<tool>[-<arg>].json`.
 mtv/data.py must be the one of tag v0.1.0 (it is, until PH4 deletes it).
@@ -64,7 +65,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TESTS = os.path.dirname(HERE)
 REPO = os.path.dirname(TESTS)
 
-FIXTURES = ('fresh', 'basic', 'mixed')
+FIXTURES = ('fresh', 'basic', 'mixed', 'full')
 FROZEN_NOW = 1795392000.0                 # 2026-11-23T00:00:00Z
 FROZEN_TZ = 'EST5EDT,M3.2.0,M11.1.0'
 BUCKETS = ('cycle', 'hour', 'day', 'month')

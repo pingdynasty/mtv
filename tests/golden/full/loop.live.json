@@ -1,0 +1,168 @@
+{
+  "audits": [
+    {
+      "created_at": "2026-11-19T08:30:00Z",
+      "id": 1
+    }
+  ],
+  "backlog": [
+    {
+      "answered_at": null,
+      "assignee_role": "planner",
+      "assigner_role": "operator",
+      "assigner_session": null,
+      "created_at": "2026-11-19T13:00:00Z",
+      "id": "b1-0000",
+      "resolved_at": null,
+      "severity": "low",
+      "status": "open",
+      "title": "Tidy the settings page",
+      "type": "backlog"
+    }
+  ],
+  "counts": {
+    "audits": 1,
+    "backlog_open": 1,
+    "cost": 24.0,
+    "credits": 0,
+    "cycle_cost": 8.0,
+    "cycles": 3,
+    "issue_status": {
+      "backlog:open": 1,
+      "backlog:resolved": 1,
+      "escalation:open": 2
+    },
+    "issues": 4,
+    "last_audit_at": "2026-11-19T08:30:00Z",
+    "task_status": {
+      "accepted": 4,
+      "active": 1,
+      "rejected": 1
+    },
+    "tasks": 6,
+    "usage_sessions": 9
+  },
+  "cycle": {
+    "curated_at": null,
+    "curator_session": null,
+    "headline": "PH3: cycle 3 work",
+    "id": 3,
+    "planned_at": "2026-11-20T09:00:00Z",
+    "planner_session": "cycle3-planner-aaaa",
+    "status": "open"
+  },
+  "cycle_tasks": [
+    {
+      "branch": "cycle3-worker1",
+      "created_at": "2026-11-20T09:05:00Z",
+      "curated_at": null,
+      "cycle": 3,
+      "done_at": null,
+      "id": "3-1-0000-0000",
+      "seq": 1,
+      "session": "cycle3-worker1-cccc",
+      "shortname": "t3a",
+      "started_at": "2026-11-20T09:10:00Z",
+      "status": "active"
+    },
+    {
+      "branch": "cycle3-worker2",
+      "created_at": "2026-11-20T09:05:00Z",
+      "curated_at": null,
+      "cycle": 3,
+      "done_at": "2026-11-20T10:00:00Z",
+      "id": "3-2-0000-0000",
+      "seq": 2,
+      "session": "cycle3-worker2-cccc",
+      "shortname": "t3b",
+      "started_at": "2026-11-20T09:10:00Z",
+      "status": "accepted"
+    }
+  ],
+  "dispatch": {
+    "finished_at": "2026-11-20T12:00:01Z",
+    "result": "ok",
+    "started_at": "2026-11-20T12:00:00Z"
+  },
+  "escalations": [
+    {
+      "answered_at": null,
+      "assignee_role": "operator",
+      "assigner_role": "curator",
+      "assigner_session": "cycle2-curator-bbbb",
+      "created_at": "2026-11-19T12:00:00Z",
+      "description": "Which license?",
+      "id": "e1-0000",
+      "resolved_at": null,
+      "severity": "blocking",
+      "status": "open",
+      "title": "ESC1: Pick a license",
+      "type": "escalation"
+    },
+    {
+      "answered_at": null,
+      "assignee_role": "planner",
+      "assigner_role": "operator",
+      "assigner_session": null,
+      "created_at": "2026-11-19T14:00:00Z",
+      "description": "Planner, please.",
+      "id": "e2-0000",
+      "resolved_at": null,
+      "severity": "high",
+      "status": "open",
+      "title": "Do the parser rewrite next",
+      "type": "escalation"
+    }
+  ],
+  "first_at": 1794992400.0,
+  "first_session_at": 1794992440.0,
+  "id": "full",
+  "last_session_at": 1795168800.0,
+  "loop": {
+    "current_cycle": 3,
+    "empty_cycles": 0,
+    "id": 1,
+    "last_audit": 1,
+    "phase": "execute",
+    "reason": null,
+    "stopped": 0,
+    "updated_at": "2026-11-20T12:00:00Z"
+  },
+  "name": "full",
+  "repos": [
+    {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "main",
+      "commit": "4f1b46c",
+      "dirty": 0,
+      "message": "Plan and learnings",
+      "name": "loop",
+      "when": 1794990600
+    },
+    {
+      "ahead": 2,
+      "behind": 1,
+      "branch": "feature/parser",
+      "commit": "5224064",
+      "dirty": 2,
+      "message": "Parser: split on spaces",
+      "name": "proj",
+      "when": 1795168800
+    }
+  ],
+  "root": "<ROOT>",
+  "sessions": [
+    {
+      "alive": "<bool>",
+      "created_at": "2026-11-20T09:10:00Z",
+      "cycle": 3,
+      "handle": "process:999999:x",
+      "name": "cycle3-worker1-cccc",
+      "role": "worker",
+      "status": "active",
+      "updated_at": "2026-11-20T09:10:00Z",
+      "working_directory": "<ROOT>/cycle3-worker1-cccc"
+    }
+  ]
+}

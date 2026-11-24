@@ -1,0 +1,25 @@
+{
+  "events": [
+    {
+      "k": "text",
+      "t": "[warning] plain text line"
+    },
+    {
+      "k": "say",
+      "t": "Reading the task."
+    },
+    {
+      "k": "tool",
+      "t": "Bash make check"
+    },
+    {
+      "cost": 1.25,
+      "k": "result",
+      "ms": null,
+      "t": "Done.",
+      "turns": 9
+    }
+  ],
+  "exists": true,
+  "truncated": false
+}

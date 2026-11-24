@@ -6,10 +6,16 @@ usage.jsonl and dispatch.json. Kinds cover what real loops showed:
   'mixed'    imported history cycles, Kiro credits, a broken harness field,
              an active session whose folder doesn't exist here
   'fresh'    created but never run: one loop row, no cycles
+  'full'     'basic', plus central/: the loop repo with GOALS/PLAN/LEARNINGS and a project
+             repo with commits, a branch tracking another, and uncommitted changes
+
+Git repos are deterministic (fixed names, emails, dates and messages; no host or global git
+config while building), so their commit hashes, and the golden files, are the same everywhere.
 """
 import json
 import os
 import sqlite3
+import subprocess
 
 SCHEMA = """
 CREATE TABLE loop (id INTEGER PRIMARY KEY CHECK (id = 1), current_cycle INTEGER NOT NULL, last_audit INTEGER NOT NULL,
@@ -37,6 +43,71 @@ def _write_usage(dot, rows):
         f.write('{"truncated line without newline"')   # partial last line must be ignored
 
 
+GIT_NAME, GIT_EMAIL = 'Fixture Author', 'fixture@example.invalid'
+
+DOCS = {
+    'GOALS': '# Goals\n\n- **G1** (parser): rewrite the parser.\n- **G2** (docs): document it \u2014 fully.\n',
+    'PLAN': '# Plan\n\n## PH1: parser\n\n- DEL1 (new parser): cycles 1-2.\n\n## PH2: docs\n\n- DEL2 (manual).\n',
+    'LEARNINGS': '# Learnings\n\n1. Run the gate before reporting.\n',
+}
+
+
+def _git(repo, *args, when=None):
+    """Run git in repo, cut off from the host's config, with fixed identity and dates."""
+    env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': repo, 'XDG_CONFIG_HOME': repo,
+           'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull, 'LC_ALL': 'C', 'TZ': 'UTC',
+           'GIT_AUTHOR_NAME': GIT_NAME, 'GIT_AUTHOR_EMAIL': GIT_EMAIL,
+           'GIT_COMMITTER_NAME': GIT_NAME, 'GIT_COMMITTER_EMAIL': GIT_EMAIL}
+    if when:
+        env['GIT_AUTHOR_DATE'] = env['GIT_COMMITTER_DATE'] = when
+    subprocess.run(['git', '-C', repo, *args], env=env, check=True, capture_output=True)
+
+
+def _commit(repo, files, message, when):
+    for name, text in files.items():
+        with open(os.path.join(repo, name), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+    _git(repo, 'add', '--', *files)
+    _git(repo, 'commit', '-q', '--no-verify', '-m', message, when=when)
+
+
+def _init_repo(repo):
+    os.makedirs(repo, exist_ok=True)
+    _git(repo, 'init', '-q')
+    _git(repo, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+    # Local settings that what mtv reads depends on, so a reader's global config can't change it.
+    _git(repo, 'config', 'core.abbrev', '7')
+    _git(repo, 'config', 'status.showUntrackedFiles', 'normal')
+
+
+def _make_central(root):
+    """central/loop (clean, no upstream), central/proj (dirty, ahead 2 / behind 1), and
+    central/notes (a plain folder, not a repo: skipped)."""
+    central = os.path.join(root, 'central')
+    loop = os.path.join(central, 'loop')
+    _init_repo(loop)
+    _commit(loop, {'GOALS.md': DOCS['GOALS']}, 'Goals for the loop', '2026-11-18T08:00:00+00:00')
+    _commit(loop, {'PLAN.md': DOCS['PLAN'], 'LEARNINGS.md': DOCS['LEARNINGS']}, 'Plan and learnings',
+            '2026-11-18T08:30:00+00:00')
+    proj = os.path.join(central, 'proj')
+    _init_repo(proj)
+    _commit(proj, {'README.md': '# proj\n'}, 'Initial commit', '2026-11-18T09:00:00+00:00')
+    _git(proj, 'branch', 'feature/parser')
+    _commit(proj, {'CHANGES.md': '- main fix\n'}, 'Fix on main', '2026-11-19T09:00:00+00:00')
+    _git(proj, 'checkout', '-q', 'feature/parser')
+    _git(proj, 'branch', '-q', '--set-upstream-to=main')
+    _commit(proj, {'parser.py': 'def parse(s):\n    return s\n'}, 'Add the parser', '2026-11-19T10:00:00+00:00')
+    _commit(proj, {'parser.py': 'def parse(s):\n    return s.split()\n'}, 'Parser: split on spaces',
+            '2026-11-20T10:00:00+00:00')
+    with open(os.path.join(proj, 'README.md'), 'a', encoding='utf-8') as f:
+        f.write('Work in progress.\n')           # modified, uncommitted
+    with open(os.path.join(proj, 'scratch.txt'), 'w', encoding='utf-8') as f:
+        f.write('untracked\n')                    # untracked
+    os.makedirs(os.path.join(central, 'notes'), exist_ok=True)
+    with open(os.path.join(central, 'notes', 'todo.md'), 'w', encoding='utf-8') as f:
+        f.write('not a repo\n')
+
+
 def make_loop(root, kind='basic'):
     dot = os.path.join(root, '.10km')
     os.makedirs(dot, exist_ok=True)
@@ -47,7 +118,7 @@ def make_loop(root, kind='basic'):
     usage = []
     if kind == 'fresh':
         x("insert into loop values (1, 0, 0, 0, 'plan', 1, null, '2026-11-01T10:00:00Z')")
-    elif kind == 'basic':
+    elif kind in ('basic', 'full'):
         x("insert into loop values (1, 3, 1, 0, 'execute', 0, null, '2026-11-20T12:00:00Z')")
         for c, day in ((1, 18), (2, 19), (3, 20)):
             st = 'open' if c == 3 else 'closed'
@@ -118,4 +189,6 @@ def make_loop(root, kind='basic'):
     con.commit()
     con.close()
     _write_usage(dot, usage)
+    if kind == 'full':
+        _make_central(root)
     return root

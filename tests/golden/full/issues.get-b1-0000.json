@@ -1,0 +1,17 @@
+{
+  "answered_at": null,
+  "assignee_role": "planner",
+  "assigner_role": "operator",
+  "assigner_session": null,
+  "branch": null,
+  "created_at": "2026-11-19T13:00:00Z",
+  "description": "Labels are misaligned.",
+  "id": "b1-0000",
+  "resolution": null,
+  "resolved_at": null,
+  "severity": "low",
+  "status": "open",
+  "title": "Tidy the settings page",
+  "type": "backlog",
+  "urgent_if": null
+}
