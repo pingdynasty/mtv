@@ -31,7 +31,7 @@ What can go wrong, each its own exception (all ClientError but ToolError):
 - ToolError: the tool ran and returned `isError: true`; carries its message.
 
 Backoff and Reconnector restart a loop's client after it dies, waiting 1, 2, 4
-... 60 s between attempts (for server.py; not wired in yet).
+... 60 s between attempts (mtv/loops.py uses them, one client per loop).
 """
 import itertools
 import json
@@ -62,16 +62,20 @@ STOP_GRACE = 2.0              # seconds between closing stdin and killing the se
 log = logging.getLogger('mtv.client')
 
 
-def server_argv(root, exec_prefix=None, read_only=False):
+def server_argv(root, exec_prefix=None, read_only=False, tenkm=''):
     """The command that serves the loop at `root`: `<root>/central/loop/bin/10km mcp`,
     after `exec_prefix` (e.g. ['docker', 'exec', '-i', 'beta']) when given. Without
     a prefix the root is a local path (`~` expanded); with one it is the path as the
-    prefix's command sees it, used as written."""
+    prefix's command sees it, used as written. `tenkm`, a 10km checkout, serves a
+    local loop instead (`<tenkm>/bin/10km mcp`; the caller sets LOOP_ROOT); it doesn't
+    apply with a prefix. `read_only` adds `--read-only` (M31)."""
     if exec_prefix:
-        tenkm = posixpath.join(root, 'central', 'loop', 'bin', '10km')
+        tenkm_exe = posixpath.join(root, 'central', 'loop', 'bin', '10km')
+    elif tenkm:
+        tenkm_exe = os.path.join(os.path.abspath(os.path.expanduser(tenkm)), 'bin', '10km')
     else:
-        tenkm = os.path.join(os.path.abspath(os.path.expanduser(root)), 'central', 'loop', 'bin', '10km')
-    return list(exec_prefix or []) + [tenkm, 'mcp'] + (['--read-only'] if read_only else [])
+        tenkm_exe = os.path.join(os.path.abspath(os.path.expanduser(root)), 'central', 'loop', 'bin', '10km')
+    return list(exec_prefix or []) + [tenkm_exe, 'mcp'] + (['--read-only'] if read_only else [])
 
 
 # --- errors ----------------------------------------------------------------------
@@ -131,10 +135,12 @@ class ProtocolError(ClientError):
 
 
 class ToolError(Exception):
-    """The tool returned isError: true; str() is its message."""
+    """The tool returned isError: true; str() is its message, `data` its
+    structuredContent when it has one (a failed write's {code, stdout, stderr, secs},
+    M34), else None."""
 
-    def __init__(self, tool, message):
-        self.tool = tool
+    def __init__(self, tool, message, data=None):
+        self.tool, self.data = tool, data
         super().__init__(message)
 
 
@@ -327,7 +333,9 @@ class Client:
         if result.get('isError'):
             texts = [c.get('text', '') for c in result.get('content') or []
                      if isinstance(c, dict) and c.get('type') == 'text']
-            raise ToolError(name, '\n'.join(t for t in texts if t) or f'{name} failed')
+            data = result.get('structuredContent')
+            raise ToolError(name, '\n'.join(t for t in texts if t) or f'{name} failed',
+                            data if isinstance(data, dict) else None)
         data = result.get('structuredContent')
         if not isinstance(data, dict):
             raise ProtocolError(f'{name}: the result has no structuredContent')
@@ -464,6 +472,7 @@ class Reconnector:
             if c is not None:  # it died: wait before replacing it
                 self.current = None
                 self.error = c.dead or ServerDied("the loop's MCP server stopped")
+                c.close()  # release its pipes (the process has gone, or is killed)
                 if self._connected_at is not None and now - self._connected_at >= self.backoff.cap:
                     self.backoff.reset()
                 self.next_try = now + self.backoff.failed()

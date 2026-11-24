@@ -1,0 +1,170 @@
+"""A fake `10km mcp` for mtv's server tests: answers 10km's read tools from golden files.
+
+    python3 tests/fake_loop_server.py --golden tests/golden/basic [--record FILE]
+        [--read-only] [--die-file FILE] [--token-file FILE] [--supported V] [--drop TOOL]...
+
+Read tools (spec §2) answer with tests/golden/<fixture>/ files, mtv 0.1's output,
+wrapped as 10km wraps non-object values (M41) and with cycles' `imported` (M73):
+list tools return their one golden file whatever the arguments; get tools the file
+named by the id (`cycles.get-2.json`), an unknown or null record being isError
+(M46); metrics.buckets the file for `by`. loop.changes's token is the content of
+--token-file (default `t0`). status.report and the write tools (absent with
+--read-only, M31) return {code, stdout, stderr, secs}, stdout being the call as
+JSON; a write whose `resolution` or `title` is `FAIL` exits 1 (isError with the
+result, M34).
+
+--record appends one JSON line per process start ({"start": argv, "env": {...}})
+and per tools/call ({"tool", "arguments"}). --die-file: when that file exists, a
+tools/call makes the server exit 3 (a crash). --supported changes
+server/discover's supportedVersions (a revision mismatch). Standard library only.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import threading
+
+import fake_mcp_server as fake
+
+READ = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get',
+        'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.log',
+        'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status', 'status.report')
+WRITE = ('issues.answer', 'issues.resolve', 'issues.create_backlog', 'loop.stop', 'loop.kill',
+         'loop.resume', 'loop.start', 'loop.dispatch', 'sessions.done')
+GET = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'audits.get': 'id',
+       'sessions.get': 'name', 'sessions.log': 'name', 'docs.get': 'name'}
+OBJ = {'type': 'object'}
+_record_lock = threading.Lock()
+
+
+class Missing(Exception):
+    pass
+
+
+def load(golden, stem):
+    p = os.path.join(golden, stem + '.json')
+    if not os.path.exists(p):
+        raise Missing(stem)
+    with open(p, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def imported(c):
+    return bool(re.match(r'imported from project history', c.get('headline') or '', re.I)
+                and not c.get('planner_session'))
+
+
+def read(golden, tool, args, token_file):
+    if tool == 'loop.changes':
+        token = 't0'
+        if token_file and os.path.exists(token_file):
+            with open(token_file) as f:
+                token = f.read().strip()
+        return {'token': token, 'changed': args.get('since') != token}
+    if tool == 'status.report':
+        return {'code': 0, 'stdout': 'loop: running\n', 'stderr': '', 'secs': 0.1}
+    if tool in GET:
+        key = args.get(GET[tool])
+        try:
+            v = load(golden, f'{tool}-{key}')
+        except Missing:
+            if tool == 'sessions.log':
+                return {'exists': False, 'events': []}
+            raise
+        if v is None:
+            raise Missing(key)
+        if tool == 'docs.get':
+            return {'name': key, 'text': v}
+        if tool == 'cycles.get':
+            v['imported'] = imported(v)
+        return v
+    stem = f'metrics.buckets-{args.get("by") or "cycle"}' if tool == 'metrics.buckets' else tool
+    v = load(golden, stem)
+    if tool == 'loop.schema':
+        return {'user_version': v[0], 'supported': v[1], 'missing': v[2]}
+    if tool == 'audits.list':
+        return {'rows': v}
+    if tool == 'repos.status':
+        return {'repos': v}
+    if tool == 'cycles.list':
+        for c in v['rows']:
+            c['imported'] = imported(c)
+    return v
+
+
+def record(path, entry):
+    if path:
+        with _record_lock, open(path, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(entry) + '\n')
+
+
+def call(a, rid, name, arguments):
+    record(a.record, {'tool': name, 'arguments': arguments})
+    if a.die_file and os.path.exists(a.die_file):
+        sys.stderr.write('fake 10km mcp: dying\n')
+        sys.stderr.flush()
+        os._exit(3)
+    tools = tool_names(a)
+    if name not in tools:
+        return fake.error(rid, -32602, f'Unknown tool: {name}')
+    if name in WRITE:
+        res = {'code': 0, 'stdout': json.dumps({'tool': name, 'arguments': arguments}), 'stderr': '',
+               'secs': 0.01}
+        if 'FAIL' in (arguments.get('resolution'), arguments.get('title')):
+            res.update(code=1, stdout='', stderr='msm: refused')
+            return fake.result(rid, {'content': [{'type': 'text', 'text': f'{name} exited 1: msm: refused'}],
+                                     'structuredContent': res, 'isError': True})
+        return fake.result(rid, fake.tool_result(res))
+    try:
+        fake.result(rid, fake.tool_result(read(a.golden, name, arguments, a.token_file)))
+    except Missing as e:
+        fake.result(rid, {'content': [{'type': 'text', 'text': f'{name}: no such record: {e}'}],
+                          'isError': True})
+
+
+def tool_names(a):
+    return [t for t in READ + (() if a.read_only else WRITE) if t not in a.drop]
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('mcp', nargs='?')                 # `10km mcp`: the command word
+    p.add_argument('--golden', required=True)
+    p.add_argument('--record')
+    p.add_argument('--read-only', action='store_true')
+    p.add_argument('--die-file')
+    p.add_argument('--token-file')
+    p.add_argument('--supported')
+    p.add_argument('--drop', action='append', default=[])
+    a = p.parse_args()
+    record(a.record, {'start': sys.argv[1:], 'env': {
+        'keys': sorted(os.environ), 'LOOP_ROOT': os.environ.get('LOOP_ROOT')}})
+
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        message = json.loads(line)
+        if 'id' not in message:
+            continue
+        rid, method, params = message['id'], message.get('method'), message.get('params') or {}
+        meta = params.get('_meta') or {}
+        if meta.get(fake.META_VERSION) != fake.VERSION:
+            fake.error(rid, -32022, 'Unsupported protocol version',
+                       {'supported': [fake.VERSION], 'requested': meta.get(fake.META_VERSION)})
+        elif method == 'server/discover':
+            fake.result(rid, {'supportedVersions': a.supported.split(',') if a.supported else [fake.VERSION],
+                              'capabilities': {'tools': {}}, 'instructions': 'fake loop',
+                              'ttlMs': 0, 'cacheScope': 'private'})
+        elif method == 'tools/list':
+            fake.result(rid, {'tools': [{'name': t, 'description': t, 'inputSchema': OBJ, 'outputSchema': OBJ}
+                                        for t in tool_names(a)], 'ttlMs': 0, 'cacheScope': 'private'})
+        elif method == 'tools/call':
+            threading.Thread(target=call, args=(a, rid, params.get('name'), params.get('arguments') or {}),
+                             daemon=True).start()
+        else:
+            fake.error(rid, -32601, f'Method not found: {method}')
+
+
+if __name__ == '__main__':
+    main()

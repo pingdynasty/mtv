@@ -12,13 +12,16 @@ Command-line loop roots are added to the file's loops. Example:
       "host": "127.0.0.1",
       "port": 8710,
       "allow_actions": false,
+      "read_only": false,
       "operator": "alice",
       "token_env": "MTV_TOKEN"
     }
 
-"tenkm" is optional: by default mtv runs each loop's own installation,
-<root>/central/loop/bin, with the loop's host.env sourced. Set it to run every
-loop's commands from one 10km checkout instead.
+mtv reads and acts on each loop through the loop's own MCP server, `<root>/central/loop/bin/10km
+mcp` (10km reads the loop's host.env itself). "tenkm" is optional: set it to serve every local
+loop from one 10km checkout instead (`<tenkm>/bin/10km mcp` with LOOP_ROOT=<root>).
+"read_only" starts every loop's server with --read-only (no write tools), as does leaving
+"allow_actions" off.
 """
 import json
 import os
@@ -30,6 +33,7 @@ DEFAULTS = {
     'host': '127.0.0.1',
     'port': 8710,
     'allow_actions': False,
+    'read_only': False,
     'operator': '',
     'token_env': 'MTV_TOKEN',
     'state_dir': '~/.local/state/mtv',
