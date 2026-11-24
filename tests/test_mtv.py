@@ -848,7 +848,7 @@ class TestTerminal(TestServer):
         self.start(allow=True, sessions=True)
         _, a = self.lease()                                                # tab A
         code, b = self.lease()                                             # tab B: read-only
-        self.assertEqual((code, b['writer']), (409, False))
+        self.assertEqual((code, b['writer'], b['lease']), (200, False, None))
         self.assertEqual(self.lease(lease=a['lease'])[1]['lease'], a['lease'])       # A renews
         code, r = self.post('terminal-write', {'name': self.TERM, 'data': b64(b'x')})   # no lease
         self.assertEqual((code, r['writer']), (409, False))
@@ -860,7 +860,7 @@ class TestTerminal(TestServer):
         self.assertEqual((code, b['writer']), (200, True))
         self.assertNotEqual(b['lease'], a['lease'])
         self.assertEqual(self.post('terminal-write', {'name': self.TERM, 'data': b64(b'y'), 'lease': a['lease']})[0], 409)
-        self.assertEqual(self.lease(lease=a['lease'])[0], 409)             # A is read-only now
+        self.assertEqual(self.lease(lease=a['lease'])[1]['writer'], False)   # A is read-only now
         self.assertEqual(self.post('terminal-write', {'name': self.TERM, 'data': b64(b'y'), 'lease': b['lease']})[0], 200)
         self.assertEqual(self.lease(name=op_sessions.TERMX)[0], 200)       # one lease per session
         log = self.log()

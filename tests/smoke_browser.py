@@ -2,7 +2,9 @@
 fixture loops (tests/fake_loop_server.py, answering from tests/golden/) and fails on any
 script error or empty chart. Then, on a console with --allow-actions and --allow-sessions,
 the operator-session views (spec §4): the dashboard's panel, the session page in each
-state (tests/op_sessions.py), and a launch from the launch page; and, read-only, the
+state (tests/op_sessions.py), and a launch from the launch page; an interactive
+session's terminal (typing and the echo when xterm.js is in mtv/static/vendor/, else the
+plain-text terminal), take over, restart and an interactive launch; and, read-only, the
 launch page disabled with its reason.
 
     pip install playwright && playwright install chromium
@@ -76,7 +78,7 @@ def check_sessions(p, tmp, fails, ro_port):
     try:
         page.goto(f'http://127.0.0.1:{port}/#/')
         page.wait_for_selector('#ops tr.r', timeout=10000)
-        ok('ops dashboard panel', page.locator('#ops tr.r').count() == 5)
+        ok('ops dashboard panel', page.locator('#ops tr.r').count() == 7)
         for name, state in op_sessions.STATES.items():
             page.goto(f'http://127.0.0.1:{port}/#/session/{name}')
             page.wait_for_selector('#opstate', timeout=10000)
@@ -101,6 +103,7 @@ def check_sessions(p, tmp, fails, ro_port):
         page.click('#opbtn button:has-text("cancel session")')
         page.wait_for_url('**/#/', timeout=10000)
         ok('ops cancel: back on the dashboard', 'cancelled' in page.inner_text('main'))
+        check_terminal(page, b, port, ok)
         page.goto(f'http://127.0.0.1:{ro_port}/#/launch')
         page.wait_for_selector('#lb', timeout=10000)
         ok('read-only launch page: disabled with the reason', page.is_disabled('#lb') and page.locator('#lro').count() == 1)
@@ -110,6 +113,61 @@ def check_sessions(p, tmp, fails, ro_port):
         b.close()
         httpd.shutdown()
         app.close()
+
+
+XTERM = all(os.path.isfile(os.path.join(HERE, '..', 'mtv', 'static', 'vendor', f)) for f in ('xterm.js', 'xterm.css'))
+SCREEN = """() => { const b = TERM && TERM.x && TERM.x.buffer.active; if (!b) return '';
+    const out = []; for (let i = 0; i < b.length; i++) out.push(b.getLine(i).translateToString(true));
+    return out.join('\\n'); }"""
+
+
+def check_terminal(page, browser, port, ok):
+    """spec §4 task B: the interactive session's terminal against the fake agent, which echoes.
+    With xterm.js bundled: type and see the echo, a second tab read-only until it takes over.
+    Without it: the plain-text terminal, escapes stripped, no input."""
+    url = f'http://127.0.0.1:{port}/#/session/'
+    page.goto(url + op_sessions.TERM)
+    page.wait_for_selector('#tagent[data-alive=true]', timeout=10000)
+    if XTERM:
+        page.wait_for_selector('#tmode[data-writer=true]', timeout=10000)
+        page.click('#term')
+        page.keyboard.type('echo hi')
+        page.keyboard.press('Enter')
+        page.wait_for_function(f'({SCREEN})().includes("helloecho hi")', timeout=10000)   # after the log's "$ hello"
+        page.wait_for_function(f'/echo hi\\n\\$/.test(({SCREEN})())', timeout=10000)      # Enter: the next prompt
+        ok('terminal: typing shows the echo', 'helloecho hi' in page.evaluate(SCREEN))
+        other = browser.new_page()
+        other.on('dialog', lambda d: d.accept())
+        other.goto(url + op_sessions.TERM)
+        other.wait_for_selector('#tmode[data-writer=false]', timeout=10000)
+        ok('terminal: a second tab is read-only, with take over', other.is_visible('#ttake'))
+        other.click('#ttake')
+        other.wait_for_selector('#tmode[data-writer=true]', timeout=10000)
+        page.wait_for_selector('#tmode[data-writer=false]', timeout=15000)    # at its next renewal
+        ok('terminal: take over makes the first tab read-only', True)
+        other.close()
+    else:
+        page.wait_for_function("(document.querySelector('#tplain')||{}).textContent.includes('$ hello')", timeout=10000)
+        text = page.text_content('#tplain')
+        ok('terminal without xterm.js: plain text, escapes stripped', 'fake agent\n$ hello' in text and '\x1b' not in text,
+           repr(text))
+        ok('terminal without xterm.js: the note, no input',
+           "isn't bundled" in page.text_content('#tnote') and not page.is_visible('#ttake'))
+        print('  skip terminal typing: xterm.js is not in mtv/static/vendor/')
+    page.goto(url + op_sessions.TERMX)
+    page.wait_for_selector('#trestart', state='visible', timeout=10000)
+    ok('terminal: exit code shown', 'exited with code 1' in page.text_content('#tagent'))
+    page.click('#trestart')
+    page.wait_for_selector('#tagent[data-alive=true]', timeout=15000)
+    ok('terminal: restart agent', True)
+    page.goto(f'http://127.0.0.1:{port}/#/launch')
+    page.click('#lk-term')
+    page.fill('#u', 'alice')
+    ok('interactive launch: the command', '--terminal --cols' in page.text_content('#lcmd'))
+    page.click('#lb')
+    page.wait_for_selector('#tagent[data-alive=true]', timeout=10000)
+    ok('interactive launch opens the session with its terminal', '#/session/operator-alice-' in page.url, page.url)
+    page.evaluate("setLK('one')")
 
 
 def main():

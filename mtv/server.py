@@ -602,7 +602,8 @@ def make_handler(app):
             self.send(200, r)
 
         def terminal_lease(self, loop, p):
-            """{name, lease?, take?} -> {lease, writer: true}, or 409 while another tab holds it.
+            """{name, lease?, take?} -> {lease, writer: true}, or {lease: null, writer: false} while
+            another tab holds it (a write without the lease is the 409).
             A drives action: refused (403) as typing is."""
             name = str(p.get('name') or '')
             if not SESSION_NAME.fullmatch(name):
@@ -614,8 +615,9 @@ def make_handler(app):
                 if not st[part]['enabled']:
                     return self.send(403, {'error': st[part]['reason']})
             r = app.lease(loop, name, p.get('lease'), bool(p.get('take')))
-            if r is None:
-                return self.send(409, {'error': 'Another tab is typing into this terminal.', 'writer': False})
+            if r is None:                               # an answer, not a failure: read-only tabs ask every 5 s
+                return self.send(200, {'lease': None, 'writer': False,
+                                       'reason': 'Another tab is typing into this terminal.'})
             self.send(200, r)
 
     return H
