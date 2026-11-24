@@ -9,6 +9,9 @@
   crash, a missing tool and protocol errors, and restart with backoff. Not used by the server
   yet. Tested against a fake server (`make test`) and a server built on the official MCP SDK
   (`make conformance`, needs `MCP_SDK_PYTHON`).
+- `make parity`: a real `10km mcp` (`$TENKM`, else `../10km`), driven by `mtv/client.py`, must
+  give mtv 0.1's output (the golden files) on every fixture loop, and every read tool must have
+  a golden file with content.
 
 ## 0.1.0 (2026-11-23)
 
