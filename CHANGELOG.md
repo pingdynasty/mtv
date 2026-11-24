@@ -38,6 +38,20 @@
   mark done and cancel session buttons with confirmations. The dashboard lists active operator
   sessions. New routes: `/api/<loop>/worktrees?name=` (`sessions.worktrees`),
   `/api/<loop>/opsession?name=` and `/api/<loop>/opsessions`.
+- Interactive operator sessions (spec §4, task B): the launch page's *interactive* choice starts
+  one (`sessions.start_interactive`) and opens its page, which shows the agent's terminal:
+  xterm.js when `mtv/static/vendor/xterm.js` and `xterm.css` are there (not bundled yet; see the
+  README), else read-only plain text. The page replays the last 1 MB of terminal.log, polls
+  from its offset (250 ms while visible and busy, backing off), sends keystrokes and its size,
+  and on exit shows the exit code and *restart agent* (`sessions.restart_interactive`). One tab
+  types at a time, holding a writer lease from mtv's server; other tabs are read-only with
+  *take over*. New route `/api/<loop>/terminal?name=&offset=&max_bytes=` (or `&replay=1`;
+  `sessions.terminal_read`, 64 KB polls, at most 1 MB); new actions `session-start-interactive`,
+  `session-restart`, `terminal-write`, `terminal-resize` and `terminal-lease`, which need
+  `allow_actions` and `allow_sessions` (403 otherwise; a write without the lease is 409). The
+  action log records a terminal opened (first keystroke or take-over) and by whom, never the
+  keystrokes. An interactive session's exit code comes from `sessions.terminal_read`. Static
+  files are served with fixed content types for `.js` and `.css`.
 
 ## 0.1.0 (2026-11-23)
 
