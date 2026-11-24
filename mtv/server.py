@@ -182,6 +182,7 @@ class App:
         d['actions'] = actions
         d['loops'] = [{'id': i, 'name': self.loops[i].name} for i in self.order]
         d['version'] = __version__
+        d['exec'] = loop.exec_prefix                               # a container loop's prefix
         body = json.dumps(d, default=str, separators=(',', ':')).encode()
         etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
         with self._lock:
@@ -196,7 +197,7 @@ class App:
         out = []
         for i in self.order:
             l = self.loops[i]
-            e = {'id': i, 'name': l.name, 'root': l.root}
+            e = {'id': i, 'name': l.name, 'root': l.root, 'exec': l.exec_prefix}
             try:
                 live = l.call('loop.live')
                 lp = live.get('loop') or {}

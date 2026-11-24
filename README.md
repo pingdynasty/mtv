@@ -28,7 +28,7 @@ Or put the loops in a settings file, `~/.config/mtv/config.json` (or `$MTV_CONFI
 {
   "loops": [
     {"name": "alpha", "root": "~/loops/alpha"},
-    {"name": "beta",  "root": "~/loops/beta"}
+    {"name": "beta",  "exec": ["docker", "exec", "-i", "beta"], "root": "/home/monkey/loop"}
   ],
   "allow_actions": false,
   "operator": "alice"
@@ -37,8 +37,8 @@ Or put the loops in a settings file, `~/.config/mtv/config.json` (or `$MTV_CONFI
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `loops` | `[]` | Loop roots (the folder holding `.10km/`), with optional names. Command-line roots are added. |
-| `tenkm` | none | Optional override: serve every local loop with this 10km checkout (`<tenkm>/bin/10km mcp`, with `LOOP_ROOT=<root>`) instead of its own `central/loop`. |
+| `loops` | `[]` | Loop roots (the folder holding `.10km/`), with optional names. Command-line roots are added. A loop may have an `exec` prefix (see [Container loops](#container-loops)): its `root` is then the loop as the exec command sees it. Two entries are the same loop when both `exec` and `root` match. |
+| `tenkm` | none | Optional override: serve every local loop with this 10km checkout (`<tenkm>/bin/10km mcp`, with `LOOP_ROOT=<root>`) instead of its own `central/loop`. It doesn't apply to loops with `exec`. |
 | `host`, `port` | `127.0.0.1`, `8710` | Where to listen. |
 | `allow_actions` | `false` | Enable the buttons that change a loop. While off, loops' servers start with `--read-only`. |
 | `allow_sessions` | `false` | (`--allow-sessions`) Also let the console start operator sessions and their agents (the launch page). Needs `allow_actions`; see [Operator sessions](#operator-sessions). |
@@ -61,6 +61,27 @@ the loop as unavailable, with the reason. A loop whose `10km mcp` exits before a
 from before `mcp`) is shown as needing a 10km update, with the command to merge it; a server
 that speaks another MCP revision is shown with both revisions.
 
+### Container loops
+
+A loop in a container is reached through an `exec` prefix, a non-empty list of strings, instead
+of a bind mount:
+
+```json
+{"name": "beta", "exec": ["docker", "exec", "-i", "beta"], "root": "/home/monkey/loop"}
+```
+
+mtv then runs `docker exec -i beta /home/monkey/loop/central/loop/bin/10km mcp` (with
+`--read-only` when mtv's servers are read-only), so the loop's 10km runs inside the container,
+with its limits. `root` is the loop's path as the exec command sees it (inside the container):
+mtv uses it as written, without expanding `~`, making it absolute or checking it on the host,
+and never reads the loop's files itself. `tenkm` doesn't apply. Use `-i` and not `-t`: mtv speaks
+to the server over its stdin and stdout. The exec command gets mtv's environment less the loop and
+session variables above (`docker exec` passes none of it into the container). Restarts and "needs
+a 10km update" work as for a local loop; that message gives the merge commands through the exec
+prefix, and, since a failing exec command (say, a stopped container) also exits before answering,
+the exec command's last error. Any command that runs its arguments with stdio attached works as a
+prefix, such as `["ssh", "loophost"]`. The settings page shows the prefix.
+
 ## Actions
 
 With `--allow-actions`, the page can answer or resolve escalations, add backlog items, stop, kill,
@@ -69,7 +90,10 @@ tools (`issues.answer`, `loop.kill`, `sessions.done`, ...), which runs the loop'
 `10km` command, so the commands' own checks apply (for example, resume is refused while a blocking
 escalation is open). Answers and resolutions pass the `operator` name, and 10km appends
 `(by <operator> via mtv)`. Every action is logged with the operator's name in `actions.jsonl`.
-`10km doctor` and `10km metrics` have no tool yet and run from a shell.
+*Run 10km metrics* (on the cost and metrics page, and per cycle) calls the read tool
+`metrics.report` (with the cycle), so it works with actions off and on a `--read-only` server; a
+10km without that tool is reported as needing an update. `10km doctor` has no tool yet and runs
+from a shell.
 
 ### Operator sessions
 
@@ -129,10 +153,10 @@ Because mtv runs the loop's own code, it belongs in the loop's sandbox:
   treat `$MTV_TOKEN` as readable by the loop.
 - **Inside the loop's container** (`docker exec -d myloop mtv /home/monkey/loop --host 0.0.0.0`,
   with the port published to `127.0.0.1`): the same, plus the container's limits.
-- **On the host, for a container loop:** bind-mount the loop folder
-  (`-v ~/loops/myloop:/home/monkey/loop`) and keep actions off: the loop's `10km mcp` would run
-  on the host, not in the container. Reaching it through `docker exec -i`, with no bind mount,
-  is planned (see the roadmap).
+- **On the host, for a container loop:** give the loop an `exec` prefix
+  (`["docker", "exec", "-i", "myloop"]`, see [Container loops](#container-loops)), so its
+  `10km mcp` runs in the container, with no bind mount. mtv's user then needs access to the
+  docker daemon, which is root-equivalent on the host.
 - **A separate sidecar container** is a different sandbox from the loop's. Keep it read-only.
 
 SQLite in WAL mode needs write access to `.10km/` even for reading (for its `-shm` file), so run
@@ -166,7 +190,6 @@ sibling checkout `../10km`; without one that has `mcp`, the target fails with ex
 
 ## Roadmap
 
-- Container loops through `docker exec -i … 10km mcp` (an `exec` setting per loop).
 - Interactive operator sessions: talk with your agent in a terminal on the session page.
 
 The server tests run against fake `10km mcp` servers (`tests/fake_loop_server.py`) that answer

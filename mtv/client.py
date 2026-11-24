@@ -33,6 +33,7 @@ What can go wrong, each its own exception (all ClientError but ToolError):
 Backoff and Reconnector restart a loop's client after it dies, waiting 1, 2, 4
 ... 60 s between attempts (mtv/loops.py uses them, one client per loop).
 """
+import collections
 import itertools
 import json
 import logging
@@ -58,6 +59,7 @@ UNSUPPORTED_PROTOCOL_VERSION = -32022
 
 DEFAULT_TIMEOUT = 30.0        # seconds per call
 STOP_GRACE = 2.0              # seconds between closing stdin and killing the server
+STDERR_TAIL = 5               # stderr lines kept for an OldTenkmError
 
 log = logging.getLogger('mtv.client')
 
@@ -87,8 +89,8 @@ class ClientError(Exception):
 class OldTenkmError(ClientError):
     """`10km mcp` exited non-zero before writing to stdout: a 10km without mcp."""
 
-    def __init__(self, code, argv=()):
-        self.code, self.argv = code, list(argv)
+    def __init__(self, code, argv=(), stderr=()):
+        self.code, self.argv, self.stderr = code, list(argv), list(stderr)
         super().__init__(
             f'needs a 10km update: `10km mcp` exited with '
             f'status {code} before answering, so this loop\'s 10km has no MCP server; update '
@@ -183,6 +185,8 @@ class Client:
         self._write_lock = threading.Lock()
         self._got_output = False
         self._reader = None
+        self._err_reader = None
+        self._stderr_tail = collections.deque(maxlen=STDERR_TAIL)  # its last lines, for OldTenkmError
 
     # --- lifecycle ---
 
@@ -199,7 +203,9 @@ class Client:
         self._reader = threading.Thread(target=self._read_stdout, name=f'mcp-out {self.name}',
                                         daemon=True)
         self._reader.start()
-        threading.Thread(target=self._read_stderr, name=f'mcp-err {self.name}', daemon=True).start()
+        self._err_reader = threading.Thread(target=self._read_stderr, name=f'mcp-err {self.name}',
+                                            daemon=True)
+        self._err_reader.start()
         try:
             self.discover()
             self.list_tools()
@@ -375,7 +381,9 @@ class Client:
         with self._lock:
             if self.dead is None:
                 if code is not None and code > 0 and not self._got_output:
-                    self.dead = OldTenkmError(code, self.argv)
+                    if self._err_reader is not None:
+                        self._err_reader.join(1.0)       # its last stderr lines, for the reason
+                    self.dead = OldTenkmError(code, self.argv, self._stderr_tail)
                 elif code is None:
                     self.dead = ServerDied("the loop's MCP server closed its output")
                 else:
@@ -412,6 +420,7 @@ class Client:
             for line in iter(err.readline, b''):
                 text = line.decode('utf-8', 'replace').rstrip('\n')
                 if text:
+                    self._stderr_tail.append(text)
                     log.info('%s: %s', self.name, text)
         except (OSError, ValueError):
             pass

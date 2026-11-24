@@ -10,7 +10,7 @@ named by the id (`cycles.get-2.json`), an unknown or null record being isError
 (M46); metrics.buckets the file for `by`. loop.changes's token is the content of
 --token-file (default `t0`). status.report and the write tools (absent with
 --read-only, M31) return {code, stdout, stderr, secs}, stdout being the call as
-JSON; a write whose `resolution` or `title` is `FAIL` exits 1 (isError with the
+JSON (metrics.report's is `metrics [--cycle N]`, M109); a write whose `resolution` or `title` is `FAIL` exits 1 (isError with the
 result, M34).
 
 --record appends one JSON line per process start ({"start": argv, "env": {...}})
@@ -46,7 +46,7 @@ import fake_mcp_server as fake
 READ = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get',
         'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.log',
         'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
-        'status.report')
+        'status.report', 'metrics.report')
 WRITE = ('issues.answer', 'issues.resolve', 'issues.create_backlog', 'loop.stop', 'loop.kill',
          'loop.resume', 'loop.start', 'loop.dispatch', 'sessions.done', 'sessions.stop_agent',
          'sessions.cancel', 'sessions.start_one_shot')
@@ -82,6 +82,10 @@ def read(golden, tool, args, token_file):
         return {'token': token, 'changed': args.get('since') != token}
     if tool == 'status.report':
         return {'code': 0, 'stdout': 'loop: running\n', 'stderr': '', 'secs': 0.1}
+    if tool == 'metrics.report':                     # M109
+        cycle = args.get('cycle')
+        return {'code': 0, 'stdout': f'metrics{"" if cycle is None else f" --cycle {cycle}"}\n', 'stderr': '',
+                'secs': 0.1}
     if tool in GET:
         key = args.get(GET[tool])
         try:

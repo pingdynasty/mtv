@@ -15,8 +15,9 @@ agent); `session-stop` and `session-cancel` are sessions.stop_agent and
 sessions.cancel (M83). An action that starts a session or an agent, or types into
 one, `drives` it: the server also needs allow_sessions for it (spec §4).
 
-Actions mtv 0.1 had that no tool serves yet (`doctor`, `metrics`, `stop`) answer
-"not available".
+`metrics` is the read tool metrics.report(cycle?) (M109): like `status`, it doesn't
+write, so it works with actions off and against a --read-only server. Actions mtv
+0.1 had that no tool serves yet (`doctor`, `stop`) answer "not available".
 """
 import json
 import os
@@ -32,7 +33,6 @@ SEVERITIES = ('low', 'high', 'blocking')
 # 0.1 commands with no tool in this version: name -> why.
 NOT_AVAILABLE = {
     'doctor': "the loop's MCP server has no tool for 10km doctor; run it in a shell",
-    'metrics': "the loop's MCP server has no tool for 10km metrics; run it in a shell",
     'stop': "the loop's MCP server has no tool for 10km stop; use stop or kill (10km pause)",
 }
 
@@ -73,8 +73,9 @@ def build(cmd, p):
     if cmd == 'doctor':
         return Action(cmd, None, {}, ['10km', 'doctor'], writes=False, unavailable=NOT_AVAILABLE[cmd])
     if cmd == 'metrics':
-        return Action(cmd, None, {}, ['10km', 'metrics'] + (['--cycle', s('cycle')] if s('cycle').isdigit() else []),
-                      writes=False, unavailable=NOT_AVAILABLE[cmd])
+        cycle = s('cycle') if s('cycle').isascii() else ''
+        return Action(cmd, 'metrics.report', {'cycle': int(cycle)} if cycle.isdigit() else {},  # M109
+                      ['10km', 'metrics'] + (['--cycle', cycle] if cycle.isdigit() else []), writes=False)
     if cmd == 'pause':                                  # M63
         reason = s('reason').strip()
         now = bool(p.get('now'))

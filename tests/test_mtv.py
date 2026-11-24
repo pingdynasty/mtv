@@ -26,6 +26,8 @@ from mtv.server import App, op_state, op_user, serve                # noqa: E402
 import op_sessions                                                  # noqa: E402
 
 FAKE = os.path.join(HERE, 'fake_loop_server.py')
+FAKE_EXEC = os.path.join(HERE, 'fake_exec.py')
+INSIDE = '/home/monkey/loop'                     # a container loop's root, as the container sees it
 GOLDEN = os.path.join(HERE, 'golden')
 
 
@@ -98,6 +100,55 @@ class TestConfig(Tmp):
         cfg = config.load(None, [os.path.join(self.tmp, 'a', 'x'), os.path.join(self.tmp, 'b', 'x')])
         self.assertEqual([l['id'] for l in cfg['loops']], ['x', 'x-2'])
 
+    def write(self, data):
+        p = os.path.join(self.tmp, 'c.json')
+        with open(p, 'w') as f:
+            json.dump(data, f)
+        return p
+
+    def test_exec_loops(self):
+        dk = ['docker', 'exec', '-i', 'beta']
+        cfg = config.load(self.write({'loops': [
+            {'name': 'alpha', 'root': '~/loops/alpha'},
+            {'name': 'beta', 'exec': dk, 'root': '~/loop'},          # as written: no ~ expansion
+            {'exec': dk, 'root': 'rel/loop'},                        # not made absolute, not checked
+            {'exec': ['ssh', 'host'], 'root': '/srv/loop/'},
+        ], 'tenkm': '/src/10km'}))
+        a, b, c, d = cfg['loops']
+        self.assertEqual(a, {'name': 'alpha', 'root': os.path.expanduser('~/loops/alpha'), 'id': 'alpha'})
+        self.assertNotIn('exec', a)                                  # without exec: unchanged
+        self.assertEqual(b, {'name': 'beta', 'root': '~/loop', 'exec': dk, 'id': 'beta'})
+        self.assertEqual((c['root'], c['name']), ('rel/loop', 'loop'))
+        self.assertEqual((d['root'], d['name']), ('/srv/loop/', 'loop'))
+        self.assertEqual([l['id'] for l in cfg['loops']], ['alpha', 'beta', 'loop', 'loop-2'])
+        lb = from_config(dict(cfg, allow_actions=True))[1]          # exec passed through; tenkm doesn't apply
+        self.assertEqual(lb.exec_prefix, dk)
+        self.assertEqual(lb.argv, dk + ['~/loop/central/loop/bin/10km', 'mcp'])
+        self.assertNotIn('LOOP_ROOT', lb.env)
+
+    def test_exec_duplicates(self):
+        dk = ['docker', 'exec', '-i', 'beta']
+        cfg = config.load(self.write({'loops': [
+            {'exec': dk, 'root': INSIDE}, {'name': 'again', 'exec': dk, 'root': INSIDE},   # same loop
+            {'exec': ['docker', 'exec', '-i', 'gamma'], 'root': INSIDE},              # another container
+            INSIDE,                                                                    # a local loop
+        ]}))
+        self.assertEqual([(l['root'], l.get('exec')) for l in cfg['loops']],
+                         [(INSIDE, dk), (INSIDE, ['docker', 'exec', '-i', 'gamma']), (INSIDE, None)])
+
+    def test_exec_errors(self):
+        for loop, msg in (({'exec': [], 'root': '/l'}, '"exec" must be a non-empty list'),
+                          ({'exec': 'docker exec -i beta', 'root': '/l'}, '"exec" must be a non-empty list'),
+                          ({'exec': ['docker', 3], 'root': '/l'}, 'non-empty strings'),
+                          ({'exec': ['docker', ''], 'root': '/l'}, 'non-empty strings'),
+                          ({'exec': ['docker']}, 'needs a "root"'),
+                          ({'exec': ['docker'], 'root': ['/l']}, '"root" must be a string'),
+                          ({'exec': ['docker'], 'root': '/l', 'name': 7}, '"name" must be a string')):
+            with self.assertRaises(config.ConfigError) as e:
+                config.load(self.write({'loops': [{'root': '/x/a'}, loop]}))
+            self.assertTrue(str(e.exception).startswith('loops[1]: '), e.exception)
+            self.assertIn(msg, str(e.exception), loop)
+
 
 class TestActions(unittest.TestCase):
     """Actions become write-tool calls (M58-M66), with 0.1's checks and argv."""
@@ -135,11 +186,18 @@ class TestActions(unittest.TestCase):
         self.assertEqual(json.loads(b.argv[3])['assignee_role'], 'planner')
 
     def test_not_available(self):
-        for cmd, p in (('doctor', {}), ('metrics', {'cycle': '3'}), ('stop', {})):
+        for cmd, p in (('doctor', {}), ('stop', {})):
             a = build(cmd, p)
             self.assertIsNone(a.tool, cmd)
             self.assertTrue(a.unavailable, cmd)
-        self.assertEqual(build('metrics', {'cycle': '3'}).argv, ['10km', 'metrics', '--cycle', '3'])
+
+    def test_metrics(self):                                                  # M109
+        a = build('metrics', {'cycle': '3'})
+        self.assertEqual((a.tool, a.arguments, a.argv, a.writes, a.unavailable),
+                         ('metrics.report', {'cycle': 3}, ['10km', 'metrics', '--cycle', '3'], False, None))
+        for p in ({}, {'cycle': ''}, {'cycle': 'x'}, {'cycle': '\u00b3'}):
+            a = build('metrics', p)
+            self.assertEqual((a.tool, a.arguments, a.argv), ('metrics.report', {}, ['10km', 'metrics']), p)
 
     def test_session_actions(self):
         """spec §4: launch is sessions.start_one_shot (M89), message required; stop and cancel (M83)."""
@@ -283,6 +341,114 @@ class TestLoops(Tmp):
             lp.call('loop.live')
         self.assertIn("can't start", str(e.exception))
         lp.close()
+
+
+class TestExecLoops(Tmp):
+    """Container loops: the server runs through the exec prefix (tests/fake_exec.py
+    standing in for `docker exec -i beta`), the loop's root being INSIDE, a path that
+    doesn't exist on the host; fake_exec maps it to a temporary directory."""
+
+    def setUp(self):
+        super().setUp()
+        self.host = self.loop_root('beta')
+        self.execs = os.path.join(self.tmp, 'execs.jsonl')
+
+    def prefix(self, *extra):
+        return [sys.executable, FAKE_EXEC, '--map', f'{INSIDE}={self.host}', '--record', self.execs, *extra,
+                'beta']
+
+    def loop(self, *extra, **kw):
+        cfg = {'loops': [{'id': 'beta', 'name': 'beta', 'root': INSIDE, 'exec': self.prefix(*extra)}],
+               'allow_actions': True, 'tenkm': '/src/10km'}               # tenkm: not for exec loops
+        cfg.update(kw)
+        return from_config(cfg, backoff=Backoff(first=0.3, cap=60))[0]
+
+    def exec_runs(self):
+        if not os.path.exists(self.execs):
+            return []
+        with open(self.execs) as f:
+            return [json.loads(l) for l in f]
+
+    def test_argv_and_env(self):
+        self.assertFalse(os.path.exists(INSIDE))
+        os.environ.update(LOOP_SESSION='agent-session', LOOP_ROOT='/other', MSM_DB='/other/db', MTV_TOKEN='s')
+        try:
+            lp = self.loop()
+        finally:
+            for k in ('LOOP_SESSION', 'LOOP_ROOT', 'MSM_DB', 'MTV_TOKEN'):
+                del os.environ[k]
+        try:
+            self.assertEqual(lp.argv, self.prefix() + [f'{INSIDE}/central/loop/bin/10km', 'mcp'])
+            self.assertEqual(lp.call('loop.live')['loop']['current_cycle'], 3)
+        finally:
+            lp.close()
+        run, = self.exec_runs()
+        self.assertEqual(run['exec'], ['beta', f'{INSIDE}/central/loop/bin/10km', 'mcp'])
+        for k in ('LOOP_SESSION', 'LOOP_ROOT', 'MSM_DB', 'MTV_TOKEN'):           # nothing of the host's loop
+            self.assertNotIn(k, run['env'])
+        st, = self.starts()
+        self.assertEqual(st['start'][0], 'mcp')
+        self.assertIsNone(st['env']['LOOP_ROOT'])
+
+    def test_read_only_through_exec(self):
+        for lp in (self.loop(read_only=True), self.loop(allow_actions=False)):
+            try:
+                lp.call('loop.live')
+                self.assertEqual(lp.missing_write_tools(), list(loops.WRITE_TOOLS))
+            finally:
+                lp.close()
+        self.assertEqual([r['exec'][-2:] for r in self.exec_runs()], [['mcp', '--read-only']] * 2)
+        self.assertEqual([s['start'][:2] for s in self.starts()], [['mcp', '--read-only']] * 2)
+
+    def test_old_tenkm_through_exec(self):
+        self.script(os.path.join(self.host, 'central', 'loop', 'bin', '10km'),
+                    'echo "usage: 10km <command>" >&2; exit 1')
+        lp = self.loop()
+        try:
+            with self.assertRaises(LoopUnavailable) as e:
+                lp.call('loop.live')
+        finally:
+            lp.close()
+        msg = str(e.exception)
+        self.assertIn('needs a 10km update', msg)
+        dk = ' '.join(self.prefix())
+        self.assertIn(f'{dk} git -C {INSIDE}/central/loop fetch origin && '
+                      f'{dk} git -C {INSIDE}/central/loop merge origin/main', msg)   # run through exec
+        self.assertNotIn(self.host, msg.replace(f'{INSIDE}={self.host}', ''))      # no host path of the loop
+        self.assertIn('its last error: usage: 10km <command>', msg)
+
+    def test_exec_fails(self):
+        """A stopped container: docker exits 1 before stdout, as an old 10km does (mtv
+        keys on the exit); the reason also names the exec command and its error."""
+        lp = self.loop('--down')
+        try:
+            with self.assertRaises(LoopUnavailable) as e:
+                lp.call('loop.live')
+        finally:
+            lp.close()
+        msg = str(e.exception)
+        self.assertIn('needs a 10km update', msg)
+        self.assertIn('the exec command', msg)
+        self.assertIn('its last error: Error response from daemon: container beta is not running', msg)
+
+    def test_restart_through_exec(self):
+        lp = self.loop()
+        try:
+            lp.call('loop.live')
+            open(self.die, 'w').close()
+            with self.assertRaises(LoopUnavailable) as e:
+                lp.call('loop.live')
+            self.assertIn('exited', str(e.exception))
+            os.remove(self.die)
+            with self.assertRaises(LoopUnavailable) as e:
+                lp.call('loop.live')
+            self.assertIn('retries in', str(e.exception))
+            time.sleep(0.4)
+            self.assertEqual(lp.call('loop.live')['loop']['current_cycle'], 3)
+        finally:
+            lp.close()
+        self.assertEqual(len(self.exec_runs()), 2)                           # restarted through exec
+        self.assertEqual(len(self.starts()), 2)
 
 
 class TestServer(Tmp):
@@ -473,6 +639,28 @@ class TestServer(Tmp):
         self.assertEqual(code, 403)
         self.assertEqual(self.calls('loop.resume'), [])
 
+    def test_metrics_action(self):                                           # M109
+        for kw in ({}, {'allow': True, 'read_only': True}, {'allow': True}):     # a read: actions off, --read-only
+            self.start(**kw)
+            code, r = self.post('metrics', {'cycle': 3})
+            self.assertEqual((code, r['code'], r['out'], r['argv']),
+                             (200, 0, 'metrics --cycle 3\n', ['10km', 'metrics', '--cycle', '3']), kw)
+            self.assertEqual(self.calls('metrics.report')[-1]['arguments'], {'cycle': 3})
+            code, r = self.post('metrics', {})
+            self.assertEqual((code, r['out']), (200, 'metrics\n'))
+            self.assertEqual(self.calls('metrics.report')[-1]['arguments'], {})
+            self.assertFalse(os.path.exists(os.path.join(self.state, 'actions.jsonl')))   # not logged: no write
+            self.tearDown()
+            self.setUp()
+
+    def test_metrics_needs_update(self):
+        self.start(extra=('--drop', 'metrics.report'))
+        self.assertEqual(self.json('/api/basic/live')['exec'], None)               # a local loop; page still served
+        code, r = self.post('metrics', {'cycle': 3})
+        self.assertEqual(code, 503)
+        self.assertIn('no metrics.report: it needs a 10km update', r['error'])
+        self.assertEqual(self.calls('metrics.report'), [])
+
     def test_missing_write_tool(self):
         self.start(allow=True, extra=('--drop', 'loop.kill'))
         st = self.json('/api/basic/live')['actions']
@@ -522,8 +710,6 @@ class TestServer(Tmp):
         code, r = self.post('session-start', {'user': 'alice', 'message': 'm'})   # no allow_sessions
         self.assertEqual(code, 403)
         self.assertIn('--allow-sessions', r['error'])
-        code, r = self.post('metrics', {})
-        self.assertEqual(code, 501)
         self.assertEqual(self.post('status', {})[1]['code'], 0)
         with open(os.path.join(self.state, 'actions.jsonl')) as f:
             log = [json.loads(l) for l in f]

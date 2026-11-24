@@ -294,6 +294,7 @@ settings(){return `<div class="crumb">SETTINGS</div><h1>Appearance</h1><h2>LIGHT
  <h2>DARK THEMES</h2><div class="tgrid">${Object.entries(TH.dark).map(([k,p])=>tcard(k,p)).join('')}</div>
  <h2>GENERAL</h2><div class="setrow"><div>Follow system appearance<small>Ledger in light mode, Midnight in dark mode</small></div><button class="b" onclick="autoTheme()">use system</button></div>
  <div class="setrow"><div>Loop root<small>From mtv's settings file or command line</small></div><span class="mono">${esc(S.root)}</span></div>
+${S.exec?`<div class="setrow"><div>Exec prefix<small>A container loop: its 10km mcp runs through this command, and the root is the loop as it sees it</small></div><span class="mono">${esc(S.exec.join(' '))}</span></div>`:''}
  <div class="setrow"><div>Actions<small>Start mtv with --allow-actions. Actions are tool calls of the loop's own 10km mcp (central/loop/bin).</small></div><span class="mono">${S.actions.enabled?'enabled':esc(S.actions.reason)}</span></div>
  <div class="setrow"><div>Sessions<small>Start mtv with --allow-sessions (and --allow-actions) to launch operator sessions and their agents. Stopping, cancelling and marking done need actions only.</small></div><span class="mono">${sessSt().enabled?'enabled':esc(sessSt().reason)}</span></div>
  <div class="setrow"><div>Refresh interval</div><select style="width:120px" onchange="setRefresh(+this.value)">${[5,10,30,60].map(v=>`<option value="${v}" ${v===REF?'selected':''}>${v} s</option>`).join('')}</select></div>`}};

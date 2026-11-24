@@ -6,7 +6,7 @@ Command-line loop roots are added to the file's loops. Example:
     {
       "loops": [
         {"name": "alpha", "root": "~/loops/alpha"},
-        {"name": "beta",  "root": "~/loops/beta"}
+        {"name": "beta",  "exec": ["docker", "exec", "-i", "beta"], "root": "/home/monkey/loop"}
       ],
       "tenkm": "~/10km",
       "host": "127.0.0.1",
@@ -21,6 +21,11 @@ Command-line loop roots are added to the file's loops. Example:
 mtv reads and acts on each loop through the loop's own MCP server, `<root>/central/loop/bin/10km
 mcp` (10km reads the loop's host.env itself). "tenkm" is optional: set it to serve every local
 loop from one 10km checkout instead (`<tenkm>/bin/10km mcp` with LOOP_ROOT=<root>).
+A loop with "exec" (a non-empty list of strings, e.g. ["docker", "exec", "-i", "beta"]) is
+served by `<exec...> <root>/central/loop/bin/10km mcp`: its "root" is the loop as the exec
+command sees it (inside the container), used as written (no ~ expansion, not made absolute,
+not checked on the host), and "tenkm" doesn't apply to it. Two loops are the same loop when
+both their exec and root match.
 "read_only" starts every loop's server with --read-only (no write tools), as does leaving
 "allow_actions" off.
 "allow_sessions" (needs "allow_actions") lets the console start operator sessions and
@@ -28,6 +33,7 @@ their agents (spec §4); without it, actions can still stop, cancel and mark the
 """
 import json
 import os
+import posixpath
 import re
 
 DEFAULTS = {
@@ -82,10 +88,27 @@ def load(path=None, roots=(), overrides=None):
             e = {'root': e}
         if not isinstance(e, dict) or not e.get('root'):
             raise ConfigError(f'loops[{i}]: needs a "root"')
-        root = os.path.abspath(os.path.expanduser(e['root']))
-        if any(l['root'] == root for l in loops):
+        if not isinstance(e['root'], str):
+            raise ConfigError(f'loops[{i}]: "root" must be a string (a path)')
+        if e.get('name') is not None and not isinstance(e['name'], str):
+            raise ConfigError(f'loops[{i}]: "name" must be a string')
+        ex = e.get('exec')
+        if ex is not None:
+            if (not isinstance(ex, list) or not ex
+                    or not all(isinstance(a, str) and a for a in ex)):
+                raise ConfigError(f'loops[{i}]: "exec" must be a non-empty list of non-empty strings, '
+                                  'e.g. ["docker", "exec", "-i", "beta"]')
+            root = e['root']                 # as the exec command sees it: used as written
+            name = e.get('name') or posixpath.basename(root.rstrip('/')) or ex[-1]
+        else:
+            root = os.path.abspath(os.path.expanduser(e['root']))
+            name = e.get('name') or os.path.basename(root)
+        if any(l['root'] == root and l.get('exec') == ex for l in loops):
             continue
-        loops.append({'name': e.get('name') or os.path.basename(root), 'root': root})
+        l = {'name': name, 'root': root}
+        if ex is not None:
+            l['exec'] = list(ex)
+        loops.append(l)
     seen = {}
     for l in loops:                      # unique, URL-safe ids
         base = slug(l['name'])
