@@ -1,0 +1,26 @@
+{
+  "curated_at": "2026-10-17T10:00:00Z",
+  "curator_session": null,
+  "headline": "Imported from project history: w7",
+  "id": 7,
+  "planned_at": "2026-10-17T10:00:00Z",
+  "planner_session": null,
+  "report": null,
+  "status": "closed",
+  "tasks": [
+    {
+      "branch": "main",
+      "created_at": "2026-10-17T10:00:00Z",
+      "curated_at": null,
+      "cycle": 7,
+      "done_at": null,
+      "id": "imp-7",
+      "seq": 1,
+      "session": null,
+      "shortname": "w7",
+      "started_at": null,
+      "status": "accepted"
+    }
+  ],
+  "usage": []
+}

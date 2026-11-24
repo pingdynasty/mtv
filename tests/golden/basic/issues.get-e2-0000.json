@@ -1,0 +1,17 @@
+{
+  "answered_at": null,
+  "assignee_role": "planner",
+  "assigner_role": "operator",
+  "assigner_session": null,
+  "branch": null,
+  "created_at": "2026-11-19T14:00:00Z",
+  "description": "Planner, please.",
+  "id": "e2-0000",
+  "resolution": null,
+  "resolved_at": null,
+  "severity": "high",
+  "status": "open",
+  "title": "Do the parser rewrite next",
+  "type": "escalation",
+  "urgent_if": null
+}

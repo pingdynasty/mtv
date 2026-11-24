@@ -1,0 +1,78 @@
+{
+  "audits": [],
+  "backlog": [],
+  "counts": {
+    "audits": 0,
+    "backlog_open": 0,
+    "cost": 1.88,
+    "credits": 35.5,
+    "cycle_cost": 0,
+    "cycles": 12,
+    "issue_status": {},
+    "issues": 0,
+    "last_audit_at": null,
+    "task_status": {
+      "accepted": 10,
+      "active": 1,
+      "done": 1
+    },
+    "tasks": 12,
+    "usage_sessions": 5
+  },
+  "cycle": {
+    "curated_at": null,
+    "curator_session": null,
+    "headline": "DEL12: real work",
+    "id": 12,
+    "planned_at": "2026-11-22T08:00:00Z",
+    "planner_session": "cycle12-planner-k",
+    "status": "open"
+  },
+  "cycle_tasks": [
+    {
+      "branch": "b",
+      "created_at": "2026-11-22T08:05:00Z",
+      "curated_at": null,
+      "cycle": 12,
+      "done_at": null,
+      "id": "r-12",
+      "seq": 1,
+      "session": "cycle12-worker1-k",
+      "shortname": "real",
+      "started_at": "2026-11-22T08:06:00Z",
+      "status": "active"
+    }
+  ],
+  "dispatch": {},
+  "escalations": [],
+  "first_at": 1791712800.0,
+  "first_session_at": 1795244400.0,
+  "id": "mixed",
+  "last_session_at": 1795336200.0,
+  "loop": {
+    "current_cycle": 12,
+    "empty_cycles": 0,
+    "id": 1,
+    "last_audit": 0,
+    "phase": "execute",
+    "reason": null,
+    "stopped": 0,
+    "updated_at": "2026-11-21T12:00:00Z"
+  },
+  "name": "mixed",
+  "repos": [],
+  "root": "<ROOT>",
+  "sessions": [
+    {
+      "alive": null,
+      "created_at": "2026-11-22T08:06:00Z",
+      "cycle": 12,
+      "handle": "process:1:x",
+      "name": "cycle12-worker1-k",
+      "role": "worker",
+      "status": "active",
+      "updated_at": "2026-11-22T08:06:00Z",
+      "working_directory": "/nonexistent/elsewhere/cycle12-worker1-k"
+    }
+  ]
+}

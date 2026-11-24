@@ -1,0 +1,15 @@
+{
+  "branch": "cycle1-worker2",
+  "created_at": "2026-11-18T09:05:00Z",
+  "curated_at": "2026-11-18T11:00:00Z",
+  "cycle": 1,
+  "done_at": "2026-11-18T10:00:00Z",
+  "id": "1-2-0000-0000",
+  "instructions": "Do **thing** 1.2\n\n- step one\n- step two",
+  "report": "Done; gate passed.",
+  "seq": 2,
+  "session": "cycle1-worker2-cccc",
+  "shortname": "t1b",
+  "started_at": "2026-11-18T09:10:00Z",
+  "status": "accepted"
+}

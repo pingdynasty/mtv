@@ -1,0 +1,15 @@
+{
+  "branch": "main",
+  "created_at": "2026-10-20T10:00:00Z",
+  "curated_at": null,
+  "cycle": 10,
+  "done_at": null,
+  "id": "imp-10",
+  "instructions": "imported",
+  "report": "ok",
+  "seq": 1,
+  "session": null,
+  "shortname": "w10",
+  "started_at": null,
+  "status": "accepted"
+}

@@ -1,0 +1,89 @@
+{
+  "from": 0.0,
+  "rows": [
+    {
+      "active": false,
+      "cycle": 1,
+      "e": 1794992640.0,
+      "harness": "claude",
+      "n": "cycle1-planner-aaaa",
+      "role": "planner",
+      "s": 1794992440.0
+    },
+    {
+      "active": false,
+      "cycle": 1,
+      "e": 1794996000.0,
+      "harness": "claude",
+      "n": "cycle1-worker1-cccc",
+      "role": "worker",
+      "s": 1794993000.0
+    },
+    {
+      "active": false,
+      "cycle": 1,
+      "e": 1794996000.0,
+      "harness": "claude",
+      "n": "cycle1-worker2-cccc",
+      "role": "worker",
+      "s": 1794993000.0
+    },
+    {
+      "active": false,
+      "cycle": 2,
+      "e": 1795079040.0,
+      "harness": "claude",
+      "n": "cycle2-planner-aaaa",
+      "role": "planner",
+      "s": 1795078840.0
+    },
+    {
+      "active": false,
+      "cycle": 2,
+      "e": 1795082400.0,
+      "harness": "claude",
+      "n": "cycle2-worker1-cccc",
+      "role": "worker",
+      "s": 1795079400.0
+    },
+    {
+      "active": false,
+      "cycle": 2,
+      "e": 1795082400.0,
+      "harness": "claude",
+      "n": "cycle2-worker2-cccc",
+      "role": "worker",
+      "s": 1795079400.0
+    },
+    {
+      "active": false,
+      "cycle": 3,
+      "e": 1795165440.0,
+      "harness": "claude",
+      "n": "cycle3-planner-aaaa",
+      "role": "planner",
+      "s": 1795165240.0
+    },
+    {
+      "active": true,
+      "cycle": 3,
+      "e": "<now>",
+      "harness": "claude",
+      "n": "cycle3-worker1-cccc",
+      "role": "worker",
+      "s": 1795165800.0
+    },
+    {
+      "active": false,
+      "cycle": 3,
+      "e": 1795168800.0,
+      "harness": "claude",
+      "n": "cycle3-worker2-cccc",
+      "role": "worker",
+      "s": 1795165800.0
+    }
+  ],
+  "start": 1794992400.0,
+  "to": "<now>",
+  "total": 9
+}

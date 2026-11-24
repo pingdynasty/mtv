@@ -1,0 +1,15 @@
+{
+  "branch": "b",
+  "created_at": "2026-11-22T08:05:00Z",
+  "curated_at": null,
+  "cycle": 12,
+  "done_at": null,
+  "id": "r-12",
+  "instructions": "x",
+  "report": null,
+  "seq": 1,
+  "session": "cycle12-worker1-k",
+  "shortname": "real",
+  "started_at": "2026-11-22T08:06:00Z",
+  "status": "active"
+}
