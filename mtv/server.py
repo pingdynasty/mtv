@@ -5,7 +5,14 @@
     GET  /api/loops                 watched loops and their state in one line each
     GET  /api/<loop>/live           small live state, with an ETag (304 when unchanged)
     GET  /api/<loop>/{cycles,issues,cycle,task,issue,audit,audits,session,metrics,timeline,docs,log,status}
-    POST /api/<loop>/action/<name>  run an allowed 10km / msm command (when actions are on)
+    POST /api/<loop>/action/<name>  run an allowed action, a write tool (when actions are on)
+
+Every /api/<loop>/... route is a call of the loop's MCP tools (mtv/loops.py), with
+the limits mtv 0.1's page relied on passed explicitly (pages of 50, every audit, a
+3000-span timeline, a 2 MB agent.log tail, all metrics), so routes return 0.1's
+shapes. The live view is rebuilt when loop.changes says the loop changed (M37-M39);
+its ETag is a hash of the body. A loop whose server can't be used answers 503
+with the reason.
 
 Auth: requests from 127.0.0.1 need no token. Anything else needs
 "Authorization: Bearer <token>" (or ?token= for the first page load, which
@@ -17,52 +24,103 @@ import hmac
 import json
 import mimetypes
 import os
+import re
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 from . import __version__
-from .actions import build
-from .data import LoopUnavailable
+from .actions import Actions, build
+from .client import ToolError
+from .loops import LoopUnavailable
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
+# The explicit limits of mtv 0.1's data layer (10km's tests/mcpcalls.py MTV_LIMITS).
+PAGE = 50                  # cycles and issues: pages of 50, at most 500
+PAGE_MAX = 500
+AUDITS_LIMIT = 500         # 0.1 listed every audit
+TIMELINE_LIMIT = 3000      # 0.1 kept the last 3000 spans
+LOG_TAIL = 2_000_000       # 0.1 read the last 2 MB of agent.log
+BUCKETS = ('cycle', 'hour', 'day', 'month')
+DOCS = ('GOALS', 'PLAN', 'LEARNINGS')
+SESSION_NAME = re.compile(r'[A-Za-z0-9._-]+')
+
+
+class NotFound(Exception):
+    """The record doesn't exist (the tool's isError for an unknown id, M46)."""
+
+
+def _int(v):
+    s = str(v if v is not None else '').strip()
+    return int(s) if s.lstrip('-').isdigit() else None
+
+
+def _num(v):
+    try:
+        return float(v) if v not in (None, '') else None
+    except ValueError:
+        return None
+
+
+def _page(a):
+    """offset and limit as 0.1 read them: bad values give 0 and 50; limit 1..500."""
+    off, lim = _int(a.get('offset') or 0), _int(a.get('limit') or PAGE)
+    if off is None or lim is None:
+        return 0, PAGE
+    return max(0, off), min(PAGE_MAX, max(1, lim))
+
 
 class App:
-    def __init__(self, cfg, loops, runner, token=None, open_access=False):
+    """loops: mtv.loops.Loop objects. actions: an actions.Actions (default: one
+    logging to cfg['state_dir'])."""
+
+    def __init__(self, cfg, loops, actions=None, token=None, open_access=False):
         self.cfg = cfg
         self.loops = {l.id: l for l in loops}
         self.order = [l.id for l in loops]
-        self.runner = runner
+        self.actions = actions or Actions(cfg.get('state_dir') or '.')
         self.token = token or None
         self.open_access = bool(open_access)
         self.allow = bool(cfg.get('allow_actions'))
+        self.read_only = bool(cfg.get('read_only'))
         self.operator = cfg.get('operator') or ''
         self._live = {}
         self._lock = threading.Lock()
 
+    def close(self):
+        for l in self.loops.values():
+            l.close()
+
     def actions_state(self, loop=None):
+        if self.read_only:
+            return {'enabled': False, 'reason': 'Read-only: mtv was started with --read-only, and so are '
+                                                "the loops' servers."}
         if not self.allow:
             return {'enabled': False, 'reason': 'Read-only: start mtv with --allow-actions to enable actions.'}
-        ok, why = self.runner.available(loop)
-        return {'enabled': ok, 'reason': why}
+        missing = loop.missing_write_tools() if loop is not None else None
+        if missing:
+            return {'enabled': False, 'reason': f"The loop's MCP server lacks {', '.join(missing)}: "
+                                                'it needs a 10km update.'}
+        return {'enabled': True, 'reason': ''}
 
     def live(self, loop):
-        """Cached live JSON body and ETag; rebuilt when files change or every 15 s."""
-        sig = loop.signature()
+        """Cached live JSON body and ETag; rebuilt when loop.changes says the loop changed
+        (its token covers loop.db, usage.jsonl, dispatch.json and a 15 s time bucket, M38)."""
         with self._lock:
             c = self._live.get(loop.id)
-            if c and c['sig'] == sig and time.time() - c['t'] < 15:
-                return c['body'], c['etag']
-        d = loop.live()
-        d['actions'] = self.actions_state(loop)
+        ch = loop.call('loop.changes', {'since': c['token']} if c else {})
+        actions = self.actions_state(loop)
+        if c and not ch.get('changed') and c['actions'] == actions:
+            return c['body'], c['etag']
+        d = loop.call('loop.live')
+        d['actions'] = actions
         d['loops'] = [{'id': i, 'name': self.loops[i].name} for i in self.order]
         d['version'] = __version__
         body = json.dumps(d, default=str, separators=(',', ':')).encode()
         etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
         with self._lock:
-            self._live[loop.id] = {'sig': sig, 't': time.time(), 'body': body, 'etag': etag}
+            self._live[loop.id] = {'token': ch.get('token'), 'actions': actions, 'body': body, 'etag': etag}
         return body, etag
 
     def forget(self, loop):
@@ -75,16 +133,77 @@ class App:
             l = self.loops[i]
             e = {'id': i, 'name': l.name, 'root': l.root}
             try:
-                lp = l.q1('select current_cycle, phase, stopped, reason from loop') or {}
-                e.update(lp)
-                e['escalations'] = (l.q1("select count(*) n from issues where type = 'escalation' "
-                                         "and status = 'open' and assignee_role = 'operator'") or {}).get('n', 0)
-                v, ok, missing = l.schema()
+                live = l.call('loop.live')
+                lp = live.get('loop') or {}
+                e.update({k: lp.get(k) for k in ('current_cycle', 'phase', 'stopped', 'reason')})
+                e['escalations'] = sum(1 for x in live.get('escalations') or []
+                                       if x.get('assignee_role') == 'operator' and x.get('status') == 'open')
+                v, ok, missing = l.call('loop.schema')
                 e['schema'] = {'version': v, 'supported': ok, 'missing': missing}
-            except LoopUnavailable as ex:
+            except (LoopUnavailable, ToolError) as ex:
                 e['error'] = str(ex)
             out.append(e)
         return out
+
+    # ---------------------------------------------------------------- routes
+    def get(self, loop, tool, arguments=None):
+        """A read tool's result; NotFound for its isError (an unknown record)."""
+        try:
+            return loop.call(tool, arguments or {})
+        except ToolError as e:
+            raise NotFound(str(e))
+
+    def route(self, loop, path, a):
+        """The JSON for GET /api/<loop>/<path>?<a>; NotFound for a 404."""
+        if path == 'cycles':                                         # M45, M48
+            off, lim = _page(a)
+            args = {'offset': off, 'limit': lim}
+            if a.get('q'):
+                args['q'] = a['q']
+            return self.get(loop, 'cycles.list', args)
+        if path == 'issues':                                         # M47, M48
+            off, lim = _page(a)
+            args = {'offset': off, 'limit': lim}
+            for k in ('type', 'status', 'severity', 'assignee_role', 'assigner_role', 'q'):
+                if a.get(k):
+                    args[k] = a[k]
+            return self.get(loop, 'issues.list', args)
+        if path == 'audits':                                         # M49
+            return self.get(loop, 'audits.list', {'limit': AUDITS_LIMIT})
+        if path in ('cycle', 'audit'):                               # M46
+            i = _int(a.get('id'))
+            if i is None:
+                raise NotFound('not found')
+            return self.get(loop, path + 's.get', {'id': i})
+        if path in ('task', 'issue'):
+            if not a.get('id'):
+                raise NotFound('not found')
+            return self.get(loop, path + 's.get', {'id': a['id']})
+        if path == 'session':                                        # M50
+            if not a.get('name'):
+                raise NotFound('not found')
+            return self.get(loop, 'sessions.get', {'name': a['name']})
+        if path == 'metrics':                                        # M53: 0.1 gave all data, so from=0
+            by = a.get('by') if a.get('by') in BUCKETS else 'cycle'
+            args = {'by': by, 'from': _num(a.get('from')) or 0}
+            if _num(a.get('to')) is not None:
+                args['to'] = _num(a.get('to'))
+            return self.get(loop, 'metrics.buckets', args)
+        if path == 'timeline':                                       # M52
+            args = {'from': _num(a.get('from')) or 0, 'limit': TIMELINE_LIMIT}
+            if _num(a.get('to')):
+                args['to'] = _num(a.get('to'))
+            return self.get(loop, 'sessions.timeline', args)
+        if path == 'docs':                                           # M54
+            return {n: self.get(loop, 'docs.get', {'name': n}) for n in DOCS}
+        if path == 'log':                                            # M51
+            name = a.get('session') or ''
+            if not SESSION_NAME.fullmatch(name):
+                return {'exists': False, 'events': []}
+            return self.get(loop, 'sessions.log', {'name': name, 'tail_bytes': LOG_TAIL})
+        if path == 'status':                                         # M56
+            return self.actions.run(loop, build('status', {}))
+        raise NotFound('not found')
 
 
 def make_handler(app):
@@ -193,26 +312,11 @@ def make_handler(app):
                     self.end_headers()
                     return
                 return self.send(200, body, etag=etag)
-            num = lambda k: int(a.get(k) or 0) if str(a.get(k) or '0').lstrip('-').isdigit() else None
-            routes = {
-                'cycles': lambda: loop.cycles_page(a),
-                'issues': lambda: loop.issues_page(a),
-                'audits': loop.audits_list,
-                'cycle': lambda: loop.cycle(num('id')),
-                'task': lambda: loop.task(a.get('id')),
-                'issue': lambda: loop.issue(a.get('id')),
-                'audit': lambda: loop.audit(num('id')),
-                'session': lambda: loop.session(a.get('name')),
-                'metrics': lambda: loop.metrics(a),
-                'timeline': lambda: loop.timeline(a),
-                'docs': loop.docs,
-                'log': lambda: loop.agent_log(a.get('session')),
-                'status': lambda: app.runner.run(loop, ['10km', 'status']),
-            }
-            if path not in routes:
+            try:
+                r = app.route(loop, path, a)
+            except NotFound:
                 return self.send(404, {'error': 'not found'})
-            r = routes[path]()
-            return self.send(200 if r is not None else 404, r if r is not None else {'error': 'not found'})
+            return self.send(200, r)
 
         # ------------------------------------------------------------ POST
         def do_POST(self):
@@ -236,13 +340,20 @@ def make_handler(app):
             except ValueError:
                 return self.send(400, {'error': 'bad json'})
             p['operator'] = app.operator
-            argv, writes = build(parts[4], p)
-            if not argv:
+            action = build(parts[4], p)
+            if not action:
                 return self.send(400, {'error': f'unknown command or missing argument: {parts[4]}'})
             st = app.actions_state(loop)
-            if writes and not st['enabled']:
-                return self.send(403, {'error': st['reason'], 'argv': argv})
-            r = app.runner.run(loop, argv, who=app.operator, writes=writes)
+            if action.writes and not st['enabled']:
+                return self.send(403, {'error': st['reason'], 'argv': action.argv})
+            if action.unavailable:
+                return self.send(501, {'error': action.unavailable, 'argv': action.argv})
+            try:
+                r = app.actions.run(loop, action, who=app.operator)
+            except LoopUnavailable as e:
+                return self.send(503, {'error': str(e), 'unavailable': True, 'argv': action.argv})
+            except Exception as e:                      # keep the server up; report the failure
+                return self.send(500, {'error': f'{type(e).__name__}: {e}', 'argv': action.argv})
             app.forget(loop)
             self.send(200, r)
 

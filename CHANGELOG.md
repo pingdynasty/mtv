@@ -12,6 +12,20 @@
 - `make parity`: a real `10km mcp` (`$TENKM`, else `../10km`), driven by `mtv/client.py`, must
   give mtv 0.1's output (the golden files) on every fixture loop, and every read tool must have
   a golden file with content.
+- mtv is now an MCP client of every loop: each `/api/<loop>/...` route is a tool call of the
+  loop's own `10km mcp` (`<root>/central/loop/bin/10km mcp`, or `<tenkm>/bin/10km mcp` with
+  `LOOP_ROOT` when `tenkm` is set), with the limits 0.1 used, so the API and the page are
+  unchanged. One server per loop, started on demand and restarted after 1, 2, 4 ... 60 s; the loop
+  shows as unavailable with the reason meanwhile, as "needs a 10km update" (with the merge command)
+  for a 10km without `mcp`, or naming both MCP revisions on a mismatch. The live view's ETag
+  follows `loop.changes`.
+- Removed: `mtv/data.py` (mtv reads no loop files) and the subprocess runner with its `host.env`
+  sourcing. Actions are write-tool calls; the action log (`actions.jsonl`) keeps 0.1's fields.
+  10km appends the operator's name to answers. Starting an operator session from the page
+  (0.1's no-agent launch) is gone until one-shot sessions arrive; `10km doctor` and
+  `10km metrics` from the page answer "not available".
+- `--read-only` (`read_only`): start every loop's server with `--read-only`. Servers also start
+  read-only while actions are off.
 
 ## 0.1.0 (2026-11-23)
 

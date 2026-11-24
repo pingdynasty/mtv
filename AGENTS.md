@@ -10,9 +10,11 @@ loops. [README.md](README.md) describes what it does, its settings and its secur
 - Run `make test` before every commit. Inside a 10km loop, run tests only through
   `scripts/isolated` (`scripts/isolated make test`), which hides the live loop from them. `make smoke` (a browser test) needs Playwright and is
   optional.
-- Layout: `mtv/data.py` reads a loop, `mtv/actions.py` runs the allowed 10km and msm commands,
-  `mtv/server.py` serves the page and the JSON API, `mtv/cli.py` handles the command line and
-  settings. Tests build synthetic loops in `tests/fixtures.py`.
+- Layout: `mtv/client.py` is the MCP client, `mtv/loops.py` keeps one per loop (the loop's own
+  `10km mcp`), `mtv/actions.py` maps actions to write tools, `mtv/server.py` serves the page and
+  the JSON API, `mtv/cli.py` handles the command line and settings. Server tests use fake MCP
+  servers (`tests/fake_loop_server.py`) answering from the golden files of `tests/fixtures.py`'s
+  synthetic loops.
 - Never let a test touch a real loop: tests use fixture loops in temporary directories, and must
   not inherit `LOOP_ROOT`, `MSM_DB` or `LOOP_SESSION`, or call a `10km` or `msm` on `PATH`.
 - mtv changes a loop only through 10km and msm commands, never by writing its files or database.

@@ -1,5 +1,6 @@
-"""Browser smoke test (optional): opens every view against synthetic loops and
-fails on any script error or empty chart.
+"""Browser smoke test (optional): opens every view against fake `10km mcp` servers for the
+fixture loops (tests/fake_loop_server.py, answering from tests/golden/) and fails on any
+script error or empty chart.
 
     pip install playwright && playwright install chromium
     python3 tests/smoke_browser.py            # or: make smoke
@@ -23,10 +24,16 @@ except ImportError:
     print('smoke: playwright not installed, skipped')
     sys.exit(0)
 
-from fixtures import make_loop          # noqa: E402
-from mtv.actions import Runner          # noqa: E402
-from mtv.data import Loop               # noqa: E402
+from mtv.loops import Loop             # noqa: E402
 from mtv.server import App, serve       # noqa: E402
+
+FAKE = os.path.join(HERE, 'fake_loop_server.py')
+GOLDEN = os.path.join(HERE, 'golden')
+
+
+def fake_loop(fixture):
+    return Loop(fixture, fixture, '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--read-only',
+                                                  '--golden', os.path.join(GOLDEN, fixture)])
 
 VIEWS = ['#/', '#/status', '#/goals', '#/metrics', '#/cycles', '#/issues', '#/audits', '#/settings', '#/launch',
          '#/cycle/2', '#/cycle/3', '#/task/1-1-0000-0000', '#/issue/e1-0000', '#/audit/1',
@@ -37,10 +44,8 @@ MIXED = ['#/', '#/metrics', '#/cycles', '#/cycle/1', '#/cycle/11', '#/session/cy
 def main():
     tmp = tempfile.mkdtemp(prefix='mtv-smoke-')
     try:
-        loops = [Loop(make_loop(os.path.join(tmp, 'basic'), 'basic'), 'basic', 'basic'),
-                 Loop(make_loop(os.path.join(tmp, 'mixed'), 'mixed'), 'mixed', 'mixed'),
-                 Loop(make_loop(os.path.join(tmp, 'fresh'), 'fresh'), 'fresh', 'fresh')]
-        app = App({'allow_actions': False}, loops, Runner('', os.path.join(tmp, 'state')))
+        loops = [fake_loop('basic'), fake_loop('mixed'), fake_loop('fresh')]
+        app = App({'allow_actions': False, 'state_dir': os.path.join(tmp, 'state')}, loops)
         httpd = serve(app, '127.0.0.1', 0)
         port = httpd.server_address[1]
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -85,6 +90,7 @@ def main():
             visit('fresh', '#/metrics')
             b.close()
         httpd.shutdown()
+        app.close()
         if fails:
             print('smoke: FAILED')
             for f in fails:

@@ -1,9 +1,11 @@
 """mtv command line.
 
     mtv [LOOP_ROOT ...] [--config PATH] [--host H] [--port N]
-        [--tenkm DIR] [--allow-actions] [--operator NAME] [--no-token] [--open]
+        [--tenkm DIR] [--allow-actions] [--read-only] [--operator NAME] [--no-token] [--open]
 
-Loop roots given here are added to those in the settings file.
+Loop roots given here are added to those in the settings file. mtv serves each
+loop through the loop's own `10km mcp` (an MCP client per loop, started on
+demand); --read-only, or actions left off, starts those servers with --read-only.
 The token for non-local access comes from the environment variable named by
 "token_env" (default MTV_TOKEN); it is never read from a loop's files, and a
 token from the environment is never printed. When mtv listens on a non-local
@@ -19,8 +21,9 @@ import sys
 import webbrowser
 
 from . import __version__, config
-from .actions import Runner
-from .data import Loop, LoopUnavailable
+from .actions import Actions
+from .client import ToolError
+from .loops import LoopUnavailable, from_config
 from .server import App, serve
 
 
@@ -30,8 +33,10 @@ def main(argv=None):
     ap.add_argument('--config', help='settings file (default $MTV_CONFIG or ~/.config/mtv/config.json)')
     ap.add_argument('--host', help='address to listen on (default 127.0.0.1)')
     ap.add_argument('--port', type=int, help='port (default 8710)')
-    ap.add_argument('--tenkm', help="override: run 10km and msm from this checkout instead of each loop's central/loop")
+    ap.add_argument('--tenkm', help="override: serve local loops with this checkout's 10km mcp instead of each loop's central/loop")
     ap.add_argument('--allow-actions', action='store_true', default=None, help='enable buttons that change a loop')
+    ap.add_argument('--read-only', action='store_true', default=None,
+                    help="start every loop's MCP server with --read-only (no actions, even with --allow-actions)")
     ap.add_argument('--operator', help='name recorded with actions')
     ap.add_argument('--no-token', action='store_true',
                     help='no access token: serve anyone who can reach the port (use only behind your own auth)')
@@ -42,7 +47,7 @@ def main(argv=None):
     try:
         cfg = config.load(ns.config, ns.roots, {
             'host': ns.host, 'port': ns.port, 'tenkm': ns.tenkm,
-            'allow_actions': ns.allow_actions, 'operator': ns.operator,
+            'allow_actions': ns.allow_actions, 'read_only': ns.read_only, 'operator': ns.operator,
         })
     except config.ConfigError as e:
         sys.exit(f'mtv: {e}')
@@ -50,15 +55,15 @@ def main(argv=None):
         sys.exit('mtv: no loops: pass a LOOP_ROOT or list "loops" in the settings file')
     cfg['operator'] = cfg['operator'] or os.environ.get('USER', '')
 
-    loops = [Loop(l['root'], l['name'], l['id']) for l in cfg['loops']]
+    loops = from_config(cfg)
     for l in loops:
         try:
-            v, ok, missing = l.schema()
-            note = '' if ok else f'  (schema version {v} not tested with mtv {__version__})'
+            v, ok, missing = l.call('loop.schema')
+            note = '' if ok else f'  (schema version {v} not supported by its 10km)'
             if missing:
                 note += f'  missing: {missing}'
             print(f'  {l.id:<20} {l.root}{note}')
-        except LoopUnavailable as e:
+        except (LoopUnavailable, ToolError) as e:
             print(f'  {l.id:<20} {l.root}  UNAVAILABLE: {e}')
 
     local_only = cfg['host'] in ('127.0.0.1', '::1', 'localhost')
@@ -68,8 +73,7 @@ def main(argv=None):
     if not token and not local_only and not ns.no_token:
         token = secrets.token_urlsafe(24)
         generated = True
-    runner = Runner(cfg['tenkm'], cfg['state_dir'], token_env=cfg['token_env'])
-    app = App(cfg, loops, runner, token, open_access=ns.no_token)
+    app = App(cfg, loops, Actions(cfg['state_dir']), token, open_access=ns.no_token)
     st = app.actions_state()
     try:
         httpd = serve(app, cfg['host'], cfg['port'])
@@ -94,6 +98,8 @@ def main(argv=None):
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        app.close()
 
 
 if __name__ == '__main__':
