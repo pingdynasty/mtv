@@ -119,7 +119,10 @@ def state():
                   ended='2024-02-01T09:10:00Z'), role='planner', cycle=1, closed=True, cost_usd=0.25)]
     for e in s.values():                       # R360: the kind is on the record too
         e['row']['kind'] = e['kind']
-    return {'sessions': s, 'issues': issues, 'history': history}
+    history_usage = [{'session': 'cycle1-worker1-aaaa', 'role': 'worker', 'duration_ms': 600000, 'num_turns': 12,
+                      'input_tokens': 900, 'output_tokens': 4500},
+                     {'session': 'cycle1-worker1-aaaa', 'role': 'worker', 'duration_ms': 60000, 'num_turns': 2}]
+    return {'sessions': s, 'issues': issues, 'history': history, 'history_usage': history_usage}
 
 
 def write(path):

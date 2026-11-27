@@ -39,8 +39,9 @@ are on.
 - Loops in containers are reached through an `exec` prefix (`docker exec -i ...`) instead of a
   bind mount.
 - `--read-only` starts every loop's server without write tools.
-- *Run 10km metrics* works (the read tool `metrics.report`); `10km doctor` still runs from a
-  shell.
+- The *Run 10km metrics* buttons are gone: the Sessions page under History and each cycle's
+  page show each session's times, agent time, turns, tokens and cost; `10km metrics` and
+  `10km doctor` run from a shell.
 - 0.1's launch of an operator session without an agent is gone: with `--allow-sessions`, the
   console starts one-shot and interactive operator sessions, each with your agent.
 
@@ -135,10 +136,9 @@ line with 0.1's fields: `at`, `loop`, `root`, `operator`, `argv` (the command th
 `code`, `secs` and `err`; a call that couldn't be made is logged with `code` null. Keystrokes and
 terminal resizes are not logged (see [Security](#security)). Reads aren't logged.
 
-*Run 10km metrics* (on the cost and metrics page, and per cycle) calls the read tool
-`metrics.report` (with the cycle), so it works with actions off and on a `--read-only` server; a
-10km without that tool is reported as needing an update. `10km doctor` has no tool yet and runs
-from a shell.
+`10km metrics` and `10km doctor` have no tool and run from a shell; the page shows the
+figures of `10km metrics` (per session: times, agent time, turns, tokens, cost) on the Sessions
+page under History and on each cycle's page, from `sessions.search`.
 
 ### Operator sessions
 
@@ -215,8 +215,8 @@ in mtv's environment. Run mtv inside the same sandbox as the loop, not outside i
 - **Same origin.** Every action request (a POST) whose `Origin` names another host is refused
   (403).
 - **Read-only.** With `allow_actions` off (the default) or `--read-only`, loops' servers start
-  with `--read-only`, so they have no write tools at all, and mtv refuses every action that writes (403); the reads
-  *status* and *Run 10km metrics* still work.
+  with `--read-only`, so they have no write tools at all, and mtv refuses every action that writes (403); the read
+  *status* still works.
   The page shows why its buttons are off.
 - **`allow_actions` and `allow_sessions`.** `allow_sessions` is a separate switch, off by
   default, because a session's agent runs unattended with its harness's permission checks off:

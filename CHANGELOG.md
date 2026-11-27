@@ -27,13 +27,15 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 - `--read-only` (`read_only`): start every loop's server with `--read-only` (no write tools).
 - Session history: a **Sessions** page under History lists every session of the loop, open and
   closed, newest first, filtered by role, status, open or closed and name, with each one's
-  start, time and cost, and the total cost of those shown (10km's `sessions.search`). A closed
+  start, time, agent time, turns, tokens and cost, and the total cost of those shown (10km's
+  `sessions.search`); each cycle's page has the same table for its sessions. A closed
   session's page shows its record (started, ended, closed, cost) and, when the loop keeps logs
   (`HISTORY_LOGS=on`), its agent log. Needs a 10km whose sessions are closed, not deleted
   (schema 3): session fields are `started_at` and `ended_at` (null while active), where 0.1 had
   `created_at` and `updated_at`.
-- *Run 10km metrics* buttons call the read tool `metrics.report(cycle?)` (10km's M109) instead
-  of answering "not available", so they work with actions off and on a `--read-only` server.
+- The *Run 10km metrics* buttons are removed, with 10km's `metrics.report` tool: their
+  figures (per session: agent time, turns, tokens, cost) are on the Sessions page and each
+  cycle's page, from `sessions.search`. `10km metrics` runs from a shell.
 - One-shot operator sessions (spec §4, task A): `--allow-sessions` (`allow_sessions`, default
   off, needs `allow_actions`) enables the launch page, which starts a session with your
   instructions (`sessions.start_one_shot`: `10km session start <user> --detach -- <message>`)

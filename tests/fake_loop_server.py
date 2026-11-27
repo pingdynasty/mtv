@@ -10,7 +10,7 @@ named by the id (`cycles.get-2.json`), an unknown or null record being isError
 (M46); metrics.buckets the file for `by`. loop.changes's token is the content of
 --token-file (default `t0`). status.report and the write tools (absent with
 --read-only, M31) return {code, stdout, stderr, secs}, stdout being the call as
-JSON (metrics.report's is `metrics [--cycle N]`, M109); a write whose `resolution` or `title` is `FAIL` exits 1 (isError with the
+JSON; a write whose `resolution` or `title` is `FAIL` exits 1 (isError with the
 result, M34).
 
 --record appends one JSON line per process start ({"start": argv, "env": {...}})
@@ -27,7 +27,8 @@ set them up and see what the write tools did to them:
                              "cancelled": null or {"cancelled_at", "user", "branches"},
                              "worktrees": {<sessions.worktrees>}, "log": {<sessions.log>}}},
      "issues": [{<issues.list row, plus description>}],
-     "history": [{<closed session rows, for sessions.search only>}]}
+     "history": [{<closed session rows, for sessions.search only>}],
+     "history_usage": [{<usage.jsonl records of those sessions>}]}
 
 loop.live lists the rows of open sessions ("removed" false); sessions.get,
 sessions.worktrees and sessions.log answer for them; a closed ("removed") session has its
@@ -55,6 +56,7 @@ line and a new prompt (M94). Standard library only.
 import argparse
 import base64
 import json
+import math
 import os
 import re
 import sys
@@ -65,7 +67,7 @@ import fake_mcp_server as fake
 READ = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get',
         'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.search', 'sessions.log',
         'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
-        'status.report', 'sessions.terminal_read', 'metrics.report')
+        'status.report', 'sessions.terminal_read')
 WRITE = ('issues.answer', 'issues.resolve', 'issues.create_backlog', 'loop.stop', 'loop.kill',
          'loop.resume', 'loop.start', 'loop.dispatch', 'sessions.done', 'sessions.stop_agent',
          'sessions.cancel', 'sessions.start_one_shot', 'sessions.start_interactive',
@@ -133,9 +135,27 @@ def v3_session(r):
     return r
 
 
-def search(rows, a):
+USAGE_SUMS = ('duration_ms', 'num_turns', 'input_tokens', 'output_tokens')
+
+
+def usage_sums(name, usage):
+    """As 10km's LoopData.usage_sums: a session's runs and its summed figures, null when none."""
+    out = {'runs': 0, **{k: None for k in USAGE_SUMS}}
+    for u in usage:
+        if str(u.get('session') or '') != name:
+            continue
+        out['runs'] += 1
+        for k in USAGE_SUMS:
+            v = u.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+                out[k] = (out[k] or 0) + v
+    return out
+
+
+def search(rows, a, usage=()):
     """sessions.search as 10km's tenkm/loopdata.py LoopData.search: filters, newest first, one
-    page, totals over every match (cost and credits apart, rounded, null when none has it)."""
+    page with each row's usage sums (from `usage`, usage.jsonl's records), totals over every
+    match (cost and credits apart, rounded, null when none has it)."""
     def ok(r):
         return (all(a.get(k) in (None, 'all') or r.get(k) == a[k] for k in ('role', 'status'))
                 and (a.get('cycle') is None or r.get('cycle') == a['cycle'])
@@ -143,10 +163,11 @@ def search(rows, a):
                 and (not a.get('q') or a['q'].lower() in r['name'].lower()))
     rows = sorted((r for r in rows if ok(r)), key=lambda r: r['name'])
     rows.sort(key=lambda r: r.get('started_at') or '', reverse=True)
-    off, lim = max(0, a.get('offset') or 0), min(1000, max(1, 50 if a.get('limit') is None else a['limit']))
+    off, lim = max(0, a.get('offset') or 0), min(1000, max(1, 20 if a.get('limit') is None else a['limit']))
     costs = [r['cost_usd'] for r in rows if r.get('cost_usd') is not None]
     credits = [r['credits'] for r in rows if r.get('credits') is not None]
-    return {'total': len(rows), 'offset': off, 'rows': rows[off:off + lim],
+    return {'total': len(rows), 'offset': off,
+            'rows': [dict(r, usage=usage_sums(r['name'], usage)) for r in rows[off:off + lim]],
             'totals': {'cost_usd': round(sum(costs), 4) if costs else None,
                        'credits': round(sum(credits), 2) if credits else None}}
 
@@ -160,10 +181,6 @@ def read(golden, tool, args, token_file):
         return {'token': token, 'changed': args.get('since') != token}
     if tool == 'status.report':
         return {'code': 0, 'stdout': 'loop: running\n', 'stderr': '', 'secs': 0.1}
-    if tool == 'metrics.report':                     # M109
-        cycle = args.get('cycle')
-        return {'code': 0, 'stdout': f'metrics{"" if cycle is None else f" --cycle {cycle}"}\n', 'stderr': '',
-                'secs': 0.1}
     if tool in GET:
         key = args.get(GET[tool])
         try:
@@ -395,7 +412,9 @@ def call(a, rid, name, arguments):
                             alive=e['row'].get('alive') if e['row'].get('status') == 'active' and not e.get('removed')
                             else None) for e in a.sessions.entries()]
                     + list(a.sessions.load().get('history') or []))                # closed history
-            v = search(rows, arguments)
+            usage = ([u for e in a.sessions.entries() for u in e.get('usage') or []]
+                     + list(a.sessions.load().get('history_usage') or []))
+            v = search(rows, arguments, usage)
         elif name == 'loop.live':
             v, extra = read(a.golden, name, arguments, a.token_file), v
             v['sessions'] = v['sessions'] + (extra or [])

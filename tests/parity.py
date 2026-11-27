@@ -291,7 +291,7 @@ def check_history(root, argv, say):
     c = client.Client(argv, required_tools=READ_TOOLS, env=server_env(root), name='10km mcp (history)').start()
     try:
         for args in HISTORY_SEARCHES:
-            want = fake_loop_server.search(rows, args)
+            want = fake_loop_server.search(rows, args, read_usage(root))
             got = generate.normalise('sessions.search', c.call('sessions.search', dict(args)), root)
             if got != want:
                 failures += 1
@@ -301,10 +301,27 @@ def check_history(root, argv, say):
     return failures
 
 
+def read_usage(root):
+    """The loop's usage.jsonl records (whole lines only, as 10km reads them)."""
+    out = []
+    try:
+        with open(os.path.join(root, '.10km', 'usage.jsonl'), encoding='utf-8') as f:
+            for line in f:
+                try:
+                    u = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(u, dict):
+                    out.append(u)
+    except OSError:
+        pass
+    return out
+
+
 def check_search(args, live, call, root):
     """None when the real sessions.search equals the fake's on the fixture's (golden) sessions."""
     import fake_loop_server
-    want = fake_loop_server.search([fake_loop_server.v3_session(r) for r in live['sessions']], args)
+    want = fake_loop_server.search([fake_loop_server.v3_session(r) for r in live['sessions']], args, read_usage(root))
     got = generate.normalise('sessions.search', call('sessions.search', dict(args)), root)
     if got != want:
         return short_diff(want, got)

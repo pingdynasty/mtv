@@ -195,13 +195,10 @@ class TestActions(unittest.TestCase):
             self.assertIsNone(a.tool, cmd)
             self.assertTrue(a.unavailable, cmd)
 
-    def test_metrics(self):                                                  # M109
+    def test_metrics_is_not_available(self):          # metrics.report is gone; the page shows the figures
         a = build('metrics', {'cycle': '3'})
-        self.assertEqual((a.tool, a.arguments, a.argv, a.writes, a.unavailable),
-                         ('metrics.report', {'cycle': 3}, ['10km', 'metrics', '--cycle', '3'], False, None))
-        for p in ({}, {'cycle': ''}, {'cycle': 'x'}, {'cycle': '\u00b3'}):
-            a = build('metrics', p)
-            self.assertEqual((a.tool, a.arguments, a.argv), ('metrics.report', {}, ['10km', 'metrics']), p)
+        self.assertEqual((a.tool, a.writes), (None, False))
+        self.assertIn('no MCP tool', a.unavailable)
 
     def test_session_actions(self):
         """spec §4: launch is sessions.start_one_shot (M89), message required; stop and cancel (M83)."""
@@ -673,27 +670,12 @@ class TestServer(Tmp):
         self.assertEqual(code, 403)
         self.assertEqual(self.calls('loop.resume'), [])
 
-    def test_metrics_action(self):                                           # M109
-        for kw in ({}, {'allow': True, 'read_only': True}, {'allow': True}):     # a read: actions off, --read-only
-            self.start(**kw)
-            code, r = self.post('metrics', {'cycle': 3})
-            self.assertEqual((code, r['code'], r['out'], r['argv']),
-                             (200, 0, 'metrics --cycle 3\n', ['10km', 'metrics', '--cycle', '3']), kw)
-            self.assertEqual(self.calls('metrics.report')[-1]['arguments'], {'cycle': 3})
-            code, r = self.post('metrics', {})
-            self.assertEqual((code, r['out']), (200, 'metrics\n'))
-            self.assertEqual(self.calls('metrics.report')[-1]['arguments'], {})
-            self.assertFalse(os.path.exists(os.path.join(self.state, 'actions.jsonl')))   # not logged: no write
-            self.tearDown()
-            self.setUp()
-
-    def test_metrics_needs_update(self):
-        self.start(extra=('--drop', 'metrics.report'))
-        self.assertEqual(self.json('/api/basic/live')['exec'], None)               # a local loop; page still served
+    def test_metrics_action_answers_not_available(self):
+        self.start(allow=True)
         code, r = self.post('metrics', {'cycle': 3})
-        self.assertEqual(code, 503)
-        self.assertIn('no metrics.report: it needs a 10km update', r['error'])
-        self.assertEqual(self.calls('metrics.report'), [])
+        self.assertNotEqual(code, 200)
+        self.assertIn('no MCP tool', r['error'])
+        self.assertFalse(self.calls('metrics.report'))
 
     def test_missing_write_tool(self):
         self.start(allow=True, extra=('--drop', 'loop.kill'))
@@ -837,6 +819,9 @@ class TestOperatorSessions(TestServer):
         self.assertEqual([r['name'] for r in self.json('/api/basic/sessions?q=PLANNER-c')['rows']],
                          ['cycle1-planner-cccc'])
         self.assertTrue(all('created_at' not in r and 'started_at' in r for r in everything['rows']))   # R96
+        w1 = next(r for r in closed['rows'] if r['name'] == 'cycle1-worker1-aaaa')
+        self.assertEqual(w1['usage'], {'runs': 2, 'duration_ms': 660000, 'num_turns': 14, 'input_tokens': 900,
+                                       'output_tokens': 4500})                 # M113: summed over its runs
 
     def test_states_on_the_page(self):
         self.start()
