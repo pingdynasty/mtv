@@ -119,13 +119,14 @@ def imported(c):
 
 def v3_session(r):
     """A golden (mtv 0.1) session row as 10km gives it now (R96, schema 3): started_at and
-    ended_at (null while active) for created_at and updated_at; closed, cost_usd, credits."""
+    ended_at (null while active) for created_at and updated_at; kind, closed, cost_usd, credits."""
     if r is None:
         return None
     r = dict(r)
     r['started_at'] = r.pop('created_at', None)
     updated = r.pop('updated_at', None)
     r['ended_at'] = None if r.get('status') == 'active' else updated
+    r.setdefault('kind', None)
     r.setdefault('closed', False)
     r.setdefault('cost_usd', None)
     r.setdefault('credits', None)
@@ -284,7 +285,7 @@ class Sessions:
                 name = f"operator-{args.get('user')}-{len(ss) + 1:04d}"
                 wd = f'/loops/alpha/{name}'
                 ss[name] = {'kind': 'one_shot', 'row': {
-                    'name': name, 'role': 'operator', 'cycle': None, 'status': 'active',
+                    'name': name, 'role': 'operator', 'cycle': None, 'status': 'active', 'kind': 'one_shot',
                     'handle': 'process:4242:Mon Jan  1 00:00:00 2024', 'working_directory': wd,
                     'started_at': '2024-01-01T00:00:00Z', 'ended_at': None, 'alive': True},
                     'worktrees': {'name': name, 'working_directory': wd, 'repos': []},
@@ -295,7 +296,7 @@ class Sessions:
                 name = f"operator-{args.get('user')}-{len(ss) + 1:04d}"
                 wd = f'/loops/alpha/{name}'
                 ss[name] = {'kind': 'interactive', 'row': {
-                    'name': name, 'role': 'operator', 'cycle': None, 'status': 'active',
+                    'name': name, 'role': 'operator', 'cycle': None, 'status': 'active', 'kind': 'interactive',
                     'handle': 'process:4243:Mon Jan  1 00:00:00 2024', 'working_directory': wd,
                     'started_at': '2024-01-01T00:00:00Z', 'ended_at': None, 'alive': True},
                     'worktrees': {'name': name, 'working_directory': wd, 'repos': []},

@@ -117,6 +117,8 @@ def state():
                   ended='2024-02-01T11:05:00Z'), role='worker', cycle=1, closed=True, credits=12),
         dict(_row('cycle1-planner-cccc', status='done', alive=None, created='2024-02-01T09:00:00Z',
                   ended='2024-02-01T09:10:00Z'), role='planner', cycle=1, closed=True, cost_usd=0.25)]
+    for e in s.values():                       # R360: the kind is on the record too
+        e['row']['kind'] = e['kind']
     return {'sessions': s, 'issues': issues, 'history': history}
 
 

@@ -111,7 +111,7 @@ def _session_to_mtv01(r):
     r['created_at'] = r.pop('started_at')
     ended = r.pop('ended_at')
     r['updated_at'] = ended if ended is not None else r['created_at']
-    for k in ('closed', 'cost_usd', 'credits'):
+    for k in ('kind', 'closed', 'cost_usd', 'credits'):
         r.pop(k, None)
     order = ('name', 'role', 'cycle', 'status', 'handle', 'working_directory', 'created_at', 'updated_at', 'alive')
     return {k: r[k] for k in order if k in r}
@@ -125,7 +125,7 @@ def to_mtv01(tool, out):
     - M73's `imported` on cycles.list rows and cycles.get is checked against 0.1's page rule
       (AssertionError if wrong or missing) and removed;
     - M85's `kind` and `commits` on sessions.get (operator sessions) are removed when present;
-    - 10km's session fields (R96: started_at, ended_at, closed, cost_usd, credits) go back to
+    - 10km's session fields (R96: started_at, ended_at, kind, closed, cost_usd, credits) go back to
       0.1's, and loop.schema's version 3 is 0.1's 2 with closed sessions (R359).
     """
     try:
@@ -280,7 +280,7 @@ def check_history(root, argv, say):
                     [(n, r, c, st, os.path.join(root, n), a, b, cost, cr) for n, r, c, st, a, b, cost, cr in HISTORY])
     con.commit()
     con.row_factory = sqlite3.Row
-    rows = [dict(r) for r in con.execute('select name, role, cycle, status, handle, working_directory, '
+    rows = [dict(r) for r in con.execute('select name, role, cycle, status, handle, working_directory, kind, '
                                          'started_at, ended_at, closed, cost_usd, credits from sessions')]
     con.close()
     for r in rows:                     # as 10km's LoopData._row, then normalise()d

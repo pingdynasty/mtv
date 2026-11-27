@@ -111,11 +111,11 @@ def _make_central(root):
 def to_v3(con):
     """The loop database as 10km creates it now (schema 3, 10km R96): the sessions table with
     started_at and ended_at (null while active) for mtv 0.1's created_at and updated_at, and
-    closed, cost_usd, credits and agent_log. The loops are otherwise as 0.1's golden files
+    kind, closed, cost_usd, credits and agent_log. The loops are otherwise as 0.1's golden files
     were made from."""
     con.executescript("""
 CREATE TABLE sessions_v3 (name TEXT PRIMARY KEY, role TEXT NOT NULL, cycle INTEGER, status TEXT NOT NULL,
-  handle TEXT, working_directory TEXT, started_at TEXT NOT NULL, ended_at TEXT,
+  handle TEXT, working_directory TEXT, kind TEXT, started_at TEXT NOT NULL, ended_at TEXT,
   closed INTEGER NOT NULL DEFAULT 0, cost_usd REAL, credits REAL, agent_log TEXT);
 INSERT INTO sessions_v3 (name, role, cycle, status, handle, working_directory, started_at, ended_at)
   SELECT name, role, cycle, status, handle, working_directory, created_at,
