@@ -101,6 +101,22 @@ def _drop_imported(tool, cycle):
     return cycle
 
 
+def _session_to_mtv01(r):
+    """A session row back to 0.1's (10km R96): started_at and ended_at were created_at and
+    updated_at (an active session's updated_at was its created_at); closed, cost_usd and
+    credits are new."""
+    if r is None:
+        return None
+    r = dict(r)
+    r['created_at'] = r.pop('started_at')
+    ended = r.pop('ended_at')
+    r['updated_at'] = ended if ended is not None else r['created_at']
+    for k in ('closed', 'cost_usd', 'credits'):
+        r.pop(k, None)
+    order = ('name', 'role', 'cycle', 'status', 'handle', 'working_directory', 'created_at', 'updated_at', 'alive')
+    return {k: r[k] for k in order if k in r}
+
+
 def to_mtv01(tool, out):
     """A read tool's structuredContent back to mtv 0.1's value, as 10km's
     tests/test_loopdata.py to_mtv01() does, plus M85:
@@ -108,17 +124,24 @@ def to_mtv01(tool, out):
     - M41's wrappers, for tools whose 0.1 value isn't an object, are unwrapped;
     - M73's `imported` on cycles.list rows and cycles.get is checked against 0.1's page rule
       (AssertionError if wrong or missing) and removed;
-    - M85's `kind` and `commits` on sessions.get (operator sessions) are removed when present.
+    - M85's `kind` and `commits` on sessions.get (operator sessions) are removed when present;
+    - 10km's session fields (R96: started_at, ended_at, closed, cost_usd, credits) go back to
+      0.1's, and loop.schema's version 3 is 0.1's 2 with closed sessions (R359).
     """
     try:
         if tool == 'cycles.list':
             return dict(out, rows=[_drop_imported(tool, r) for r in out['rows']])
         if tool == 'cycles.get':
             return _drop_imported(tool, out)
+        if tool == 'loop.live' and 'sessions' in out:
+            return dict(out, sessions=[_session_to_mtv01(r) for r in out['sessions']])
         if tool == 'sessions.get':
-            return {k: v for k, v in out.items() if k not in ('kind', 'commits')}
+            if 'session' in out:
+                out = dict(out, session=_session_to_mtv01(out['session']))
+            return {k: v for k, v in out.items()
+                    if k not in ('kind', 'commits', 'exit_code', 'cancelled', 'cancelled_at', 'user', 'branches')}
         if tool == 'loop.schema':
-            return [out['user_version'], out['supported'], out['missing']]
+            return [2 if out['user_version'] == 3 else out['user_version'], out['supported'], out['missing']]
         if tool == 'audits.list':
             return out['rows']
         if tool == 'docs.get':
@@ -211,9 +234,81 @@ def check_fixture(kind, root, argv, golden, say):
                 say(f'FAIL {where}: {problem}')
                 if not c.alive:
                     break
+        live = golden.get((kind, 'loop.live'))
+        if live is not None and c.alive:
+            for args in SEARCHES:
+                try:
+                    problem = check_search(args, live, c.call, root)
+                except client.ClientError as e:
+                    problem = str(e)
+                if problem:
+                    failures += 1
+                    say(f'FAIL {kind}: sessions.search {json.dumps(args, sort_keys=True)}: {problem}')
     finally:
         c.close()
     return failures
+
+
+# M113 has no mtv 0.1 source: the fake server's sessions.search (tests/fake_loop_server.py), which
+# mtv's tests run against, must answer as the real 10km does, here on each fixture's sessions.
+SEARCHES = ({}, {'limit': 1}, {'offset': 1, 'limit': 2}, {'role': 'worker'}, {'status': 'active'},
+            {'closed': False}, {'closed': True}, {'q': 'WORKER1'}, {'cycle': 3}, {'role': 'all', 'status': 'all'})
+
+
+# Closed sessions with costs, and ties on started_at, added to the 'basic' loop for check_history.
+HISTORY = (
+    ('cycle1-worker1-aaaa', 'worker', 1, 'done', '2026-11-18T09:10:00Z', '2026-11-18T09:40:00Z', 0.5, None),
+    ('cycle1-worker2-bbbb', 'worker', 1, 'expired', '2026-11-18T09:10:00Z', '2026-11-18T10:10:00Z', None, 12),
+    ('cycle1-planner-aaaa', 'planner', 1, 'done', '2026-11-18T09:00:00Z', '2026-11-18T09:05:00Z', 0.25, None),
+    ('operator-alice-cncl', 'operator', None, 'cancelled', '2026-11-19T08:00:00Z', '2026-11-19T08:30:00Z',
+     0.125, 3.5),
+)
+HISTORY_SEARCHES = SEARCHES + ({'closed': True, 'role': 'worker'}, {'status': 'cancelled'}, {'cycle': 1},
+                               {'q': 'AAAA'}, {'offset': 2, 'limit': 2}, {'status': 'expired', 'closed': True})
+
+
+def check_history(root, argv, say):
+    """M113 on closed sessions: the real sessions.search on a loop with HISTORY equals the
+    fake's search() over the same rows (read from loop.db); the failure count."""
+    import sqlite3
+    import fake_loop_server
+    from mtv import client
+    db = os.path.join(root, '.10km', 'loop.db')
+    con = sqlite3.connect(db)
+    con.executemany('insert into sessions (name, role, cycle, status, handle, working_directory, started_at, '
+                    'ended_at, closed, cost_usd, credits) values (?, ?, ?, ?, null, ?, ?, ?, 1, ?, ?)',
+                    [(n, r, c, st, os.path.join(root, n), a, b, cost, cr) for n, r, c, st, a, b, cost, cr in HISTORY])
+    con.commit()
+    con.row_factory = sqlite3.Row
+    rows = [dict(r) for r in con.execute('select name, role, cycle, status, handle, working_directory, '
+                                         'started_at, ended_at, closed, cost_usd, credits from sessions')]
+    con.close()
+    for r in rows:                     # as 10km's LoopData._row, then normalise()d
+        r['closed'] = bool(r['closed'])
+        r['alive'] = generate.BOOL_MARK if r['status'] == 'active' else None
+    rows = generate.normalise('sessions.search', rows, root)
+    failures = 0
+    c = client.Client(argv, required_tools=READ_TOOLS, env=server_env(root), name='10km mcp (history)').start()
+    try:
+        for args in HISTORY_SEARCHES:
+            want = fake_loop_server.search(rows, args)
+            got = generate.normalise('sessions.search', c.call('sessions.search', dict(args)), root)
+            if got != want:
+                failures += 1
+                say(f'FAIL history: sessions.search {json.dumps(args, sort_keys=True)}: {short_diff(want, got)}')
+    finally:
+        c.close()
+    return failures
+
+
+def check_search(args, live, call, root):
+    """None when the real sessions.search equals the fake's on the fixture's (golden) sessions."""
+    import fake_loop_server
+    want = fake_loop_server.search([fake_loop_server.v3_session(r) for r in live['sessions']], args)
+    got = generate.normalise('sessions.search', call('sessions.search', dict(args)), root)
+    if got != want:
+        return short_diff(want, got)
+    return None
 
 
 def check_file(tool, args, want, call, root):
@@ -257,6 +352,7 @@ def main(say=print):
         for kind in generate.FIXTURES:
             root = make_loop(os.path.join(tmp, kind), kind)
             failures += check_fixture(kind, root, argv, golden, say)
+        failures += check_history(make_loop(os.path.join(tmp, 'history'), 'basic'), argv, say)
     except NoTenkm as e:
         say(f'make parity: {e}; set TENKM to a 10km checkout that has `10km mcp`', file=sys.stderr)
         return 2

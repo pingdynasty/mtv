@@ -11,11 +11,12 @@ import json
 ROOT = '/loops/alpha'
 
 
-def _row(name, status='active', alive=True, created='2024-03-01T10:00:00Z'):
+def _row(name, status='active', alive=True, created='2024-03-01T10:00:00Z', ended=None):
     return {'name': name, 'role': 'operator', 'cycle': None, 'status': status,
             'handle': 'process:4242:Fri Mar  1 10:00:00 2024' if alive is not None else None,
-            'working_directory': f'{ROOT}/{name}', 'created_at': created, 'updated_at': created,
-            'alive': alive if status == 'active' else None}
+            'working_directory': f'{ROOT}/{name}', 'started_at': created,
+            'ended_at': None if status == 'active' else ended or created,
+            'cost_usd': None, 'credits': None, 'alive': alive if status == 'active' else None}
 
 
 def _repo(name, repo, ahead=0, behind=0, files=(), diff=()):
@@ -42,13 +43,13 @@ RUN, EXIT, DONE, ESC, MERGED, GONE, NOAGENT = (
     'operator-alice-run1', 'operator-alice-exit', 'operator-alice-done', 'operator-alice-esc1',
     'operator-alice-mrgd', 'operator-alice-gone', 'operator-alice-hand')
 
-FAIL, CANC = 'operator-alice-fail', 'operator-alice-cncl'        # one-shot: exited 3; cancelled (M111)
+FAIL, CANC = 'operator-alice-fail', 'operator-alice-cncl'        # one-shot: exited 3; cancelled (R355)
 TERM, TERMX = 'operator-alice-term', 'operator-alice-tdie'      # interactive: running, exited 1
 TERM_LOG = b'fake agent\r\n$ \x1b[1mhello\x1b[0m'                # terminal.log of TERM
 
-STATES = {RUN: 'running', EXIT: 'exited', DONE: 'done', ESC: 'escalated', MERGED: 'merged', GONE: 'removed',
+STATES = {RUN: 'running', EXIT: 'exited', DONE: 'done', ESC: 'escalated', MERGED: 'merged', GONE: 'closed',
           NOAGENT: 'active', TERM: 'running', TERMX: 'exited', FAIL: 'exited', CANC: 'cancelled'}
-EXIT_CODES = {EXIT: 0, FAIL: 3, TERMX: 1, CANC: 143}                # M110; the others' are null
+EXIT_CODES = {EXIT: 0, FAIL: 3, TERMX: 1}                # M110; the others' are null (closed ones too)
 CANC_BRANCHES = [{'repo': 'loop', 'branch': CANC, 'sha': 'c' * 40, 'subject': 'PLAN.md: draft phase 3',
                   'time': 1709290000},
                  {'repo': 'project', 'branch': CANC, 'sha': 'd' * 40, 'subject': 'src/app.py: try a fix',
@@ -82,7 +83,7 @@ def state():
                             'recorded_at': '2024-03-01T11:00:00Z', 'total_cost_usd': 0.5, 'credits': None,
                             'duration_ms': 60000, 'num_turns': 4, 'harness': 'claude'}],
                  'log': {'exists': False, 'events': []}},
-        GONE: {'kind': 'one_shot', 'removed': True, 'row': _row(GONE),
+        GONE: {'kind': 'one_shot', 'removed': True, 'row': _row(GONE, status='done'),     # closed, merged nothing
                'usage': [{'session': GONE, 'role': 'operator', 'cycle': None, 't': 1709290000,
                           'recorded_at': '2024-03-01T11:00:00Z', 'total_cost_usd': 0.1, 'credits': None,
                           'duration_ms': 1000, 'num_turns': 1, 'harness': 'claude'}],
@@ -90,7 +91,7 @@ def state():
         FAIL: {'kind': 'one_shot', 'row': _row(FAIL, alive=False), 'exit_code': 3,
                'worktrees': _worktrees(FAIL, _repo(FAIL, 'loop', ahead=1, diff=[('GOALS.md', 1, 1)])),
                'log': _log('Error: the gate failed')},
-        CANC: {'kind': 'one_shot', 'removed': True, 'row': _row(CANC, alive=False), 'exit_code': 143,
+        CANC: {'kind': 'one_shot', 'removed': True, 'row': _row(CANC, status='cancelled', ended='2024-03-01T11:30:00Z'),
                # a commit on main naming it (merged before, say): still cancelled, never merged
                'commits': [{'repo': 'loop', 'sha': 'e' * 40, 'subject': 'GOALS.md: G4', 'time': 1709280000}],
                'cancelled': {'cancelled_at': '2024-03-01T11:30:00Z', 'user': 'alice', 'branches': CANC_BRANCHES},
@@ -109,7 +110,14 @@ def state():
                'description': f'Session {ESC} conflicts with main in config.env.', 'assigner_session': 'c-cur',
                'assigner_role': 'curator', 'assignee_role': 'operator', 'severity': 'high', 'status': 'open',
                'created_at': '2024-03-01T12:00:00Z', 'answered_at': None, 'resolved_at': None}]
-    return {'sessions': s, 'issues': issues}
+    history = [                                # closed sessions of earlier cycles (sessions.search only)
+        dict(_row('cycle1-worker1-aaaa', status='done', alive=None, created='2024-02-01T10:00:00Z',
+                  ended='2024-02-01T10:20:00Z'), role='worker', cycle=1, closed=True, cost_usd=0.5),
+        dict(_row('cycle1-worker2-bbbb', status='expired', alive=None, created='2024-02-01T10:05:00Z',
+                  ended='2024-02-01T11:05:00Z'), role='worker', cycle=1, closed=True, credits=12),
+        dict(_row('cycle1-planner-cccc', status='done', alive=None, created='2024-02-01T09:00:00Z',
+                  ended='2024-02-01T09:10:00Z'), role='planner', cycle=1, closed=True, cost_usd=0.25)]
+    return {'sessions': s, 'issues': issues, 'history': history}
 
 
 def write(path):

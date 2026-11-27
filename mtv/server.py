@@ -78,7 +78,8 @@ STATE_LABELS = {
     'done': 'done, waiting for the Curator',
     'escalated': 'escalated',
     'merged': 'merged',
-    'removed': 'removed, with no commits on main (cancelled, or merged with none)',
+    'removed': 'record removed, with no commits on main',
+    'closed': 'closed, with no commits on main',
     'cancelled': 'cancelled',
     'expired': 'expired',
 }
@@ -86,16 +87,20 @@ STATE_LABELS = {
 
 def op_state(got, escalations=()):
     """The state of an operator session (spec §4) from sessions.get (M50, M85, M111) and the
-    open issues naming it: cancelled (M111's record of `session cancel`; never merged, even
-    with commits on main), merged (removed from loop.db, with commits on main), removed (no
-    commits and no cancel record), escalated (an open issue names it), done (waiting for the Curator), expired,
-    running or exited (its agent's process, `alive`), or active (no agent run through the
-    launcher: kind null, alive unknown)."""
+    open issues naming it: cancelled (`session cancel`; never merged, even with commits on
+    main), merged (closed, or its record removed, with commits on main), closed or removed
+    (no commits on main; removed: the operator deleted its record), expired, escalated (an
+    open issue names it), done (waiting for the Curator), running or exited (its agent's
+    process, `alive`), or active (no agent run through the launcher: kind null, alive unknown)."""
     s = got.get('session')
-    if got.get('cancelled') is True:
+    if got.get('cancelled') is True or (s or {}).get('status') == 'cancelled':
         return 'cancelled'
     if s is None:
         return 'merged' if got.get('commits') else 'removed'
+    if s.get('closed'):
+        if got.get('commits'):
+            return 'merged'
+        return 'expired' if s.get('status') == 'expired' else 'closed'
     if escalations:
         return 'escalated'
     if s.get('status') in ('done', 'expired'):
@@ -282,6 +287,17 @@ class App:
             if not a.get('id'):
                 raise NotFound('not found')
             return self.get(loop, path + 's.get', {'id': a['id']})
+        if path == 'sessions':                                       # M113: the History page
+            off, lim = _page(a)
+            args = {'offset': off, 'limit': lim}
+            for k in ('role', 'status', 'q'):
+                if a.get(k):
+                    args[k] = a[k]
+            if a.get('closed') in ('true', 'false'):
+                args['closed'] = a['closed'] == 'true'
+            if _int(a.get('cycle')) is not None:
+                args['cycle'] = _int(a.get('cycle'))
+            return self.get(loop, 'sessions.search', args)
         if path == 'session':                                        # M50
             if not a.get('name'):
                 raise NotFound('not found')
@@ -405,7 +421,7 @@ class App:
         got = got or self.get(loop, 'sessions.get', {'name': name})
         s = got.get('session')
         cancelled = got.get('cancelled') is True
-        esc = self.op_escalations(loop, name) if s is not None else []
+        esc = self.op_escalations(loop, name) if s is not None and not s.get('closed') else []
         state = op_state(got, esc)
         code = got.get('exit_code') if isinstance(got.get('exit_code'), int) else None
         if ('exit_code' not in got and got.get('kind') == 'interactive' and s is not None
@@ -422,11 +438,12 @@ class App:
                'kind': got.get('kind'), 'state': state, 'label': label, 'exit_code': code,
                'alive': (s.get('alive') if code is None else False) if s else None,
                'status': s.get('status') if s else 'cancelled' if cancelled else 'removed',
-               'created_at': s.get('created_at') if s else None, 'commits': got.get('commits') or [],
+               'closed': bool(s.get('closed')) if s else True,
+               'started_at': s.get('started_at') if s else None, 'commits': got.get('commits') or [],
                'cancelled': cancelled, 'cancelled_at': got.get('cancelled_at') if cancelled else None,
                'branches': (got.get('branches') or []) if cancelled else [],
                'escalations': esc, 'worktrees': None, 'worktrees_error': None}
-        if s is not None and s.get('status') in ('active', 'done'):
+        if s is not None and not s.get('closed') and s.get('status') in ('active', 'done'):
             try:
                 out['worktrees'] = loop.call('sessions.worktrees', {'name': name, 'max_commits': MAX_COMMITS,
                                                                     'max_files': MAX_FILES})
@@ -447,7 +464,7 @@ class App:
             except NotFound:
                 continue
             w = (d['worktrees'] or {}).get('repos')
-            rows.append({k: d[k] for k in ('name', 'user', 'kind', 'state', 'label', 'exit_code', 'created_at')}
+            rows.append({k: d[k] for k in ('name', 'user', 'kind', 'state', 'label', 'exit_code', 'started_at')}
                         | {'ahead': sum(r.get('ahead') or 0 for r in w) if w is not None else None,
                            'uncommitted': sum(r.get('files_total') or 0 for r in w) if w is not None else None,
                            'worktrees_error': d['worktrees_error']})

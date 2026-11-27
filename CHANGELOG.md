@@ -25,6 +25,13 @@ shapes. Needs loops on a 10km that has `10km mcp`.
   whose merge commands and last error the message gives. The settings page and mtv's startup
   lines show the prefix.
 - `--read-only` (`read_only`): start every loop's server with `--read-only` (no write tools).
+- Session history: a **Sessions** page under History lists every session of the loop, open and
+  closed, newest first, filtered by role, status, open or closed and name, with each one's
+  start, time and cost, and the total cost of those shown (10km's `sessions.search`). A closed
+  session's page shows its record (started, ended, closed, cost) and, when the loop keeps logs
+  (`HISTORY_LOGS=on`), its agent log. Needs a 10km whose sessions are closed, not deleted
+  (schema 3): session fields are `started_at` and `ended_at` (null while active), where 0.1 had
+  `created_at` and `updated_at`.
 - *Run 10km metrics* buttons call the read tool `metrics.report(cycle?)` (10km's M109) instead
   of answering "not available", so they work with actions off and on a `--read-only` server.
 - One-shot operator sessions (spec §4, task A): `--allow-sessions` (`allow_sessions`, default

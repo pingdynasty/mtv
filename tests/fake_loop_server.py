@@ -23,20 +23,23 @@ set them up and see what the write tools did to them:
 
     {"sessions": {"<name>": {"row": {<loop.db session row>}, "kind": "one_shot",
                              "usage": [], "commits": [], "removed": false, "exit_code": null,
+                             (removed: closed, as 10km closes sessions: R344)
                              "cancelled": null or {"cancelled_at", "user", "branches"},
                              "worktrees": {<sessions.worktrees>}, "log": {<sessions.log>}}},
-     "issues": [{<issues.list row, plus description>}]}
+     "issues": [{<issues.list row, plus description>}],
+     "history": [{<closed session rows, for sessions.search only>}]}
 
-loop.live lists the rows of sessions not removed; sessions.get, sessions.worktrees
-and sessions.log answer for them (a removed session has no row, no worktrees, and its
-`commits`). sessions.get gives M110's `exit_code` (the entry's, or an interactive
-session's terminal code) and M111's `cancelled`, with the record's fields once cancelled;
+loop.live lists the rows of open sessions ("removed" false); sessions.get,
+sessions.worktrees and sessions.log answer for them; a closed ("removed") session has its
+row with `closed` true, no worktrees, its `commits` and a null `exit_code` (M110).
+sessions.get gives M110's `exit_code` (the entry's, or an interactive session's terminal
+code) and M111's `cancelled`, with its fields once cancelled;
 neither when the entry has "pre_m110" (a 10km older than M110).
 issues.list with `q` answers from "issues" (open ones whose title or
 description contains q). The session write tools change the file:
 sessions.start_one_shot adds `operator-<user>-<n>`, running, and prints its name
-(M86); sessions.stop_agent sets alive false and exit code 143; sessions.cancel removes the
-session, records it as cancelled (M111) and prints its branches (M81); sessions.done sets
+(M86); sessions.stop_agent sets alive false and exit code 143; sessions.cancel closes the
+session as cancelled (R355, M111) and prints its branches (M81); sessions.done sets
 status done.
 
 An interactive session (kind "interactive", spec §4 task B) also has
@@ -60,7 +63,7 @@ import threading
 import fake_mcp_server as fake
 
 READ = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get',
-        'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.log',
+        'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.search', 'sessions.log',
         'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
         'status.report', 'sessions.terminal_read', 'metrics.report')
 WRITE = ('issues.answer', 'issues.resolve', 'issues.create_backlog', 'loop.stop', 'loop.kill',
@@ -114,6 +117,39 @@ def imported(c):
                 and not c.get('planner_session'))
 
 
+def v3_session(r):
+    """A golden (mtv 0.1) session row as 10km gives it now (R96, schema 3): started_at and
+    ended_at (null while active) for created_at and updated_at; closed, cost_usd, credits."""
+    if r is None:
+        return None
+    r = dict(r)
+    r['started_at'] = r.pop('created_at', None)
+    updated = r.pop('updated_at', None)
+    r['ended_at'] = None if r.get('status') == 'active' else updated
+    r.setdefault('closed', False)
+    r.setdefault('cost_usd', None)
+    r.setdefault('credits', None)
+    return r
+
+
+def search(rows, a):
+    """sessions.search as 10km's tenkm/loopdata.py LoopData.search: filters, newest first, one
+    page, totals over every match (cost and credits apart, rounded, null when none has it)."""
+    def ok(r):
+        return (all(a.get(k) in (None, 'all') or r.get(k) == a[k] for k in ('role', 'status'))
+                and (a.get('cycle') is None or r.get('cycle') == a['cycle'])
+                and (a.get('closed') is None or bool(r.get('closed')) == a['closed'])
+                and (not a.get('q') or a['q'].lower() in r['name'].lower()))
+    rows = sorted((r for r in rows if ok(r)), key=lambda r: r['name'])
+    rows.sort(key=lambda r: r.get('started_at') or '', reverse=True)
+    off, lim = max(0, a.get('offset') or 0), min(1000, max(1, 50 if a.get('limit') is None else a['limit']))
+    costs = [r['cost_usd'] for r in rows if r.get('cost_usd') is not None]
+    credits = [r['credits'] for r in rows if r.get('credits') is not None]
+    return {'total': len(rows), 'offset': off, 'rows': rows[off:off + lim],
+            'totals': {'cost_usd': round(sum(costs), 4) if costs else None,
+                       'credits': round(sum(credits), 2) if credits else None}}
+
+
 def read(golden, tool, args, token_file):
     if tool == 'loop.changes':
         token = 't0'
@@ -141,6 +177,8 @@ def read(golden, tool, args, token_file):
             return {'name': key, 'text': v}
         if tool == 'cycles.get':
             v['imported'] = imported(v)
+        if tool == 'sessions.get':
+            v['session'] = v3_session(v['session'])
         return v
     stem = f'metrics.buckets-{args.get("by") or "cycle"}' if tool == 'metrics.buckets' else tool
     v = load(golden, stem)
@@ -153,6 +191,8 @@ def read(golden, tool, args, token_file):
     if tool == 'cycles.list':
         for c in v['rows']:
             c['imported'] = imported(c)
+    if tool == 'loop.live':
+        v['sessions'] = [v3_session(r) for r in v['sessions']]
     return v
 
 
@@ -180,6 +220,10 @@ class Sessions:
             json.dump(d, f, indent=1)
         os.replace(tmp, self.path)
 
+    def entries(self):
+        """The file's sessions ([] without --sessions)."""
+        return list(self.load()['sessions'].values()) if self.path else []
+
     def read(self, tool, args):
         """The answer for an operator session, or None to fall back to the golden files."""
         if not self.path:
@@ -187,7 +231,7 @@ class Sessions:
         d = self.load()
         ss = d['sessions']
         if tool == 'loop.live':
-            return [e['row'] for e in ss.values() if not e.get('removed')]
+            return [dict(e['row'], closed=False) for e in ss.values() if not e.get('removed')]
         if tool == 'issues.list' and args.get('q'):
             q = args['q'].lower()
             rows = [i for i in d['issues'] if i.get('status') == 'open' and args.get('status') in (None, 'open')
@@ -207,14 +251,17 @@ class Sessions:
             return {'data': base64.b64encode(data).decode('ascii'), 'offset': off + len(data),
                     'alive': code is None and e['row'].get('alive') is True, 'code': code}
         if tool == 'sessions.get':
-            out = {'name': name, 'session': None if e.get('removed') else e['row'], 'usage': e.get('usage') or [],
-                   'task': None, 'kind': e.get('kind')}
-            if e.get('removed'):
+            closed = bool(e.get('removed'))
+            row = dict(e['row'], closed=closed)
+            if closed:
+                row['alive'] = None
+            out = {'name': name, 'session': row, 'usage': e.get('usage') or [], 'task': None, 'kind': e.get('kind')}
+            if closed:
                 out['commits'] = e.get('commits') or []
             if e.get('pre_m110'):                                         # a 10km older than M110
                 return out
             term = e.get('terminal')
-            out['exit_code'] = term.get('code') if term else e.get('exit_code')          # M110
+            out['exit_code'] = None if closed else term.get('code') if term else e.get('exit_code')   # M110
             c = e.get('cancelled')
             out['cancelled'] = bool(c)                                                    # M111
             if c:
@@ -239,7 +286,7 @@ class Sessions:
                 ss[name] = {'kind': 'one_shot', 'row': {
                     'name': name, 'role': 'operator', 'cycle': None, 'status': 'active',
                     'handle': 'process:4242:Mon Jan  1 00:00:00 2024', 'working_directory': wd,
-                    'created_at': '2024-01-01T00:00:00Z', 'updated_at': '2024-01-01T00:00:00Z', 'alive': True},
+                    'started_at': '2024-01-01T00:00:00Z', 'ended_at': None, 'alive': True},
                     'worktrees': {'name': name, 'working_directory': wd, 'repos': []},
                     'log': {'exists': True, 'truncated': False,
                             'events': [{'k': 'text', 't': args.get('message') or ''}]}}
@@ -250,7 +297,7 @@ class Sessions:
                 ss[name] = {'kind': 'interactive', 'row': {
                     'name': name, 'role': 'operator', 'cycle': None, 'status': 'active',
                     'handle': 'process:4243:Mon Jan  1 00:00:00 2024', 'working_directory': wd,
-                    'created_at': '2024-01-01T00:00:00Z', 'updated_at': '2024-01-01T00:00:00Z', 'alive': True},
+                    'started_at': '2024-01-01T00:00:00Z', 'ended_at': None, 'alive': True},
                     'worktrees': {'name': name, 'working_directory': wd, 'repos': []},
                     'terminal': {'log': base64.b64encode(b'fake agent' + PROMPT).decode('ascii'), 'code': None,
                                  'size': [args.get('cols', 120), args.get('rows', 36)]}}
@@ -288,7 +335,8 @@ class Sessions:
                         e['exit_code'] = 143                      # M110: agent.json
                     out = ''
                 elif tool == 'sessions.cancel':
-                    e['removed'] = True
+                    e['removed'] = True                           # closed (R355)
+                    e['row'].update(status='cancelled', ended_at='2024-03-01T12:30:00Z')
                     if e['row'].get('alive') and not (term or {}).get('code'):
                         e['row']['alive'] = False
                         e['exit_code'] = 143
@@ -303,6 +351,7 @@ class Sessions:
                                   for r in (e.get('worktrees') or {}).get('repos') or [])
                 elif tool == 'sessions.done':
                     e['row']['status'] = 'done'
+                    e['row']['ended_at'] = '2024-03-01T12:30:00Z'
                     out = ''
                 else:
                     return None
@@ -339,7 +388,14 @@ def call(a, rid, name, arguments):
         return fake.result(rid, fake.tool_result(res))
     try:
         v = a.sessions.read(name, arguments)
-        if name == 'loop.live':
+        if name == 'sessions.search':                     # M113: the golden loop's sessions, the
+            rows = (read(a.golden, 'loop.live', {}, a.token_file)['sessions']       # file's, and its
+                    + [dict(e['row'], closed=bool(e.get('removed')),
+                            alive=e['row'].get('alive') if e['row'].get('status') == 'active' and not e.get('removed')
+                            else None) for e in a.sessions.entries()]
+                    + list(a.sessions.load().get('history') or []))                # closed history
+            v = search(rows, arguments)
+        elif name == 'loop.live':
             v, extra = read(a.golden, name, arguments, a.token_file), v
             v['sessions'] = v['sessions'] + (extra or [])
         elif v is None:
