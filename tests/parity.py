@@ -134,7 +134,8 @@ def to_mtv01(tool, out):
         if tool == 'cycles.get':
             return _drop_imported(tool, out)
         if tool == 'loop.live' and 'sessions' in out:
-            return dict(out, sessions=[_session_to_mtv01(r) for r in out['sessions']])
+            counts = {k: v for k, v in (out.get('counts') or {}).items() if k != 'sessions'}  # M43's new count
+            return dict(out, counts=counts, sessions=[_session_to_mtv01(r) for r in out['sessions']])
         if tool == 'sessions.get':
             if 'session' in out:
                 out = dict(out, session=_session_to_mtv01(out['session']))

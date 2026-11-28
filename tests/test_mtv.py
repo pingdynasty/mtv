@@ -807,6 +807,7 @@ class TestOperatorSessions(TestServer):
     def test_sessions_page_search(self):  # M113 R344: the History page's sessions
         self.start()
         everything = self.json('/api/basic/sessions')
+        self.assertEqual(self.json('/api/basic/live')['counts']['sessions'], everything['total'])   # the sidebar's N
         names = [r['name'] for r in everything['rows']]
         self.assertIn('cycle1-worker1-aaaa', names)
         self.assertEqual(everything['total'], len(names))

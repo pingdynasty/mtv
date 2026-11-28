@@ -417,7 +417,10 @@ def call(a, rid, name, arguments):
             v = search(rows, arguments, usage)
         elif name == 'loop.live':
             v, extra = read(a.golden, name, arguments, a.token_file), v
+            golden = len(v['sessions'])
             v['sessions'] = v['sessions'] + (extra or [])
+            # M43: every session, open and closed, as the fake's sessions.search counts them
+            v['counts']['sessions'] = golden + len(a.sessions.entries()) + len(a.sessions.load().get('history') or [])
         elif v is None:
             v = read(a.golden, name, arguments, a.token_file)
         fake.result(rid, fake.tool_result(v))
