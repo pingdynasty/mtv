@@ -25,6 +25,8 @@ shapes. Needs loops on a 10km that has `10km mcp`.
   whose merge commands and last error the message gives. The settings page and mtv's startup
   lines show the prefix.
 - `--read-only` (`read_only`): start every loop's server with `--read-only` (no write tools).
+- The page's URL names its loop (`?loop=<id>`): each tab can show its own loop, and bookmarks
+  and the browser's back and forward keep it.
 - Session history: a **Sessions** page under History lists every session of the loop, open and
   closed, newest first, filtered by role, status, open or closed and name, with each one's
   start, time, agent time, turns, tokens and cost, and the total cost of those shown (10km's

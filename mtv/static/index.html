@@ -160,10 +160,16 @@ function need(key,url){const e=C[key];if(!e||e.gen!==GEN&&!e.busy){const ent=C[k
 let VK=[];const viewKeys=()=>VK;
 let LOOPS=null;
 async function loops(){const r=await fetch('/api/loops',{cache:'no-store'});if(r.status===401){document.querySelector('#main').innerHTML='<h1>Not signed in</h1><p class="dim">Open this page with <code>?token=…</code> once; mtv then remembers it in a cookie.</p>';throw new Error('401')}
- LOOPS=(await r.json()).loops;const want=LS.get('mtv-loop');LOOP=LOOP||(LOOPS.find(l=>l.id===want)||LOOPS[0]||{}).id;switcher()}
+ LOOPS=(await r.json()).loops;
+ /* The loop is the URL's ?loop= (each tab its own, bookmarkable), else the last one chosen here. */
+ const want=urlLoop()||LS.get('mtv-loop');LOOP=LOOP||(LOOPS.find(l=>l.id===want)||LOOPS[0]||{}).id;
+ if(LOOP&&urlLoop()!==LOOP)history.replaceState(history.state,'',loopURL(LOOP,location.hash||'#/'));switcher()}
+function urlLoop(){return new URLSearchParams(location.search).get('loop')}
+function loopURL(id,hash){const q=new URLSearchParams(location.search);q.set('loop',id);q.delete('token');return '?'+q.toString()+hash}
 function switcher(){const el=$('#loopsw');if(!el||!LOOPS)return;if(LOOPS.length<2){el.innerHTML='';return}
  el.innerHTML=`<select id="loopsel" aria-label="Loop" onchange="switchLoop(this.value)">${LOOPS.map(l=>`<option value="${esc(l.id)}" ${l.id===LOOP?'selected':''}>${esc(l.name)}${l.escalations?' · '+l.escalations+' waiting':''}${l.error?' · unavailable':''}</option>`).join('')}</select>`}
-function switchLoop(id){if(id===LOOP)return;LOOP=id;LS.set('mtv-loop',id);switcher();ETAG='';S=null;STATUS_OUT=null;TU=null;TSP=null;history.pushState(null,'','#/');view='dash';arg=null;$('#main').innerHTML=LOADING;load('init')}
+function switchLoop(id,fromURL){if(id===LOOP)return;LOOP=id;LS.set('mtv-loop',id);switcher();ETAG='';S=null;STATUS_OUT=null;TU=null;TSP=null;
+ if(!fromURL){history.pushState(null,'',loopURL(id,'#/'));view='dash';arg=null}$('#main').innerHTML=LOADING;load('init')}
 function unavailable(msg){$('#tree').innerHTML='';$('#lname').textContent=' / '+(LOOPS.find(l=>l.id===LOOP)||{}).name;
  $('#main').innerHTML=`<div class="crumb">LOOP UNAVAILABLE</div><h1>mtv can't read this loop.</h1><div class="warn">${esc(msg)}</div>`;$('#live').textContent='unavailable'}
 async function load(force){try{if(!LOOPS)await loops();if(!LOOP){$('#main').innerHTML='<h1>No loops configured.</h1>';return}
@@ -198,7 +204,10 @@ function render(){const tf=TERM&&TERM.box.contains(document.activeElement);const
  Object.entries(keep).forEach(([k,v])=>{const t=document.getElementById(k);if(t)t.value=v});if(fq!=null&&$('#q')){$('#q').focus();$('#q').setSelectionRange(fq,fq)}}
 function hashOf(v,a){return v==='dash'&&a==null?'#/':'#/'+v+(a!=null&&a!=='x'?'/'+encodeURIComponent(a):'')}
 function fromHash(){const m=location.hash.match(/^#\/([a-z]+)(?:\/(.+))?$/);if(!m)return ['dash',null];return [m[1],m[2]?decodeURIComponent(m[2]):null]}
-addEventListener('popstate',()=>{const [v,a]=fromHash();go(v,a,true)});
+addEventListener('popstate',()=>{const [v,a]=fromHash();const u=urlLoop();
+ if(u&&u!==LOOP&&LOOPS&&LOOPS.some(l=>l.id===u)){view=v;arg=a;switchLoop(u,true);return}
+ if(LOOP&&u!==LOOP)history.replaceState(history.state,'',loopURL(LOOP,location.hash||'#/'));   /* unknown or missing: the one shown */
+ go(v,a,true)});
 addEventListener('keydown',e=>{const t=e.target;if((e.key==='Enter'||e.key===' ')&&t.matches&&t.matches('.it,tr.r,.lrow[role=link]')){e.preventDefault();t.click()}});
 function sessBlock(){return `${(()=>{get('tl:all','/api/timeline');const lo=Math.floor(rngLo()),hi=Math.ceil(rngHi());
   return `<div class="tlc"><h2 style="margin:0;border:0;padding:0">SESSIONS · <span id="twt">${esc(twTitle())}</span></h2>${TU!=null||TSP!=null?'<button class="b" style="padding:3px 8px" onclick="winLatest()">latest</button>':''}</div>

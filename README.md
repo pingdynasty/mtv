@@ -26,6 +26,12 @@ Or run it from a checkout without installing: `python3 -m mtv`.
     mtv --allow-actions --allow-sessions ~/loops/myloop   # ... and operator sessions
     mtv --read-only ~/loops/myloop           # loops' servers without write tools, whatever else is set
 
+The page's address names the loop it shows (`?loop=<id>`, followed by the view, e.g.
+`?loop=a#/session/<name>`), so each tab can show a different loop and a bookmark opens the same
+loop and view; without it, the page opens the loop last chosen in this browser. The address never keeps
+`?token=`: the page drops it once the cookie is set, so on another machine a bookmark needs the
+token again after the browser restarts (the cookie lasts the browser session).
+
 At startup mtv starts each loop's `10km mcp` and prints one line per loop (its root, its exec
 prefix if any, or why it is unavailable), then the address and whether actions and sessions
 are on.
