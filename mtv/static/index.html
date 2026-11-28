@@ -382,7 +382,7 @@ function termNew(n){const T={name:n,loop:LOOP,off:0,alive:null,code:null,lease:'
  b.innerHTML='<div class="tbar"><span id="tstate"></span><span class="sp"></span><button class="b" id="ttake">take over</button><button class="b" id="trestart">restart agent</button></div><div class="term" id="term"></div><div class="dim" id="tnote"></div>';
  b.querySelector('#ttake').onclick=()=>termLease(T,true);b.querySelector('#trestart').onclick=()=>termRestart(T);return T}
 function termStart(T){T.started=true;const el=T.box.querySelector('#term');
- if(window.Terminal){T.x=new Terminal({cursorBlink:true,scrollback:5000,fontSize:13,fontFamily:getComputedStyle(document.body).getPropertyValue('--page-mono').trim()||'monospace',theme:{background:'#12161c',foreground:'#e6e6e6'}});
+ if(window.Terminal){T.x=new Terminal({cursorBlink:true,scrollback:5000,fontSize:13,fontFamily:getComputedStyle(document.body).getPropertyValue('--page-mono').trim()||'monospace',theme:termTheme()});
   T.x.open(el);T.x.onData(d=>termSend(T,unescape(encodeURIComponent(d))));if(T.x.onBinary)T.x.onBinary(d=>termSend(T,d));T.x.onResize(e=>termResize(T,e.cols,e.rows));
   if(window.FitAddon&&window.FitAddon.FitAddon){T.fit=new window.FitAddon.FitAddon();T.x.loadAddon(T.fit)}
   T.onwin=()=>{clearTimeout(T.ft);T.ft=setTimeout(()=>termFit(T),150)};addEventListener('resize',T.onwin);requestAnimationFrame(()=>termFit(T));
@@ -440,7 +440,13 @@ function termBar(T){if(!T||!T.box)return;const tt=TT(),q=s=>T.box.querySelector(
 function ec(id){$('#ecmd').textContent=`$ msm issue update ${id} '{"status": "answered", "resolution": "${$('#ans').value.replace(/"/g,'\\"')}"}'`}
 async function answer(id,res){const v=$('#ans').value.trim();if(!v){toast('Write your decision first');return}await act(res?'resolve':'answer',{id,resolution:v},res?'resolved':'answered; the assigner will act on it')}
 function tcard(k,p){const on=document.body.dataset.theme===k?' on':'';return `<button class="tc${on}" onclick="theme('${k}')"><div class="pv" style="background:${p[0]}"><div class="sb" style="background:${p[1]}"><i style="background:${p[3]};width:80%"></i><i style="background:${p[2]};opacity:.35;width:60%"></i><i style="background:${p[2]};opacity:.35;width:70%"></i><i style="background:${p[4]};width:45%"></i></div><div class="mn"><i style="background:${p[2]};width:70%;height:8px"></i><i style="background:${p[2]};opacity:.3;width:90%"></i><i style="background:${p[3]};width:40%;height:12px;margin-top:8px"></i></div></div><div class="nm">${k}<span>${p[3]}</span></div></button>`}
-function theme(k){document.body.dataset.theme=k;LS.set('mtv-theme',k);if(S&&['settings','metrics','cycle'].includes(view))render()}
+function theme(k){document.body.dataset.theme=k;LS.set('mtv-theme',k);if(TERM&&TERM.x)TERM.x.options.theme=termTheme();if(S&&['settings','metrics','cycle'].includes(view))render()}
+/* The terminal in the page's theme: its panel colour, text, accent cursor and selection; on light themes,
+   ANSI colours dark enough to read on a light background (xterm's own suit dark ones). */
+const ANSI_LIGHT={black:'#24292f',red:'#cf222e',green:'#116329',yellow:'#7d4e00',blue:'#0969da',magenta:'#8250df',cyan:'#1b7c83',white:'#57606a',
+ brightBlack:'#424a53',brightRed:'#a40e26',brightGreen:'#1a7f37',brightYellow:'#633c01',brightBlue:'#1158c7',brightMagenta:'#6e40c9',brightCyan:'#136061',brightWhite:'#6e7781'};
+function termTheme(){const k=document.body.dataset.theme,light=!!TH.light[k],p=TH.light[k]||TH.dark[k]||TH.dark.Midnight;
+ return Object.assign({background:p[1],foreground:p[2],cursor:p[3],cursorAccent:p[1],selectionBackground:p[3]+'40'},light?ANSI_LIGHT:{})}
 function autoTheme(){theme(matchMedia('(prefers-color-scheme: dark)').matches?'Midnight':'Ledger')}
 let REF=+(LS.get('mtv-refresh')||10),timer;function setRefresh(v){REF=v;LS.set('mtv-refresh',v);clearInterval(timer);timer=setInterval(()=>{load();liveLog()},REF*1000)}
 function recent(){const lim=Date.now()-3*3600e3;const m={};
