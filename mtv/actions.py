@@ -22,9 +22,8 @@ sessions.restart_interactive(name) (M96); `terminal-write` (base64 `data`) and
 All four drive a session. The two terminal actions aren't logged (`logged` false): the
 action log never holds keystrokes; the server logs that a terminal was opened instead.
 
-`metrics` is the read tool metrics.report(cycle?) (M109): like `status`, it doesn't
-write, so it works with actions off and against a --read-only server. Actions mtv
-0.1 had that no tool serves yet (`doctor`, `stop`) answer "not available".
+Actions mtv 0.1 had that no tool serves (`doctor`, `stop`, `metrics`) answer "not
+available"; the page shows 10km metrics' figures from sessions.search and metrics.buckets.
 """
 import json
 import os
@@ -41,6 +40,8 @@ SEVERITIES = ('low', 'high', 'blocking')
 NOT_AVAILABLE = {
     'doctor': "the loop's MCP server has no tool for 10km doctor; run it in a shell",
     'stop': "the loop's MCP server has no tool for 10km stop; use stop or kill (10km pause)",
+    'metrics': "10km metrics has no MCP tool; the page's Sessions and metrics views show its figures, "
+               "or run it in a shell",
 }
 
 
@@ -80,9 +81,7 @@ def build(cmd, p):
     if cmd == 'doctor':
         return Action(cmd, None, {}, ['10km', 'doctor'], writes=False, unavailable=NOT_AVAILABLE[cmd])
     if cmd == 'metrics':
-        cycle = s('cycle') if s('cycle').isascii() else ''
-        return Action(cmd, 'metrics.report', {'cycle': int(cycle)} if cycle.isdigit() else {},  # M109
-                      ['10km', 'metrics'] + (['--cycle', cycle] if cycle.isdigit() else []), writes=False)
+        return Action(cmd, None, {}, ['10km', 'metrics'], writes=False, unavailable=NOT_AVAILABLE[cmd])
     if cmd == 'pause':                                  # M63
         reason = s('reason').strip()
         now = bool(p.get('now'))

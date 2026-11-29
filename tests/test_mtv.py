@@ -195,13 +195,10 @@ class TestActions(unittest.TestCase):
             self.assertIsNone(a.tool, cmd)
             self.assertTrue(a.unavailable, cmd)
 
-    def test_metrics(self):                                                  # M109
+    def test_metrics_is_not_available(self):          # metrics.report is gone; the page shows the figures
         a = build('metrics', {'cycle': '3'})
-        self.assertEqual((a.tool, a.arguments, a.argv, a.writes, a.unavailable),
-                         ('metrics.report', {'cycle': 3}, ['10km', 'metrics', '--cycle', '3'], False, None))
-        for p in ({}, {'cycle': ''}, {'cycle': 'x'}, {'cycle': '\u00b3'}):
-            a = build('metrics', p)
-            self.assertEqual((a.tool, a.arguments, a.argv), ('metrics.report', {}, ['10km', 'metrics']), p)
+        self.assertEqual((a.tool, a.writes), (None, False))
+        self.assertIn('no MCP tool', a.unavailable)
 
     def test_session_actions(self):
         """spec §4: launch is sessions.start_one_shot (M89), message required; stop and cancel (M83)."""
@@ -595,6 +592,10 @@ class TestServer(Tmp):
             ('session?name=cycle3-worker1-cccc', 'sessions.get', {'name': 'cycle3-worker1-cccc'}),
             ('log?session=cycle3-worker1-cccc', 'sessions.log', {'name': 'cycle3-worker1-cccc', 'tail_bytes': 2000000}),
             ('timeline', 'sessions.timeline', {'from': 0, 'limit': 3000}),
+            ('sessions', 'sessions.search', {'offset': 0, 'limit': 50}),                # M113: History
+            ('sessions?role=worker&status=done&closed=true&q=w1&cycle=3&offset=50', 'sessions.search',
+             {'role': 'worker', 'status': 'done', 'closed': True, 'q': 'w1', 'cycle': 3, 'offset': 50, 'limit': 50}),
+            ('sessions?closed=bogus&cycle=x', 'sessions.search', {'offset': 0, 'limit': 50}),
             ('timeline?from=10&to=20', 'sessions.timeline', {'from': 10, 'to': 20, 'limit': 3000}),
             ('metrics', 'metrics.buckets', {'by': 'cycle', 'from': 0}),
             ('metrics?by=hour', 'metrics.buckets', {'by': 'hour', 'from': 0}),
@@ -671,27 +672,12 @@ class TestServer(Tmp):
         self.assertEqual(code, 403)
         self.assertEqual(self.calls('loop.resume'), [])
 
-    def test_metrics_action(self):                                           # M109
-        for kw in ({}, {'allow': True, 'read_only': True}, {'allow': True}):     # a read: actions off, --read-only
-            self.start(**kw)
-            code, r = self.post('metrics', {'cycle': 3})
-            self.assertEqual((code, r['code'], r['out'], r['argv']),
-                             (200, 0, 'metrics --cycle 3\n', ['10km', 'metrics', '--cycle', '3']), kw)
-            self.assertEqual(self.calls('metrics.report')[-1]['arguments'], {'cycle': 3})
-            code, r = self.post('metrics', {})
-            self.assertEqual((code, r['out']), (200, 'metrics\n'))
-            self.assertEqual(self.calls('metrics.report')[-1]['arguments'], {})
-            self.assertFalse(os.path.exists(os.path.join(self.state, 'actions.jsonl')))   # not logged: no write
-            self.tearDown()
-            self.setUp()
-
-    def test_metrics_needs_update(self):
-        self.start(extra=('--drop', 'metrics.report'))
-        self.assertEqual(self.json('/api/basic/live')['exec'], None)               # a local loop; page still served
+    def test_metrics_action_answers_not_available(self):
+        self.start(allow=True)
         code, r = self.post('metrics', {'cycle': 3})
-        self.assertEqual(code, 503)
-        self.assertIn('no metrics.report: it needs a 10km update', r['error'])
-        self.assertEqual(self.calls('metrics.report'), [])
+        self.assertNotEqual(code, 200)
+        self.assertIn('no MCP tool', r['error'])
+        self.assertFalse(self.calls('metrics.report'))
 
     def test_missing_write_tool(self):
         self.start(allow=True, extra=('--drop', 'loop.kill'))
@@ -809,9 +795,36 @@ class TestOperatorSessions(TestServer):
         self.assertEqual(op_state({'session': None, 'commits': []}), 'removed')
         self.assertEqual(op_state({'session': None, 'commits': [{'sha': 'a'}], 'cancelled': True}), 'cancelled')  # M111
         self.assertEqual(op_state({'session': None, 'commits': [], 'cancelled': False}), 'removed')
+        closed = lambda status, commits=(): {'session': {'status': status, 'closed': True, 'alive': None},
+                                             'commits': list(commits)}
+        self.assertEqual(op_state(closed('done', [{'sha': 'a'}])), 'merged')              # R344
+        self.assertEqual(op_state(closed('expired', [{'sha': 'a'}])), 'merged')           # merged after expiring
+        self.assertEqual(op_state(closed('done')), 'closed')
+        self.assertEqual(op_state(closed('expired')), 'expired')
+        self.assertEqual(op_state(dict(closed('cancelled', [{'sha': 'a'}]), cancelled=True)), 'cancelled')
         self.assertEqual(op_user('operator-alice-ab12'), 'alice')
         self.assertEqual(op_user('operator-al-ice-ab12'), 'al-ice')
         self.assertIsNone(op_user('cycle1-worker1-x'))
+
+    def test_sessions_page_search(self):  # M113 R344: the History page's sessions
+        self.start()
+        everything = self.json('/api/basic/sessions')
+        self.assertEqual(self.json('/api/basic/live')['counts']['sessions'], everything['total'])   # the sidebar's N
+        names = [r['name'] for r in everything['rows']]
+        self.assertIn('cycle1-worker1-aaaa', names)
+        self.assertEqual(everything['total'], len(names))
+        self.assertEqual([r['started_at'] for r in everything['rows']],
+                         sorted((r['started_at'] for r in everything['rows']), reverse=True))   # newest first
+        closed = self.json('/api/basic/sessions?closed=true&role=worker')
+        self.assertEqual({r['name'] for r in closed['rows']}, {'cycle1-worker1-aaaa', 'cycle1-worker2-bbbb'})
+        self.assertEqual(closed['totals'], {'cost_usd': 0.5, 'credits': 12})        # kept apart
+        self.assertEqual(self.json('/api/basic/sessions?status=expired&cycle=1')['total'], 1)
+        self.assertEqual([r['name'] for r in self.json('/api/basic/sessions?q=PLANNER-c')['rows']],
+                         ['cycle1-planner-cccc'])
+        self.assertTrue(all('created_at' not in r and 'started_at' in r for r in everything['rows']))   # R96
+        w1 = next(r for r in closed['rows'] if r['name'] == 'cycle1-worker1-aaaa')
+        self.assertEqual(w1['usage'], {'runs': 2, 'duration_ms': 660000, 'num_turns': 14, 'input_tokens': 900,
+                                       'output_tokens': 4500})                 # M113: summed over its runs
 
     def test_states_on_the_page(self):
         self.start()
@@ -852,7 +865,7 @@ class TestOperatorSessions(TestServer):
         self.assertEqual(self.json('/api/basic/opsession?name=' + op_sessions.RUN)['label'], 'running')
         c = self.json('/api/basic/opsession?name=' + op_sessions.CANC)
         self.assertEqual((c['state'], c['label'], c['status'], c['user'], c['cancelled_at'], c['exit_code']),
-                         ('cancelled', 'cancelled', 'cancelled', 'alice', '2024-03-01T11:30:00Z', 143))
+                         ('cancelled', 'cancelled', 'cancelled', 'alice', '2024-03-01T11:30:00Z', None))  # closed: M110
         self.assertEqual(c['branches'], op_sessions.CANC_BRANCHES)
         self.assertEqual((c['worktrees'], c['escalations'], c['alive']), (None, [], None))
         self.assertNotIn('sessions.terminal_read', [x['tool'] for x in self.calls()])   # sessions.get's code only
@@ -882,7 +895,7 @@ class TestOperatorSessions(TestServer):
                                                op_sessions.NOAGENT, op_sessions.TERM, op_sessions.TERMX,
                                                op_sessions.FAIL]))  # in loop.db
         r = rows[op_sessions.RUN]
-        self.assertEqual((r['user'], r['kind'], r['state'], r['ahead'], r['uncommitted'], r['created_at']),
+        self.assertEqual((r['user'], r['kind'], r['state'], r['ahead'], r['uncommitted'], r['started_at']),
                          ('alice', 'one_shot', 'running', 2, 2, '2024-03-01T10:00:00Z'))
         self.assertEqual((rows[op_sessions.EXIT]['ahead'], rows[op_sessions.EXIT]['uncommitted']), (1, 1))
         self.assertEqual(rows[op_sessions.ESC]['state'], 'escalated')
@@ -949,7 +962,7 @@ class TestOperatorSessions(TestServer):
         self.assertIn(f'branch {op_sessions.RUN}', r['out'])               # M81: its branches
         d = self.json('/api/basic/opsession?name=' + op_sessions.RUN)
         self.assertEqual((d['state'], d['exit_code'], [b['repo'] for b in d['branches']]),
-                         ('cancelled', 143, ['loop', 'project']))           # M111
+                         ('cancelled', None, ['loop', 'project']))          # M111; closed, so no exit code (M110)
         self.assertNotIn(op_sessions.RUN, [s['name'] for s in self.json('/api/basic/opsessions')['sessions']])
         code, _ = self.post('session-cancel', {'name': name}, headers={'Origin': 'http://evil.example'})
         self.assertEqual(code, 403)                              # another origin

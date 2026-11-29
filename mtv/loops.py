@@ -44,13 +44,9 @@ SESSION_TOOLS = ('sessions.start_one_shot',)
 # terminal, everything else works. sessions.terminal_read is the one read tool.
 TERMINAL_TOOLS = ('sessions.start_interactive', 'sessions.restart_interactive', 'sessions.terminal_write',
                   'sessions.terminal_resize', 'sessions.terminal_read')
-# Read tools mtv calls only for an action: a server without one still serves the page,
-# and the action says the loop needs a 10km update.
-ACTION_READ_TOOLS = ('metrics.report',)                     # M109
-
 READ_TIMEOUT = 30.0
 # status.report and writes have the server's 120 s time-out (M33, M56); repos.status runs git.
-SLOW = {'status.report': 135.0, 'metrics.report': 135.0, 'repos.status': 60.0}
+SLOW = {'status.report': 135.0, 'repos.status': 60.0}
 WRITE_TIMEOUT = 135.0
 
 # Never passed to a loop's server: they would point it at another loop or session,
@@ -142,8 +138,6 @@ class Loop:
         """The tool's result in mtv 0.1's shape. LoopUnavailable when the server can't
         be used; client.ToolError when the tool returns isError."""
         c = self.client()
-        if tool in ACTION_READ_TOOLS and tool not in c.tools:
-            raise LoopUnavailable(f"the loop's MCP server has no {tool}: it needs a 10km update")
         if timeout is None:
             timeout = (WRITE_TIMEOUT if tool in WRITE_TOOLS + SESSION_TOOLS + TERMINAL_TOOLS[:4]
                        else SLOW.get(tool, READ_TIMEOUT))
