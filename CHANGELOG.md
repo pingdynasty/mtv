@@ -9,6 +9,7 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 
 ### Added
 
+- Favicon: the monkey, as an SVG served from /static/favicon.svg.
 - `mtv/client.py`: an MCP stdio client (standard library) for a loop's `10km mcp`, with
   pipelined calls, per-call time-outs, and clear errors for an old 10km, a revision mismatch, a
   crash, a missing tool and protocol errors. Tested against a fake server (`make test`) and a

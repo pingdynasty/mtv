@@ -532,6 +532,8 @@ class TestServer(Tmp):
         self.assertEqual(code, 200)
         self.assertIn(b'/static/vendor/echarts.min.js', body)
         self.assertEqual(self.req('/static/vendor/echarts.min.js')[0], 200)
+        self.assertIn(b'/static/favicon.svg', body)
+        self.assertEqual(self.req('/static/favicon.svg')[0], 200)
         self.assertEqual(self.req('/static/../server.py')[0], 404)
         ls = self.json('/api/loops')['loops']
         self.assertEqual([l['id'] for l in ls], ['basic', 'mixed', 'gone'])
