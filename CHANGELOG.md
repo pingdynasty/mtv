@@ -81,6 +81,12 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 
 ### Changed
 
+- Dashboard: once a cycle closes, the headline and sidebar name the cycle being planned (the
+  Planner's, else the next) instead of "Cycle N is planning" for the closed one; sessions come
+  before repositories; other open escalations are a table; an escalation card's title and
+  description open it. The loop selector no longer shows a "N waiting" count, which didn't
+  update. A selected escalation in the sidebar is highlighted in the box's colour. A cycle's
+  headline is set smaller than a page title.
 - Security: the page's markdown renderer (reports, issues, audits, plan documents) drops NUL
   characters from its input, which could otherwise smuggle raw HTML past its escaping.
 - A done operator session's page says it waits for the Curator (or, escalated, to answer the
