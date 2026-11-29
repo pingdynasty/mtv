@@ -73,7 +73,8 @@ body[data-theme="Forest"]{--page-ink:#141a17;--page-ink2:#1a221e;--page-ink3:#24
 
 .md{line-height:1.6;max-width:80ch}.md h1,.md h2,.md h3{font-family:var(--page-serif);border:0;color:var(--page-bone);letter-spacing:0;font-size:17px;margin:18px 0 6px;padding:0}.md h1{font-size:21px}
 .md code{font-family:var(--page-mono);font-size:12px;background:var(--page-ink2);padding:1px 4px}.md ul{padding-left:20px}.md p{margin:6px 0}
-.ev .tool{color:var(--page-dim)}.ev .say{color:var(--page-bone)}.ev .result{color:var(--page-lime)}
+.ev .tool{color:var(--page-dim)}.ev .say{color:var(--page-bone)}
+.ev .md{white-space:normal;font-family:var(--page-sans);font-size:13px;line-height:1.55;max-width:none;margin:2px 0 8px}.ev .md p{margin:4px 0}.ev .md h1,.ev .md h2,.ev .md h3{font-size:14px;margin:8px 0 4px}.ev .md pre.mdc{white-space:pre-wrap}.ev .result{color:var(--page-lime)}
 .warn{border:1px solid var(--page-amber);color:var(--page-amber);padding:8px 12px;margin-bottom:14px;font-size:13px}
 .live{font-family:var(--page-mono);font-size:11px;color:var(--page-dim);padding:6px 16px}
 .escside{margin:0 10px 12px;border:1px solid var(--page-amber);background:color-mix(in srgb,var(--page-amber) 9%,transparent)}
@@ -359,7 +360,7 @@ async function refreshStatus(){const el=$('#rep');if(el&&STATUS_OUT==null)el.tex
 let STATUS_AT=null;
 async function loadLog(n){const r=await api('/api/log?session='+encodeURIComponent(n));const el=$('#alog');if(!el)return;const l=r.events||[];
  if(!r.exists){el.innerHTML='<span class="dim">No agent.log: the session\'s folder has been removed.</span>';return}
- el.innerHTML=(r.truncated?'<div class="dim">(showing the end of a large log)</div>':'')+(l.length?l.map(e=>`<div class="${e.k}">${e.k==='tool'?'▸ ':e.k==='result'?'■ result'+(e.cost!=null?` · $${e.cost.toFixed(2)} · ${e.turns} turns`:'')+'\n':''}${esc(e.t)}</div>`).join(''):'<span class="dim">(empty)</span>');el.scrollTop=1e9}
+ el.innerHTML=(r.truncated?'<div class="dim">(showing the end of a large log)</div>':'')+(l.length?l.map(e=>`<div class="${e.k}">${e.k==='tool'?'▸ ':e.k==='result'?'■ result'+(e.cost!=null?` · $${e.cost.toFixed(2)} · ${e.turns} turns`:'')+'\n':''}${e.k==='say'||e.k==='result'?`<div class="md">${md(e.t)}</div>`:esc(e.t)}</div>`).join(''):'<span class="dim">(empty)</span>');el.scrollTop=1e9}
 const sessSt=()=>(S.actions.sessions)||{enabled:false,reason:S.actions.reason||'Read-only.'};
 const shq=t=>/^[A-Za-z0-9._\/=:@%+-]+$/.test(t)?t:"'"+String(t).replace(/'/g,"'\\''")+"'";
 let LK=LS.get('mtv-lk')==='term'?'term':'one';

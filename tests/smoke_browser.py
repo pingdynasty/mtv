@@ -261,6 +261,12 @@ def main():
             page.goto(f'http://127.0.0.1:{port}/')
             for h in VIEWS:
                 visit('basic', h)
+            page.goto(f'http://127.0.0.1:{port}/?loop=basic#/session/cycle3-worker1-cccc')
+            page.wait_for_selector('#alog .say', timeout=10000)
+            ok_md = page.locator('#alog .say .md').count() > 0 and page.locator('#alog .tool .md').count() == 0
+            print(f'  {"ok  " if ok_md else "FAIL"} agent.log: say and result as markdown, tools as text')
+            if not ok_md:
+                fails.append('agent.log markdown: ' + page.inner_html('#alog')[:300])
             for by in ('month', 'day', 'hour', 'cycle'):
                 page.evaluate(f"setMB('{by}')")
                 page.wait_for_timeout(800)
