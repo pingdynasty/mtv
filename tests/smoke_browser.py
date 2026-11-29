@@ -79,6 +79,8 @@ def check_sessions(p, tmp, fails, ro_port):
     try:
         page.goto(f'http://127.0.0.1:{port}/#/')
         page.wait_for_selector('#ops tr.r', timeout=10000)
+        evil = page.evaluate("""() => md('hi \\u0000' + btoa('<img src=x onerror=alert(1)>') + '\\u0000 `<b>`')""")
+        ok('md(): no raw HTML through its code-span marker', '<img' not in evil and '&lt;b&gt;' in evil, evil)
         ok('ops dashboard panel', page.locator('#ops tr.r').count() == 10)
         ok('ops dashboard panel: exit code', 'agent exited 3' in page.inner_text('#ops'))
         for name, state in op_sessions.STATES.items():

@@ -81,6 +81,8 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 
 ### Changed
 
+- Security: the page's markdown renderer (reports, issues, audits, plan documents) drops NUL
+  characters from its input, which could otherwise smuggle raw HTML past its escaping.
 - A done operator session's page says it waits for the Curator (or, escalated, to answer the
   issue) and offers *cancel session*, plus, for an interactive session, *stop agent* until its
   agent's exit is recorded; its terminal is read-only once the agent has exited, with no
