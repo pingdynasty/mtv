@@ -1,0 +1,17 @@
+{
+  "answered_at": null,
+  "assignee_role": "operator",
+  "assigner_role": "curator",
+  "assigner_session": "cycle2-curator-bbbb",
+  "branch": null,
+  "created_at": "2026-11-19T12:00:00Z",
+  "description": "Which license?",
+  "id": "e1-0000",
+  "resolution": null,
+  "resolved_at": null,
+  "severity": "blocking",
+  "status": "open",
+  "title": "ESC1: Pick a license",
+  "type": "escalation",
+  "urgent_if": null
+}

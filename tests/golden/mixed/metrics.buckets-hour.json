@@ -1,0 +1,240 @@
+{
+  "buckets": [
+    {
+      "accepted": 0,
+      "cost": 0.3,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 1.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.58,
+      "credits": 35.5,
+      "failed": 0,
+      "progress": 1
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 0
+    },
+    {
+      "accepted": 0,
+      "cost": 0.0,
+      "credits": 0.0,
+      "failed": 0,
+      "progress": 1
+    }
+  ],
+  "by": "hour",
+  "credits": 35.5,
+  "keys": [
+    1795244400,
+    1795248000,
+    1795251600,
+    1795255200,
+    1795258800,
+    1795262400,
+    1795266000,
+    1795269600,
+    1795273200,
+    1795276800,
+    1795280400,
+    1795284000,
+    1795287600,
+    1795291200,
+    1795294800,
+    1795298400,
+    1795302000,
+    1795305600,
+    1795309200,
+    1795312800,
+    1795316400,
+    1795320000,
+    1795323600,
+    1795327200,
+    1795330800,
+    1795334400
+  ],
+  "roles": [
+    [
+      "planner",
+      1.0,
+      0
+    ],
+    [
+      "curator",
+      0.58,
+      0
+    ],
+    [
+      "auditor",
+      0.3,
+      0
+    ],
+    [
+      "worker",
+      0,
+      35.5
+    ]
+  ],
+  "sessions": 5,
+  "total": 1.88
+}

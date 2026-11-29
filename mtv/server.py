@@ -1,11 +1,25 @@
 """HTTP server: static page, JSON API per loop, actions.
 
     GET  /                          the page
-    GET  /static/...                bundled assets (ECharts, fonts)
+    GET  /static/...                bundled assets (ECharts, xterm.js and its fit addon)
     GET  /api/loops                 watched loops and their state in one line each
     GET  /api/<loop>/live           small live state, with an ETag (304 when unchanged)
     GET  /api/<loop>/{cycles,issues,cycle,task,issue,audit,audits,session,metrics,timeline,docs,log,status}
-    POST /api/<loop>/action/<name>  run an allowed 10km / msm command (when actions are on)
+    GET  /api/<loop>/worktrees?name=<session>    sessions.worktrees, with explicit limits (M84)
+    GET  /api/<loop>/opsession?name=<session>    an operator session's page: state and worktrees
+    GET  /api/<loop>/opsessions                  the dashboard's panel of operator sessions
+    GET  /api/<loop>/terminal?name=&offset=&max_bytes=   sessions.terminal_read (M97), 64 KB by default,
+                                    at most 1 MB; with replay=1 instead, from the last 1 MB of the log
+    POST /api/<loop>/action/<name>  run an allowed action, a write tool (when actions are on;
+                                    launching a session, or typing into one, also needs allow_sessions)
+    POST /api/<loop>/action/terminal-lease   become the one tab that types into a terminal
+
+Every /api/<loop>/... route is a call of the loop's MCP tools (mtv/loops.py), with
+the limits mtv 0.1's page relied on passed explicitly (pages of 50, every audit, a
+3000-span timeline, a 2 MB agent.log tail, all metrics), so routes return 0.1's
+shapes. The live view is rebuilt when loop.changes says the loop changed (M37-M39);
+its ETag is a hash of the body. A loop whose server can't be used answers 503
+with the reason.
 
 Auth: requests from 127.0.0.1 need no token. Anything else needs
 "Authorization: Bearer <token>" (or ?token= for the first page load, which
@@ -17,52 +31,199 @@ import hmac
 import json
 import mimetypes
 import os
+import re
+import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 from . import __version__
-from .actions import build
-from .data import LoopUnavailable
+from .actions import Actions, build
+from .client import ToolError
+from .loops import TERMINAL_TOOLS, LoopUnavailable
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
+# The explicit limits of mtv 0.1's data layer (10km's tests/mcpcalls.py MTV_LIMITS).
+PAGE = 50                  # cycles and issues: pages of 50, at most 500
+PAGE_MAX = 500
+AUDITS_LIMIT = 500         # 0.1 listed every audit
+TIMELINE_LIMIT = 3000      # 0.1 kept the last 3000 spans
+LOG_TAIL = 2_000_000       # 0.1 read the last 2 MB of agent.log
+BUCKETS = ('cycle', 'hour', 'day', 'month')
+DOCS = ('GOALS', 'PLAN', 'LEARNINGS')
+SESSION_NAME = re.compile(r'[A-Za-z0-9._-]+')
+OPERATOR_NAME = re.compile(r'operator-(.+)-[^-]+')   # operator-<user>-<suffix> (10km's docs/usage.md)
+MAX_COMMITS = 50           # sessions.worktrees' limits, passed explicitly (M84)
+MAX_FILES = 200
+ISSUES_FOR_SESSION = 50    # open issues naming a session, for its `escalated` state
+TERM_POLL = 65536          # sessions.terminal_read's max_bytes for the page's polls (M97)
+TERM_REPLAY = 1 << 20      # opening the page replays the last 1 MB of terminal.log (spec §4 task B)
+TERM_CHUNK = 256 * 1024    # ... in chunks of this size
+LEASE_TTL = 15.0           # seconds a terminal's writer lease lasts unless renewed
+XTERM = ('xterm.js', 'xterm.css')    # in static/vendor/, with XTERM-LICENSE and XTERM-NOTICE (README)
+FIT = 'addon-fit.js'                 # xterm.js's fit addon, in static/vendor/ with ADDON-FIT-LICENSE
+TERMINAL_CMDS = ('session-start-interactive', 'session-restart', 'terminal-write', 'terminal-resize')
+LEASED = ('terminal-write', 'terminal-resize')
+# Content types of the bundled files, not left to the platform's mimetypes tables.
+CTYPES = {'.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json',
+          '.map': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml'}
+
+# An operator session's states (spec §4 "Session page"), as the page words them.
+STATE_LABELS = {
+    'running': 'running',
+    'exited': 'agent exited',
+    'active': 'active, no agent from the console',
+    'done': 'done, waiting for the Curator',
+    'escalated': 'escalated',
+    'merged': 'merged',
+    'removed': 'removed, with no commits on main (cancelled, or merged with none)',
+    'cancelled': 'cancelled',
+    'expired': 'expired',
+}
+
+
+def op_state(got, escalations=()):
+    """The state of an operator session (spec §4) from sessions.get (M50, M85, M111) and the
+    open issues naming it: cancelled (M111's record of `session cancel`; never merged, even
+    with commits on main), merged (removed from loop.db, with commits on main), removed (no
+    commits and no cancel record), escalated (an open issue names it), done (waiting for the Curator), expired,
+    running or exited (its agent's process, `alive`), or active (no agent run through the
+    launcher: kind null, alive unknown)."""
+    s = got.get('session')
+    if got.get('cancelled') is True:
+        return 'cancelled'
+    if s is None:
+        return 'merged' if got.get('commits') else 'removed'
+    if escalations:
+        return 'escalated'
+    if s.get('status') in ('done', 'expired'):
+        return s['status']
+    if s.get('alive') is True:
+        return 'running'
+    if s.get('alive') is False:
+        return 'exited'
+    return 'active'
+
+
+def op_user(name):
+    m = OPERATOR_NAME.fullmatch(name or '')
+    return m.group(1) if m else None
+
+
+class NotFound(Exception):
+    """The record doesn't exist (the tool's isError for an unknown id, M46)."""
+
+
+def _int(v):
+    s = str(v if v is not None else '').strip()
+    return int(s) if s.lstrip('-').isdigit() else None
+
+
+def _num(v):
+    try:
+        return float(v) if v not in (None, '') else None
+    except ValueError:
+        return None
+
+
+def _page(a):
+    """offset and limit as 0.1 read them: bad values give 0 and 50; limit 1..500."""
+    off, lim = _int(a.get('offset') or 0), _int(a.get('limit') or PAGE)
+    if off is None or lim is None:
+        return 0, PAGE
+    return max(0, off), min(PAGE_MAX, max(1, lim))
+
 
 class App:
-    def __init__(self, cfg, loops, runner, token=None, open_access=False):
+    """loops: mtv.loops.Loop objects. actions: an actions.Actions (default: one
+    logging to cfg['state_dir'])."""
+
+    def __init__(self, cfg, loops, actions=None, token=None, open_access=False):
         self.cfg = cfg
         self.loops = {l.id: l for l in loops}
         self.order = [l.id for l in loops]
-        self.runner = runner
+        self.actions = actions or Actions(cfg.get('state_dir') or '.')
         self.token = token or None
         self.open_access = bool(open_access)
         self.allow = bool(cfg.get('allow_actions'))
+        self.allow_sessions = bool(cfg.get('allow_sessions'))
+        self.read_only = bool(cfg.get('read_only'))
         self.operator = cfg.get('operator') or ''
         self._live = {}
         self._lock = threading.Lock()
+        self._leases = {}          # (loop id, session) -> {token, at, opened}: the tab that types
+
+    def close(self):
+        for l in self.loops.values():
+            l.close()
 
     def actions_state(self, loop=None):
+        """{enabled, reason, sessions: {enabled, reason}}: whether the page may run actions,
+        and whether it may start sessions and agents (allow_sessions, spec §4), with why not."""
+        st = self._actions_state(loop)
+        st['sessions'] = self.sessions_state(loop, st)
+        st['terminal'] = self.terminal_state(loop, st['sessions'])
+        return st
+
+    def terminal_state(self, loop, sessions):
+        """{enabled, reason, xterm, fit}: whether the page may start interactive sessions and
+        type into their terminals (allow_sessions and the loop's terminal tools, M96-M100),
+        whether xterm.js is bundled (else the terminal is shown as plain text, read-only), and
+        whether its fit addon is (else the page estimates the terminal's size itself)."""
+        vendor = lambda f: os.path.isfile(os.path.join(STATIC, 'vendor', f))
+        files = {'xterm': all(vendor(f) for f in XTERM), 'fit': vendor(FIT)}
+        if not sessions['enabled']:
+            return {'enabled': False, 'reason': sessions['reason'], **files}
+        missing = loop.missing_write_tools(TERMINAL_TOOLS) if loop is not None else None
+        if missing:
+            return {'enabled': False, 'reason': f"The loop's MCP server lacks {', '.join(missing)}: "
+                                                'it needs a 10km update.', **files}
+        return {'enabled': True, 'reason': '', **files}
+
+    def sessions_state(self, loop, st):
+        if not st['enabled']:
+            return {'enabled': False, 'reason': st['reason']}
+        if not self.allow_sessions:
+            return {'enabled': False, 'reason': 'Starting sessions is off: start mtv with --allow-sessions '
+                                                '(and --allow-actions) to launch operator sessions.'}
+        missing = loop.missing_session_tools() if loop is not None else None
+        if missing:
+            return {'enabled': False, 'reason': f"The loop's MCP server lacks {', '.join(missing)}: "
+                                                'it needs a 10km update.'}
+        return {'enabled': True, 'reason': ''}
+
+    def _actions_state(self, loop=None):
+        if self.read_only:
+            return {'enabled': False, 'reason': 'Read-only: mtv was started with --read-only, and so are '
+                                                "the loops' servers."}
         if not self.allow:
             return {'enabled': False, 'reason': 'Read-only: start mtv with --allow-actions to enable actions.'}
-        ok, why = self.runner.available(loop)
-        return {'enabled': ok, 'reason': why}
+        missing = loop.missing_write_tools() if loop is not None else None
+        if missing:
+            return {'enabled': False, 'reason': f"The loop's MCP server lacks {', '.join(missing)}: "
+                                                'it needs a 10km update.'}
+        return {'enabled': True, 'reason': ''}
 
     def live(self, loop):
-        """Cached live JSON body and ETag; rebuilt when files change or every 15 s."""
-        sig = loop.signature()
+        """Cached live JSON body and ETag; rebuilt when loop.changes says the loop changed
+        (its token covers loop.db, usage.jsonl, dispatch.json and a 15 s time bucket, M38)."""
         with self._lock:
             c = self._live.get(loop.id)
-            if c and c['sig'] == sig and time.time() - c['t'] < 15:
-                return c['body'], c['etag']
-        d = loop.live()
-        d['actions'] = self.actions_state(loop)
+        ch = loop.call('loop.changes', {'since': c['token']} if c else {})
+        actions = self.actions_state(loop)
+        if c and not ch.get('changed') and c['actions'] == actions:
+            return c['body'], c['etag']
+        d = loop.call('loop.live')
+        d['actions'] = actions
         d['loops'] = [{'id': i, 'name': self.loops[i].name} for i in self.order]
         d['version'] = __version__
+        d['exec'] = loop.exec_prefix                               # a container loop's prefix
         body = json.dumps(d, default=str, separators=(',', ':')).encode()
         etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
         with self._lock:
-            self._live[loop.id] = {'sig': sig, 't': time.time(), 'body': body, 'etag': etag}
+            self._live[loop.id] = {'token': ch.get('token'), 'actions': actions, 'body': body, 'etag': etag}
         return body, etag
 
     def forget(self, loop):
@@ -73,18 +234,224 @@ class App:
         out = []
         for i in self.order:
             l = self.loops[i]
-            e = {'id': i, 'name': l.name, 'root': l.root}
+            e = {'id': i, 'name': l.name, 'root': l.root, 'exec': l.exec_prefix}
             try:
-                lp = l.q1('select current_cycle, phase, stopped, reason from loop') or {}
-                e.update(lp)
-                e['escalations'] = (l.q1("select count(*) n from issues where type = 'escalation' "
-                                         "and status = 'open' and assignee_role = 'operator'") or {}).get('n', 0)
-                v, ok, missing = l.schema()
+                live = l.call('loop.live')
+                lp = live.get('loop') or {}
+                e.update({k: lp.get(k) for k in ('current_cycle', 'phase', 'stopped', 'reason')})
+                e['escalations'] = sum(1 for x in live.get('escalations') or []
+                                       if x.get('assignee_role') == 'operator' and x.get('status') == 'open')
+                v, ok, missing = l.call('loop.schema')
                 e['schema'] = {'version': v, 'supported': ok, 'missing': missing}
-            except LoopUnavailable as ex:
+            except (LoopUnavailable, ToolError) as ex:
                 e['error'] = str(ex)
             out.append(e)
         return out
+
+    # ---------------------------------------------------------------- routes
+    def get(self, loop, tool, arguments=None):
+        """A read tool's result; NotFound for its isError (an unknown record)."""
+        try:
+            return loop.call(tool, arguments or {})
+        except ToolError as e:
+            raise NotFound(str(e))
+
+    def route(self, loop, path, a):
+        """The JSON for GET /api/<loop>/<path>?<a>; NotFound for a 404."""
+        if path == 'cycles':                                         # M45, M48
+            off, lim = _page(a)
+            args = {'offset': off, 'limit': lim}
+            if a.get('q'):
+                args['q'] = a['q']
+            return self.get(loop, 'cycles.list', args)
+        if path == 'issues':                                         # M47, M48
+            off, lim = _page(a)
+            args = {'offset': off, 'limit': lim}
+            for k in ('type', 'status', 'severity', 'assignee_role', 'assigner_role', 'q'):
+                if a.get(k):
+                    args[k] = a[k]
+            return self.get(loop, 'issues.list', args)
+        if path == 'audits':                                         # M49
+            return self.get(loop, 'audits.list', {'limit': AUDITS_LIMIT})
+        if path in ('cycle', 'audit'):                               # M46
+            i = _int(a.get('id'))
+            if i is None:
+                raise NotFound('not found')
+            return self.get(loop, path + 's.get', {'id': i})
+        if path in ('task', 'issue'):
+            if not a.get('id'):
+                raise NotFound('not found')
+            return self.get(loop, path + 's.get', {'id': a['id']})
+        if path == 'session':                                        # M50
+            if not a.get('name'):
+                raise NotFound('not found')
+            return self.get(loop, 'sessions.get', {'name': a['name']})
+        if path == 'metrics':                                        # M53: 0.1 gave all data, so from=0
+            by = a.get('by') if a.get('by') in BUCKETS else 'cycle'
+            args = {'by': by, 'from': _num(a.get('from')) or 0}
+            if _num(a.get('to')) is not None:
+                args['to'] = _num(a.get('to'))
+            return self.get(loop, 'metrics.buckets', args)
+        if path == 'timeline':                                       # M52
+            args = {'from': _num(a.get('from')) or 0, 'limit': TIMELINE_LIMIT}
+            if _num(a.get('to')):
+                args['to'] = _num(a.get('to'))
+            return self.get(loop, 'sessions.timeline', args)
+        if path == 'docs':                                           # M54
+            return {n: self.get(loop, 'docs.get', {'name': n}) for n in DOCS}
+        if path == 'log':                                            # M51
+            name = a.get('session') or ''
+            if not SESSION_NAME.fullmatch(name):
+                return {'exists': False, 'events': []}
+            return self.get(loop, 'sessions.log', {'name': name, 'tail_bytes': LOG_TAIL})
+        if path == 'status':                                         # M56
+            return self.actions.run(loop, build('status', {}))
+        if path == 'worktrees':                                      # M84
+            name = a.get('name') or ''
+            if not SESSION_NAME.fullmatch(name):
+                raise NotFound('not found')
+            return self.get(loop, 'sessions.worktrees', {'name': name, 'max_commits': MAX_COMMITS,
+                                                         'max_files': MAX_FILES})
+        if path == 'terminal':                                       # M97
+            name = a.get('name') or ''
+            if not SESSION_NAME.fullmatch(name):
+                raise NotFound('not found')
+            if a.get('replay'):
+                return self.terminal_replay(loop, name)
+            off, mb = _int(a.get('offset')), _int(a.get('max_bytes'))
+            off = off if off is not None and off >= 0 else 0
+            mb = min(TERM_REPLAY, max(1, mb)) if mb is not None else TERM_POLL
+            return self.get(loop, 'sessions.terminal_read', {'name': name, 'offset': off, 'max_bytes': mb})
+        if path == 'opsession':
+            name = a.get('name') or ''
+            if not SESSION_NAME.fullmatch(name):
+                raise NotFound('not found')
+            return self.op_session(loop, name)
+        if path == 'opsessions':
+            return self.op_sessions(loop)
+        raise NotFound('not found')
+
+    # ---------------------------------------------------------------- terminals (spec §4 task B)
+    def terminal_replay(self, loop, name):
+        """The first chunk of the last TERM_REPLAY bytes of terminal.log, with `start`, the
+        offset it starts at. terminal_read doesn't give the log's size, so it is found with
+        one-byte reads: doubling past TERM_REPLAY, then halving."""
+        read = lambda off, n: self.get(loop, 'sessions.terminal_read', {'name': name, 'offset': off, 'max_bytes': n})
+        has = lambda off: bool(read(off, 1).get('data'))      # the log is longer than off bytes
+        start = 0
+        if has(TERM_REPLAY):
+            lo, hi = TERM_REPLAY, TERM_REPLAY * 2              # has(lo), and not has(hi) once found
+            while has(hi):
+                lo, hi = hi, hi * 2
+            while hi - lo > 1:
+                mid = (lo + hi) // 2
+                lo, hi = (mid, hi) if has(mid) else (lo, mid)
+            start = hi - TERM_REPLAY                           # hi: the log's size
+        r = read(start, TERM_CHUNK)
+        r['start'] = start
+        return r
+
+    def lease(self, loop, name, token, take):
+        """The writer lease of a session's terminal: renewed for its holder; granted, with a
+        new token, when no tab holds it (or the holder stopped renewing it for LEASE_TTL), or
+        when `take` (take over). None when another tab holds it. A take-over is logged."""
+        now, key = time.monotonic(), (loop.id, name)
+        with self._lock:
+            cur = self._leases.get(key)
+            if cur and token and hmac.compare_digest(cur['token'], str(token)):
+                cur['at'] = now
+                return {'lease': cur['token'], 'writer': True}
+            if cur and now - cur['at'] <= LEASE_TTL and not take:
+                return None
+            new = self._leases[key] = {'token': secrets.token_urlsafe(18), 'at': now, 'opened': bool(take)}
+        if take:
+            self.actions.opened(loop, self.operator, name, 'take over')
+        return {'lease': new['token'], 'writer': True}
+
+    def holds(self, loop, name, token):
+        """Whether `token` is the session's current lease (renewing it); False otherwise."""
+        with self._lock:
+            cur = self._leases.get((loop.id, name))
+            if not cur or not token or not hmac.compare_digest(cur['token'], str(token)):
+                return False
+            cur['at'] = time.monotonic()
+            return True
+
+    def first_write(self, loop, name, token):
+        """Log the terminal as opened at the first write under a lease (not a take-over's)."""
+        with self._lock:
+            cur = self._leases.get((loop.id, name))
+            if not cur or cur['token'] != token or cur['opened']:
+                return
+            cur['opened'] = True
+        self.actions.opened(loop, self.operator, name, 'first write')
+
+    # ---------------------------------------------------------------- operator sessions (spec §4)
+    def op_escalations(self, loop, name):
+        """Open issues naming the session (issues.list's q: title, description, resolution; M47)."""
+        r = self.get(loop, 'issues.list', {'status': 'open', 'q': name, 'offset': 0,
+                                           'limit': ISSUES_FOR_SESSION})
+        return [{k: i.get(k) for k in ('id', 'type', 'title', 'severity', 'assignee_role')}
+                for i in r.get('rows') or []]
+
+    def op_session(self, loop, name, got=None):
+        """An operator session's page: its state (op_state), kind (M85), commits once merged
+        (M85), the open issues naming it, and its worktrees (M84) while it has them. Its
+        `exit_code` is sessions.get's (M110), for one-shot and interactive sessions alike:
+        null while the agent runs or when unknown; a 10km older than M110 doesn't give it, and
+        then an interactive session's is terminal_read's `code` (M97, read with max_bytes 0).
+        A cancelled session (M111) adds `cancelled_at` and `branches`, each repo's kept
+        branch with its last commit; its user is the record's."""
+        got = got or self.get(loop, 'sessions.get', {'name': name})
+        s = got.get('session')
+        cancelled = got.get('cancelled') is True
+        esc = self.op_escalations(loop, name) if s is not None else []
+        state = op_state(got, esc)
+        code = got.get('exit_code') if isinstance(got.get('exit_code'), int) else None
+        if ('exit_code' not in got and got.get('kind') == 'interactive' and s is not None
+                and s.get('status') in ('active', 'done')):
+            try:
+                code = loop.call('sessions.terminal_read', {'name': name, 'offset': 0, 'max_bytes': 0}).get('code')
+            except ToolError:
+                code = None
+        if code is not None and state == 'running':        # the exit is recorded before the process is gone
+            state = 'exited'
+        label = STATE_LABELS[state] + (f' {code}' if state == 'exited' and code is not None else '')
+        out = {'name': name, 'user': (got.get('user') if cancelled else None) or op_user(name),
+               'role': s.get('role') if s else None,
+               'kind': got.get('kind'), 'state': state, 'label': label, 'exit_code': code,
+               'alive': (s.get('alive') if code is None else False) if s else None,
+               'status': s.get('status') if s else 'cancelled' if cancelled else 'removed',
+               'created_at': s.get('created_at') if s else None, 'commits': got.get('commits') or [],
+               'cancelled': cancelled, 'cancelled_at': got.get('cancelled_at') if cancelled else None,
+               'branches': (got.get('branches') or []) if cancelled else [],
+               'escalations': esc, 'worktrees': None, 'worktrees_error': None}
+        if s is not None and s.get('status') in ('active', 'done'):
+            try:
+                out['worktrees'] = loop.call('sessions.worktrees', {'name': name, 'max_commits': MAX_COMMITS,
+                                                                    'max_files': MAX_FILES})
+            except ToolError as e:
+                out['worktrees_error'] = str(e)
+        return out
+
+    def op_sessions(self, loop):
+        """The dashboard's panel: each operator session still in loop.db (active, or done and
+        waiting for the Curator) with its user, kind, age, state, commits ahead and
+        uncommitted files, summed over its repos."""
+        rows = []
+        for s in loop.call('loop.live').get('sessions') or []:
+            if s.get('role') != 'operator' or s.get('status') not in ('active', 'done'):
+                continue
+            try:
+                d = self.op_session(loop, s['name'])
+            except NotFound:
+                continue
+            w = (d['worktrees'] or {}).get('repos')
+            rows.append({k: d[k] for k in ('name', 'user', 'kind', 'state', 'label', 'exit_code', 'created_at')}
+                        | {'ahead': sum(r.get('ahead') or 0 for r in w) if w is not None else None,
+                           'uncommitted': sum(r.get('files_total') or 0 for r in w) if w is not None else None,
+                           'worktrees_error': d['worktrees_error']})
+        return {'sessions': rows}
 
 
 def make_handler(app):
@@ -178,7 +545,9 @@ def make_handler(app):
             p = os.path.normpath(os.path.join(STATIC, rel))
             if not p.startswith(STATIC + os.sep) or not os.path.isfile(p):
                 return self.send(404, {'error': 'not found'})
-            ctype = mimetypes.guess_type(p)[0] or 'application/octet-stream'
+            ctype = (CTYPES.get(os.path.splitext(p)[1].lower()) or mimetypes.guess_type(p)[0]
+                     or ('text/plain' if os.path.basename(p).endswith(('LICENSE', 'NOTICE')) else None)
+                     or 'application/octet-stream')
             with open(p, 'rb') as f:
                 body = f.read()
             self.send(200, body, ctype, extra={'Cache-Control': 'public, max-age=86400'})
@@ -193,26 +562,11 @@ def make_handler(app):
                     self.end_headers()
                     return
                 return self.send(200, body, etag=etag)
-            num = lambda k: int(a.get(k) or 0) if str(a.get(k) or '0').lstrip('-').isdigit() else None
-            routes = {
-                'cycles': lambda: loop.cycles_page(a),
-                'issues': lambda: loop.issues_page(a),
-                'audits': loop.audits_list,
-                'cycle': lambda: loop.cycle(num('id')),
-                'task': lambda: loop.task(a.get('id')),
-                'issue': lambda: loop.issue(a.get('id')),
-                'audit': lambda: loop.audit(num('id')),
-                'session': lambda: loop.session(a.get('name')),
-                'metrics': lambda: loop.metrics(a),
-                'timeline': lambda: loop.timeline(a),
-                'docs': loop.docs,
-                'log': lambda: loop.agent_log(a.get('session')),
-                'status': lambda: app.runner.run(loop, ['10km', 'status']),
-            }
-            if path not in routes:
+            try:
+                r = app.route(loop, path, a)
+            except NotFound:
                 return self.send(404, {'error': 'not found'})
-            r = routes[path]()
-            return self.send(200 if r is not None else 404, r if r is not None else {'error': 'not found'})
+            return self.send(200, r)
 
         # ------------------------------------------------------------ POST
         def do_POST(self):
@@ -236,14 +590,52 @@ def make_handler(app):
             except ValueError:
                 return self.send(400, {'error': 'bad json'})
             p['operator'] = app.operator
-            argv, writes = build(parts[4], p)
-            if not argv:
+            if parts[4] == 'terminal-lease':
+                return self.terminal_lease(loop, p)
+            action = build(parts[4], p)
+            if not action:
                 return self.send(400, {'error': f'unknown command or missing argument: {parts[4]}'})
             st = app.actions_state(loop)
-            if writes and not st['enabled']:
-                return self.send(403, {'error': st['reason'], 'argv': argv})
-            r = app.runner.run(loop, argv, who=app.operator, writes=writes)
-            app.forget(loop)
+            if action.writes and not st['enabled']:
+                return self.send(403, {'error': st['reason'], 'argv': action.argv})
+            if action.drives and not st['sessions']['enabled']:      # spec §4: allow_sessions
+                return self.send(403, {'error': st['sessions']['reason'], 'argv': action.argv})
+            if action.cmd in TERMINAL_CMDS and not st['terminal']['enabled']:
+                return self.send(403, {'error': st['terminal']['reason'], 'argv': action.argv})
+            if action.cmd in LEASED and not app.holds(loop, p.get('name'), p.get('lease')):
+                return self.send(409, {'error': 'Another tab is typing into this terminal: take over to type '
+                                                'here.', 'writer': False, 'argv': action.argv})
+            if action.unavailable:
+                return self.send(501, {'error': action.unavailable, 'argv': action.argv})
+            try:
+                r = app.actions.run(loop, action, who=app.operator)
+            except LoopUnavailable as e:
+                return self.send(503, {'error': str(e), 'unavailable': True, 'argv': action.argv})
+            except Exception as e:                      # keep the server up; report the failure
+                return self.send(500, {'error': f'{type(e).__name__}: {e}', 'argv': action.argv})
+            if action.cmd == 'terminal-write' and r.get('code') == 0:
+                app.first_write(loop, p['name'], p.get('lease'))
+            if action.cmd not in LEASED:                # typing changes no loop state
+                app.forget(loop)
+            self.send(200, r)
+
+        def terminal_lease(self, loop, p):
+            """{name, lease?, take?} -> {lease, writer: true}, or {lease: null, writer: false} while
+            another tab holds it (a write without the lease is the 409).
+            A drives action: refused (403) as typing is."""
+            name = str(p.get('name') or '')
+            if not SESSION_NAME.fullmatch(name):
+                return self.send(400, {'error': 'missing argument: name'})
+            st = app.actions_state(loop)
+            if not st['enabled']:
+                return self.send(403, {'error': st['reason']})
+            for part in ('sessions', 'terminal'):
+                if not st[part]['enabled']:
+                    return self.send(403, {'error': st[part]['reason']})
+            r = app.lease(loop, name, p.get('lease'), bool(p.get('take')))
+            if r is None:                               # an answer, not a failure: read-only tabs ask every 5 s
+                return self.send(200, {'lease': None, 'writer': False,
+                                       'reason': 'Another tab is typing into this terminal.'})
             self.send(200, r)
 
     return H

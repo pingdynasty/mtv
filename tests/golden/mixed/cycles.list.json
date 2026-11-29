@@ -1,0 +1,150 @@
+{
+  "offset": 0,
+  "rows": [
+    {
+      "cost": 0,
+      "credits": 0,
+      "curated_at": null,
+      "curator_session": null,
+      "headline": "DEL12: real work",
+      "id": 12,
+      "ntasks": 1,
+      "planned_at": "2026-11-22T08:00:00Z",
+      "planner_session": "cycle12-planner-k",
+      "status": "open"
+    },
+    {
+      "cost": 1.58,
+      "credits": 35.5,
+      "curated_at": null,
+      "curator_session": null,
+      "headline": "DEL11: real work",
+      "id": 11,
+      "ntasks": 1,
+      "planned_at": "2026-11-21T08:00:00Z",
+      "planner_session": "cycle11-planner-k",
+      "status": "closed"
+    },
+    {
+      "cost": 0,
+      "credits": 0,
+      "curated_at": "2026-10-20T10:00:00Z",
+      "curator_session": null,
+      "headline": "Imported from project history: w10",
+      "id": 10,
+      "ntasks": 1,
+      "planned_at": "2026-10-20T10:00:00Z",
+      "planner_session": null,
+      "status": "closed"
+    },
+    {
+      "cost": 0,
+      "credits": 0,
+      "curated_at": "2026-10-19T10:00:00Z",
+      "curator_session": null,
+      "headline": "Imported from project history: w9",
+      "id": 9,
+      "ntasks": 1,
+      "planned_at": "2026-10-19T10:00:00Z",
+      "planner_session": null,
+      "status": "closed"
+    },
+    {
+      "cost": 0,
+      "credits": 0,
+      "curated_at": "2026-10-18T10:00:00Z",
+      "curator_session": null,
+      "headline": "Imported from project history: w8",
+      "id": 8,
+      "ntasks": 1,
+      "planned_at": "2026-10-18T10:00:00Z",
+      "planner_session": null,
+      "status": "closed"
+    },
+    {
+      "cost": 0,
+      "credits": 0,
+      "curated_at": "2026-10-17T10:00:00Z",
+      "curator_session": null,
+      "headline": "Imported from project history: w7",
+      "id": 7,
+      "ntasks": 1,
+      "planned_at": "2026-10-17T10:00:00Z",
+      "planner_session": null,
+      "status": "closed"
+    },
+    {
+      "cost": 0,
+      "credits": 0,
+      "curated_at": "2026-10-16T10:00:00Z",
+      "curator_session": null,
+      "headline": "Imported from project history: w6",
+      "id": 6,
+      "ntasks": 1,
+      "planned_at": "2026-10-16T10:00:00Z",
+      "planner_session": null,
+      "status": "closed"
+    },
+    {
+      "cost": 0,
+      "credits": 0,
+      "curated_at": "2026-10-15T10:00:00Z",
+      "curator_session": null,
+      "headline": "Imported from project history: w5",
+      "id": 5,
+      "ntasks": 1,
+      "planned_at": "2026-10-15T10:00:00Z",
+      "planner_session": null,
+      "status": "closed"
+    },
+    {
+      "cost": 0,
+      "credits": 0,
+      "curated_at": "2026-10-14T10:00:00Z",
+      "curator_session": null,
+      "headline": "Imported from project history: w4",
+      "id": 4,
+      "ntasks": 1,
+      "planned_at": "2026-10-14T10:00:00Z",
+      "planner_session": null,
+      "status": "closed"
+    },
+    {
+      "cost": 0,
+      "credits": 0,
+      "curated_at": "2026-10-13T10:00:00Z",
+      "curator_session": null,
+      "headline": "Imported from project history: w3",
+      "id": 3,
+      "ntasks": 1,
+      "planned_at": "2026-10-13T10:00:00Z",
+      "planner_session": null,
+      "status": "closed"
+    },
+    {
+      "cost": 0,
+      "credits": 0,
+      "curated_at": "2026-10-12T10:00:00Z",
+      "curator_session": null,
+      "headline": "Imported from project history: w2",
+      "id": 2,
+      "ntasks": 1,
+      "planned_at": "2026-10-12T10:00:00Z",
+      "planner_session": null,
+      "status": "closed"
+    },
+    {
+      "cost": 0,
+      "credits": 0,
+      "curated_at": "2026-10-11T10:00:00Z",
+      "curator_session": null,
+      "headline": "Imported from project history: w1",
+      "id": 1,
+      "ntasks": 1,
+      "planned_at": "2026-10-11T10:00:00Z",
+      "planner_session": null,
+      "status": "closed"
+    }
+  ],
+  "total": 12
+}

@@ -1,0 +1,40 @@
+{
+  "audits": [],
+  "backlog": [],
+  "counts": {
+    "audits": 0,
+    "backlog_open": 0,
+    "cost": 0,
+    "credits": 0,
+    "cycle_cost": 0,
+    "cycles": 0,
+    "issue_status": {},
+    "issues": 0,
+    "last_audit_at": null,
+    "task_status": {},
+    "tasks": 0,
+    "usage_sessions": 0
+  },
+  "cycle": null,
+  "cycle_tasks": [],
+  "dispatch": {},
+  "escalations": [],
+  "first_at": null,
+  "first_session_at": null,
+  "id": "fresh",
+  "last_session_at": null,
+  "loop": {
+    "current_cycle": 0,
+    "empty_cycles": 0,
+    "id": 1,
+    "last_audit": 0,
+    "phase": "plan",
+    "reason": null,
+    "stopped": 1,
+    "updated_at": "2026-11-01T10:00:00Z"
+  },
+  "name": "fresh",
+  "repos": [],
+  "root": "<ROOT>",
+  "sessions": []
+}

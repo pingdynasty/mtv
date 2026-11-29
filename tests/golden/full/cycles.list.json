@@ -1,0 +1,42 @@
+{
+  "offset": 0,
+  "rows": [
+    {
+      "cost": 8.0,
+      "credits": 0,
+      "curated_at": null,
+      "curator_session": null,
+      "headline": "PH3: cycle 3 work",
+      "id": 3,
+      "ntasks": 2,
+      "planned_at": "2026-11-20T09:00:00Z",
+      "planner_session": "cycle3-planner-aaaa",
+      "status": "open"
+    },
+    {
+      "cost": 8.0,
+      "credits": 0,
+      "curated_at": "2026-11-19T11:00:00Z",
+      "curator_session": "cycle2-curator-bbbb",
+      "headline": "PH2: cycle 2 work",
+      "id": 2,
+      "ntasks": 2,
+      "planned_at": "2026-11-19T09:00:00Z",
+      "planner_session": "cycle2-planner-aaaa",
+      "status": "closed"
+    },
+    {
+      "cost": 8.0,
+      "credits": 0,
+      "curated_at": "2026-11-18T11:00:00Z",
+      "curator_session": "cycle1-curator-bbbb",
+      "headline": "PH1: cycle 1 work",
+      "id": 1,
+      "ntasks": 2,
+      "planned_at": "2026-11-18T09:00:00Z",
+      "planner_session": "cycle1-planner-aaaa",
+      "status": "closed"
+    }
+  ],
+  "total": 3
+}

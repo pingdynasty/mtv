@@ -1,8 +1,95 @@
 # Changelog
 
-## Unreleased
+## Unreleased (0.2)
+
+mtv becomes an MCP client of each loop's own `10km mcp` (MCP revision 2026-07-28, over stdio)
+and reads no loop files itself; it gains container loops, `--read-only`, and operator sessions
+with an agent, one-shot or interactive in a terminal. The page and its JSON API keep 0.1's
+shapes. Needs loops on a 10km that has `10km mcp`.
+
+### Added
 
 - Favicon: the monkey, as an SVG served from /static/favicon.svg.
+- `mtv/client.py`: an MCP stdio client (standard library) for a loop's `10km mcp`, with
+  pipelined calls, per-call time-outs, and clear errors for an old 10km, a revision mismatch, a
+  crash, a missing tool and protocol errors. Tested against a fake server (`make test`) and a
+  server built on the official MCP SDK (`make conformance`, needs `MCP_SDK_PYTHON`).
+- One server per loop (`mtv/loops.py`), started on demand and restarted after 1, 2, 4 ... 60 s;
+  meanwhile the loop shows as unavailable with the reason, as "needs a 10km update" (with the
+  merge commands) for a 10km whose `10km mcp` exits before answering or lacks a tool, or naming
+  both MCP revisions on a mismatch.
+- Container loops: a loop's settings may have `exec`, a command prefix such as
+  `["docker", "exec", "-i", "beta"]`; mtv then runs `<exec...> <root>/central/loop/bin/10km mcp
+  [--read-only]`, `root` being the loop as the exec command sees it (used as written, not
+  checked on the host). `tenkm` doesn't apply to such loops; two loops are the same only when
+  both `exec` and `root` match. Restarts and "needs a 10km update" work through the prefix,
+  whose merge commands and last error the message gives. The settings page and mtv's startup
+  lines show the prefix.
+- `--read-only` (`read_only`): start every loop's server with `--read-only` (no write tools).
+- *Run 10km metrics* buttons call the read tool `metrics.report(cycle?)` (10km's M109) instead
+  of answering "not available", so they work with actions off and on a `--read-only` server.
+- One-shot operator sessions (spec §4, task A): `--allow-sessions` (`allow_sessions`, default
+  off, needs `allow_actions`) enables the launch page, which starts a session with your
+  instructions (`sessions.start_one_shot`: `10km session start <user> --detach -- <message>`)
+  and opens its page. The session page shows its state (running, agent exited, done and
+  waiting for the Curator, merged with its commits, escalated), its worktrees per repo (branch,
+  ahead/behind, uncommitted files, diffstat), its agent.log while the agent runs, and *stop
+  agent*, *mark done* and *cancel session* with confirmations listing the uncommitted files.
+  The dashboard lists active operator sessions. New actions `session-start` (needs
+  `allow_sessions`), `session-stop` (`sessions.stop_agent`) and `session-cancel`
+  (`sessions.cancel`), the last two with `allow_actions` alone. New routes
+  `/api/<loop>/worktrees?name=` (`sessions.worktrees`), `/api/<loop>/opsession?name=` and
+  `/api/<loop>/opsessions`.
+- Interactive operator sessions (spec §4, task B): the launch page's *interactive* choice
+  starts one (`sessions.start_interactive`) and opens its page, which shows the agent's
+  terminal: the bundled xterm.js (below), else read-only plain text. The page replays the last
+  1 MB of terminal.log, polls
+  from its offset (250 ms while visible and busy, backing off), sends keystrokes and its size,
+  and on exit shows the exit code and *restart agent* (`sessions.restart_interactive`). One tab
+  types at a time, holding a writer lease from mtv's server; other tabs are read-only with
+  *take over*. New route `/api/<loop>/terminal?name=&offset=&max_bytes=` (or `&replay=1`;
+  `sessions.terminal_read`, 64 KB polls, at most 1 MB); new actions `session-start-interactive`,
+  `session-restart`, `terminal-write`, `terminal-resize` and `terminal-lease`, which need
+  `allow_actions` and `allow_sessions` (403 otherwise; a write without the lease is 409). The
+  action log records a terminal opened (first keystroke or take-over) and by whom, never the
+  keystrokes.
+- `make parity`: a real `10km mcp` (`$TENKM`, else `../10km`), driven by `mtv/client.py`, must
+  give mtv 0.1's output (the golden files) on every fixture loop, and every read tool must have
+  a golden file with content.
+- `scripts/isolated <command>`: runs a command (such as `make test`) cut off from any live 10km
+  loop, with its tests in `make test`.
+- xterm.js 6.0.0 and its fit addon 0.11.0 are bundled in `mtv/static/vendor/` (MIT; licences
+  and `XTERM-NOTICE`, with each file's sha256, next to them), so interactive sessions' terminals
+  take input out of the box. The page fits the terminal to its box with the addon and sends the
+  fitted size; plain text remains the fallback when the files are missing.
+- Session page: the exit code is `sessions.get`'s (10km's M110) for one-shot and interactive
+  sessions ("agent exited 3", also on the dashboard's panel); a cancelled session (M111) has
+  its own state, with when, by whom and each kept branch with its last commit, and no buttons.
+- A test that the README's Settings table lists every setting `config.py` accepts, and that the
+  README's relative links resolve.
+
+### Changed
+
+- Every `/api/<loop>/...` route is a tool call of the loop's own `10km mcp`
+  (`<root>/central/loop/bin/10km mcp`, or `<tenkm>/bin/10km mcp` with `LOOP_ROOT` when `tenkm`
+  is set), with the limits 0.1 used, so the API and the page are unchanged. The live view's
+  ETag follows `loop.changes`. The servers start read-only while actions are off.
+- Actions are write-tool calls, so 10km's and msm's own checks apply; the action log
+  (`actions.jsonl`) keeps 0.1's fields. mtv passes `operator` with answers and resolutions, and
+  10km appends it.
+- `tenkm` now names the checkout whose `10km mcp` serves every local loop.
+- Static files are served with fixed content types for `.js` and `.css`.
+- README: Settings as one table (type, default, flag) including the per-loop keys, what changed
+  from 0.1, how mtv reaches a loop, actions and what is logged, operator sessions, Security
+  (tokens, same origin, read-only, `allow_actions`/`allow_sessions` and their 403s, the terminal
+  lease, docker access), a pruned roadmap. `docs/spec-10km-mcp.md` is the current design brief.
+
+### Removed
+
+- `mtv/data.py`: mtv reads no loop files.
+- The subprocess runner in `actions.py`, with its `host.env` sourcing: 10km reads `host.env`.
+- 0.1's launch of an operator session without an agent: the console has no session without
+  one. `10km doctor` from the page answers "not available" (no tool yet).
 
 ## 0.1.0 (2026-11-23)
 

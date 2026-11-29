@@ -1,0 +1,399 @@
+"""A fake `10km mcp` for mtv's server tests: answers 10km's read tools from golden files.
+
+    python3 tests/fake_loop_server.py --golden tests/golden/basic [--record FILE]
+        [--read-only] [--die-file FILE] [--token-file FILE] [--supported V] [--drop TOOL]...
+
+Read tools (spec §2) answer with tests/golden/<fixture>/ files, mtv 0.1's output,
+wrapped as 10km wraps non-object values (M41) and with cycles' `imported` (M73):
+list tools return their one golden file whatever the arguments; get tools the file
+named by the id (`cycles.get-2.json`), an unknown or null record being isError
+(M46); metrics.buckets the file for `by`. loop.changes's token is the content of
+--token-file (default `t0`). status.report and the write tools (absent with
+--read-only, M31) return {code, stdout, stderr, secs}, stdout being the call as
+JSON (metrics.report's is `metrics [--cycle N]`, M109); a write whose `resolution` or `title` is `FAIL` exits 1 (isError with the
+result, M34).
+
+--record appends one JSON line per process start ({"start": argv, "env": {...}})
+and per tools/call ({"tool", "arguments"}). --die-file: when that file exists, a
+tools/call makes the server exit 3 (a crash). --supported changes
+server/discover's supportedVersions (a revision mismatch).
+
+--sessions FILE adds operator sessions (spec §4), kept in that JSON file so tests can
+set them up and see what the write tools did to them:
+
+    {"sessions": {"<name>": {"row": {<loop.db session row>}, "kind": "one_shot",
+                             "usage": [], "commits": [], "removed": false, "exit_code": null,
+                             "cancelled": null or {"cancelled_at", "user", "branches"},
+                             "worktrees": {<sessions.worktrees>}, "log": {<sessions.log>}}},
+     "issues": [{<issues.list row, plus description>}]}
+
+loop.live lists the rows of sessions not removed; sessions.get, sessions.worktrees
+and sessions.log answer for them (a removed session has no row, no worktrees, and its
+`commits`). sessions.get gives M110's `exit_code` (the entry's, or an interactive
+session's terminal code) and M111's `cancelled`, with the record's fields once cancelled;
+neither when the entry has "pre_m110" (a 10km older than M110).
+issues.list with `q` answers from "issues" (open ones whose title or
+description contains q). The session write tools change the file:
+sessions.start_one_shot adds `operator-<user>-<n>`, running, and prints its name
+(M86); sessions.stop_agent sets alive false and exit code 143; sessions.cancel removes the
+session, records it as cancelled (M111) and prints its branches (M81); sessions.done sets
+status done.
+
+An interactive session (kind "interactive", spec §4 task B) also has
+"terminal": {"log": <terminal.log, base64>, "code": <exit code or null>, "size": [cols, rows]},
+and its terminal echoes: sessions.terminal_read answers from "log" (M97);
+sessions.terminal_write appends the input to it, each carriage return becoming
+"\\r\\n$ " (a prompt); sessions.terminal_resize records the size; both are isError while
+the agent isn't alive (M98, M99). sessions.start_interactive adds a running interactive
+`operator-<user>-<n>` whose log starts "fake agent\\r\\n$ "; sessions.stop_agent records
+exit code 143; sessions.restart_interactive, refused while alive, appends a separator
+line and a new prompt (M94). Standard library only.
+"""
+import argparse
+import base64
+import json
+import os
+import re
+import sys
+import threading
+
+import fake_mcp_server as fake
+
+READ = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get',
+        'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.log',
+        'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
+        'status.report', 'sessions.terminal_read', 'metrics.report')
+WRITE = ('issues.answer', 'issues.resolve', 'issues.create_backlog', 'loop.stop', 'loop.kill',
+         'loop.resume', 'loop.start', 'loop.dispatch', 'sessions.done', 'sessions.stop_agent',
+         'sessions.cancel', 'sessions.start_one_shot', 'sessions.start_interactive',
+         'sessions.restart_interactive', 'sessions.terminal_write', 'sessions.terminal_resize')
+PROMPT = b'\r\n$ '
+GET = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'audits.get': 'id',
+       'sessions.get': 'name', 'sessions.log': 'name', 'docs.get': 'name'}
+OBJ = {'type': 'object'}
+_record_lock = threading.Lock()
+
+
+class Missing(Exception):
+    pass
+
+
+class Refused(Exception):
+    """A write tool's isError without a command result (M98: the agent isn't alive)."""
+
+
+def name_user(name):
+    """operator-<user>-<suffix>'s user."""
+    return (name or '').split('-', 1)[-1].rsplit('-', 1)[0]
+
+
+def term_log(e):
+    return base64.b64decode((e.get('terminal') or {}).get('log') or '')
+
+
+def term_append(e, data):
+    t = e.setdefault('terminal', {'log': '', 'code': None, 'size': [120, 36]})
+    t['log'] = base64.b64encode(term_log(e) + data).decode('ascii')
+
+
+def term_echo(data):
+    """What the fake interactive agent prints for input: the input, and a prompt after Enter."""
+    return data.replace(b'\r', PROMPT)
+
+
+def load(golden, stem):
+    p = os.path.join(golden, stem + '.json')
+    if not os.path.exists(p):
+        raise Missing(stem)
+    with open(p, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def imported(c):
+    return bool(re.match(r'imported from project history', c.get('headline') or '', re.I)
+                and not c.get('planner_session'))
+
+
+def read(golden, tool, args, token_file):
+    if tool == 'loop.changes':
+        token = 't0'
+        if token_file and os.path.exists(token_file):
+            with open(token_file) as f:
+                token = f.read().strip()
+        return {'token': token, 'changed': args.get('since') != token}
+    if tool == 'status.report':
+        return {'code': 0, 'stdout': 'loop: running\n', 'stderr': '', 'secs': 0.1}
+    if tool == 'metrics.report':                     # M109
+        cycle = args.get('cycle')
+        return {'code': 0, 'stdout': f'metrics{"" if cycle is None else f" --cycle {cycle}"}\n', 'stderr': '',
+                'secs': 0.1}
+    if tool in GET:
+        key = args.get(GET[tool])
+        try:
+            v = load(golden, f'{tool}-{key}')
+        except Missing:
+            if tool == 'sessions.log':
+                return {'exists': False, 'events': []}
+            raise
+        if v is None:
+            raise Missing(key)
+        if tool == 'docs.get':
+            return {'name': key, 'text': v}
+        if tool == 'cycles.get':
+            v['imported'] = imported(v)
+        return v
+    stem = f'metrics.buckets-{args.get("by") or "cycle"}' if tool == 'metrics.buckets' else tool
+    v = load(golden, stem)
+    if tool == 'loop.schema':
+        return {'user_version': v[0], 'supported': v[1], 'missing': v[2]}
+    if tool == 'audits.list':
+        return {'rows': v}
+    if tool == 'repos.status':
+        return {'repos': v}
+    if tool == 'cycles.list':
+        for c in v['rows']:
+            c['imported'] = imported(c)
+    return v
+
+
+_sessions_lock = threading.Lock()
+
+
+class Sessions:
+    """The --sessions file: operator sessions, read and written on every call."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def load(self):
+        if not self.path or not os.path.exists(self.path):
+            return {'sessions': {}, 'issues': []}
+        with open(self.path, encoding='utf-8') as f:
+            d = json.load(f)
+        d.setdefault('sessions', {})
+        d.setdefault('issues', [])
+        return d
+
+    def save(self, d):
+        tmp = self.path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(d, f, indent=1)
+        os.replace(tmp, self.path)
+
+    def read(self, tool, args):
+        """The answer for an operator session, or None to fall back to the golden files."""
+        if not self.path:
+            return None
+        d = self.load()
+        ss = d['sessions']
+        if tool == 'loop.live':
+            return [e['row'] for e in ss.values() if not e.get('removed')]
+        if tool == 'issues.list' and args.get('q'):
+            q = args['q'].lower()
+            rows = [i for i in d['issues'] if i.get('status') == 'open' and args.get('status') in (None, 'open')
+                    and (q in (i.get('title') or '').lower() or q in (i.get('description') or '').lower())]
+            return {'total': len(rows), 'offset': 0, 'rows': rows}
+        e = ss.get(args.get('name')) if tool in ('sessions.get', 'sessions.worktrees', 'sessions.log',
+                                                 'sessions.terminal_read') else None
+        if e is None:
+            return None
+        name = args['name']
+        if tool == 'sessions.terminal_read':                      # M97
+            if e.get('removed') or e.get('kind') != 'interactive':
+                raise Missing(name)
+            off = args.get('offset') or 0
+            data = term_log(e)[off:off + min(1 << 20, args.get('max_bytes', 65536))]
+            code = e['terminal'].get('code')
+            return {'data': base64.b64encode(data).decode('ascii'), 'offset': off + len(data),
+                    'alive': code is None and e['row'].get('alive') is True, 'code': code}
+        if tool == 'sessions.get':
+            out = {'name': name, 'session': None if e.get('removed') else e['row'], 'usage': e.get('usage') or [],
+                   'task': None, 'kind': e.get('kind')}
+            if e.get('removed'):
+                out['commits'] = e.get('commits') or []
+            if e.get('pre_m110'):                                         # a 10km older than M110
+                return out
+            term = e.get('terminal')
+            out['exit_code'] = term.get('code') if term else e.get('exit_code')          # M110
+            c = e.get('cancelled')
+            out['cancelled'] = bool(c)                                                    # M111
+            if c:
+                out.update({'cancelled_at': c['cancelled_at'], 'user': c.get('user'), 'branches': c.get('branches') or []})
+            return out
+        if tool == 'sessions.worktrees':
+            if e.get('removed') or not e.get('worktrees'):
+                raise Missing(name)
+            return e['worktrees']
+        return e.get('log') or {'exists': not e.get('removed'), 'events': []}
+
+    def write(self, tool, args):
+        """stdout for a session write tool that changed the file, or None."""
+        if not self.path:
+            return None
+        with _sessions_lock:
+            d = self.load()
+            ss = d['sessions']
+            if tool == 'sessions.start_one_shot':
+                name = f"operator-{args.get('user')}-{len(ss) + 1:04d}"
+                wd = f'/loops/alpha/{name}'
+                ss[name] = {'kind': 'one_shot', 'row': {
+                    'name': name, 'role': 'operator', 'cycle': None, 'status': 'active',
+                    'handle': 'process:4242:Mon Jan  1 00:00:00 2024', 'working_directory': wd,
+                    'created_at': '2024-01-01T00:00:00Z', 'updated_at': '2024-01-01T00:00:00Z', 'alive': True},
+                    'worktrees': {'name': name, 'working_directory': wd, 'repos': []},
+                    'log': {'exists': True, 'truncated': False,
+                            'events': [{'k': 'text', 't': args.get('message') or ''}]}}
+                out = name + '\n'
+            elif tool == 'sessions.start_interactive':
+                name = f"operator-{args.get('user')}-{len(ss) + 1:04d}"
+                wd = f'/loops/alpha/{name}'
+                ss[name] = {'kind': 'interactive', 'row': {
+                    'name': name, 'role': 'operator', 'cycle': None, 'status': 'active',
+                    'handle': 'process:4243:Mon Jan  1 00:00:00 2024', 'working_directory': wd,
+                    'created_at': '2024-01-01T00:00:00Z', 'updated_at': '2024-01-01T00:00:00Z', 'alive': True},
+                    'worktrees': {'name': name, 'working_directory': wd, 'repos': []},
+                    'terminal': {'log': base64.b64encode(b'fake agent' + PROMPT).decode('ascii'), 'code': None,
+                                 'size': [args.get('cols', 120), args.get('rows', 36)]}}
+                out = name + '\n'
+            else:
+                e = ss.get(args.get('name'))
+                if e is None:
+                    if tool in ('sessions.terminal_write', 'sessions.terminal_resize', 'sessions.restart_interactive'):
+                        raise Refused(f"{tool}: no interactive session {args.get('name')!r}")
+                    return None
+                term = e.get('terminal')
+                alive = term is not None and term.get('code') is None and e['row'].get('alive') is True
+                if tool in ('sessions.terminal_write', 'sessions.terminal_resize') and not alive:
+                    raise Refused(f"{tool}: the agent isn't alive"
+                                  + (f": it exited {term['code']}" if term and term.get('code') is not None else ''))
+                if tool == 'sessions.terminal_write':             # M98: the fake agent echoes
+                    term_append(e, term_echo(base64.b64decode(args.get('data') or '')))
+                    out = ''
+                elif tool == 'sessions.terminal_resize':          # M99
+                    term['size'] = [args.get('cols'), args.get('rows')]
+                    out = ''
+                elif tool == 'sessions.restart_interactive':      # M94, M96
+                    if term is None or alive:
+                        raise Refused(f"{tool}: refused: the agent is alive or this isn't an interactive session")
+                    term_append(e, f"\r\n--- 10km: agent restarted (the last exited {term['code']}) ---\r\n"
+                                   .encode() + b'fake agent' + PROMPT)
+                    term['code'] = None
+                    e['row']['alive'] = True
+                    out = ''
+                elif tool == 'sessions.stop_agent':
+                    e['row']['alive'] = False
+                    if term is not None and term.get('code') is None:
+                        term['code'] = 143                        # M93: 128 + SIGTERM
+                    elif term is None:
+                        e['exit_code'] = 143                      # M110: agent.json
+                    out = ''
+                elif tool == 'sessions.cancel':
+                    e['removed'] = True
+                    if e['row'].get('alive') and not (term or {}).get('code'):
+                        e['row']['alive'] = False
+                        e['exit_code'] = 143
+                        if term is not None:
+                            term['code'] = 143
+                    e['cancelled'] = {'cancelled_at': '2024-03-01T12:30:00Z', 'user': name_user(args.get('name')),
+                                      'branches': [{'repo': r['repo'], 'branch': r['branch'], 'sha': r.get('head'),
+                                                    'subject': (r.get('commits') or [{}])[0].get('subject', ''),
+                                                    'time': (r.get('commits') or [{}])[0].get('time')}
+                                                   for r in (e.get('worktrees') or {}).get('repos') or []]}
+                    out = ''.join(f"{r['repo']}: branch {r['branch']} at {(r.get('head') or '')[:12]}\n"
+                                  for r in (e.get('worktrees') or {}).get('repos') or [])
+                elif tool == 'sessions.done':
+                    e['row']['status'] = 'done'
+                    out = ''
+                else:
+                    return None
+            self.save(d)
+            return out
+
+
+def record(path, entry):
+    if path:
+        with _record_lock, open(path, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(entry) + '\n')
+
+
+def call(a, rid, name, arguments):
+    record(a.record, {'tool': name, 'arguments': arguments})
+    if a.die_file and os.path.exists(a.die_file):
+        sys.stderr.write('fake 10km mcp: dying\n')
+        sys.stderr.flush()
+        os._exit(3)
+    tools = tool_names(a)
+    if name not in tools:
+        return fake.error(rid, -32602, f'Unknown tool: {name}')
+    if name in WRITE:
+        try:
+            out = a.sessions.write(name, arguments)
+        except Refused as e:
+            return fake.result(rid, {'content': [{'type': 'text', 'text': str(e)}], 'isError': True})
+        res = {'code': 0, 'stdout': json.dumps({'tool': name, 'arguments': arguments}) if out is None else out,
+               'stderr': '', 'secs': 0.01}
+        if 'FAIL' in (arguments.get('resolution'), arguments.get('title')):
+            res.update(code=1, stdout='', stderr='msm: refused')
+            return fake.result(rid, {'content': [{'type': 'text', 'text': f'{name} exited 1: msm: refused'}],
+                                     'structuredContent': res, 'isError': True})
+        return fake.result(rid, fake.tool_result(res))
+    try:
+        v = a.sessions.read(name, arguments)
+        if name == 'loop.live':
+            v, extra = read(a.golden, name, arguments, a.token_file), v
+            v['sessions'] = v['sessions'] + (extra or [])
+        elif v is None:
+            v = read(a.golden, name, arguments, a.token_file)
+        fake.result(rid, fake.tool_result(v))
+    except Missing as e:
+        fake.result(rid, {'content': [{'type': 'text', 'text': f'{name}: no such record: {e}'}],
+                          'isError': True})
+
+
+def tool_names(a):
+    return [t for t in READ + (() if a.read_only else WRITE) if t not in a.drop]
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('mcp', nargs='?')                 # `10km mcp`: the command word
+    p.add_argument('--golden', required=True)
+    p.add_argument('--record')
+    p.add_argument('--read-only', action='store_true')
+    p.add_argument('--die-file')
+    p.add_argument('--token-file')
+    p.add_argument('--supported')
+    p.add_argument('--drop', action='append', default=[])
+    p.add_argument('--sessions')
+    a = p.parse_args()
+    a.sessions = Sessions(a.sessions)
+    record(a.record, {'start': sys.argv[1:], 'env': {
+        'keys': sorted(os.environ), 'LOOP_ROOT': os.environ.get('LOOP_ROOT')}})
+
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        message = json.loads(line)
+        if 'id' not in message:
+            continue
+        rid, method, params = message['id'], message.get('method'), message.get('params') or {}
+        meta = params.get('_meta') or {}
+        if meta.get(fake.META_VERSION) != fake.VERSION:
+            fake.error(rid, -32022, 'Unsupported protocol version',
+                       {'supported': [fake.VERSION], 'requested': meta.get(fake.META_VERSION)})
+        elif method == 'server/discover':
+            fake.result(rid, {'supportedVersions': a.supported.split(',') if a.supported else [fake.VERSION],
+                              'capabilities': {'tools': {}}, 'instructions': 'fake loop',
+                              'ttlMs': 0, 'cacheScope': 'private'})
+        elif method == 'tools/list':
+            fake.result(rid, {'tools': [{'name': t, 'description': t, 'inputSchema': OBJ, 'outputSchema': OBJ}
+                                        for t in tool_names(a)], 'ttlMs': 0, 'cacheScope': 'private'})
+        elif method == 'tools/call':
+            threading.Thread(target=call, args=(a, rid, params.get('name'), params.get('arguments') or {}),
+                             daemon=True).start()
+        else:
+            fake.error(rid, -32601, f'Method not found: {method}')
+
+
+if __name__ == '__main__':
+    main()
