@@ -89,6 +89,16 @@ def check_sessions(p, tmp, fails, ro_port):
            else False, repr(heads))
         ok('dashboard: an escalation title opens it', page.locator('.escb .t a[href*="#/issue/"]').count() > 0)
         ok('dashboard: other escalations as a table', page.locator('#oesc tr.r').count() > 0)
+        page.evaluate("localStorage.removeItem('mtv-tmode')")
+        page.reload()
+        page.wait_for_selector('th.tog', timeout=10000)
+        before = page.inner_text('main')
+        page.click('th.tog >> nth=0')
+        page.wait_for_function("document.querySelector('.rt') !== null", timeout=10000)
+        ok('dashboard: a start-time header toggles to how long ago', ' ago' in page.inner_text('main') and
+           page.evaluate("localStorage.getItem('mtv-tmode')") == 'rel', before[:200])
+        page.click('th.tog >> nth=0')
+        page.wait_for_function("localStorage.getItem('mtv-tmode') === 'abs'", timeout=10000)
         for name, state in op_sessions.STATES.items():
             page.goto(f'http://127.0.0.1:{port}/#/session/{name}')
             page.wait_for_selector('#opstate', timeout=10000)
