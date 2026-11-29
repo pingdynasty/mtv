@@ -79,15 +79,17 @@ def check_sessions(p, tmp, fails, ro_port):
     try:
         page.goto(f'http://127.0.0.1:{port}/#/')
         page.wait_for_selector('#ops tr.r', timeout=10000)
-        ok('ops dashboard panel', page.locator('#ops tr.r').count() == 8)
+        ok('ops dashboard panel', page.locator('#ops tr.r').count() == 10)
         ok('ops dashboard panel: exit code', 'agent exited 3' in page.inner_text('#ops'))
         for name, state in op_sessions.STATES.items():
             page.goto(f'http://127.0.0.1:{port}/#/session/{name}')
             page.wait_for_selector('#opstate', timeout=10000)
             got = page.get_attribute('#opstate', 'data-state')
             buttons = page.locator('#opbtn button').count()
-            live = state not in ('merged', 'removed', 'cancelled')
-            ok(f'ops session {state:10} {name}', got == state and buttons == (3 if live else 0),
+            # closed ones are history (no actions); a done one waits for the Curator (cancel only)
+            want = (0 if state in ('merged', 'removed', 'closed', 'cancelled') else 2 if name == op_sessions.TERMR
+                    else 1 if state in ('done', 'escalated') else 3)   # done: cancel, and stop while its agent runs
+            ok(f'ops session {state:10} {name}', got == state and buttons == want,
                f'state {got}, {buttons} buttons')
         page.goto(f'http://127.0.0.1:{port}/#/session/{op_sessions.FAIL}')
         page.wait_for_selector('#opstate', timeout=10000)
@@ -112,7 +114,7 @@ def check_sessions(p, tmp, fails, ro_port):
         page.wait_for_selector('#opstate[data-state=exited]', timeout=15000)
         ok('ops stop agent: agent exited 143', page.text_content('#opstate') == 'agent exited 143')
         page.click('#opbtn button:has-text("cancel session")')
-        page.wait_for_url('**/#/', timeout=10000)
+        page.wait_for_url(lambda u: u.endswith('#/'), timeout=10000)  # ?loop=ops#/
         ok('ops cancel: back on the dashboard', 'cancelled' in page.inner_text('main'))
         check_terminal(page, b, port, ok)
         page.goto(f'http://127.0.0.1:{ro_port}/#/launch')
@@ -150,6 +152,9 @@ def check_terminal(page, browser, port, ok):
         fit = page.evaluate("""() => { const d = TERM.fit && TERM.fit.proposeDimensions();
             return d && {cols: TERM.x.cols, rows: TERM.x.rows, want: [d.cols, d.rows]}; }""")
         ok('terminal: fitted by the fit addon', bool(fit) and [fit['cols'], fit['rows']] == fit['want'], repr(fit))
+        page.reload()
+        page.wait_for_selector('#tmode[data-writer=true]', timeout=4000)    # well inside LEASE_TTL (15 s)
+        ok('terminal: a reload keeps the tab typing', True)
         other = browser.new_page()
         other.on('dialog', lambda d: d.accept())
         other.goto(url + op_sessions.TERM)
@@ -174,6 +179,23 @@ def check_terminal(page, browser, port, ok):
     page.click('#trestart')
     page.wait_for_selector('#tagent[data-alive=true]', timeout=15000)
     ok('terminal: restart agent', True)
+    page.goto(url + op_sessions.TERMD)            # the agent marked its session done, then exited
+    page.wait_for_selector('#opdone', timeout=10000)
+    page.wait_for_selector('#tagent[data-alive=false]', timeout=10000)
+    ok('done interactive session: waits for the Curator, read-only terminal, only cancel',
+       not page.is_visible('#trestart') and not page.is_visible('#ttake')
+       and 'session is done' in page.text_content('#tmode') and page.locator('#tmode[data-writer=false]').count() == 1
+       and page.locator('#opbtn button').all_text_contents() == ['cancel session'])
+    page.goto(url + op_sessions.TERMR)            # marked done, its agent still at its prompt
+    page.wait_for_selector('#opdone', timeout=10000)
+    if XTERM:
+        page.wait_for_selector('#tmode[data-writer=true]', timeout=10000)
+    ok('done interactive session, agent running: typing, stop agent and cancel, no restart',
+       'may still be running' in page.text_content('#opdone') and not page.is_visible('#trestart')
+       and page.locator('#opbtn button').all_text_contents() == ['stop agent', 'cancel session'])
+    page.goto(url + op_sessions.ESC)
+    page.wait_for_selector('#opdone', timeout=10000)
+    ok('escalated session: answer the issue or cancel', 'answer the open issue' in page.text_content('#opdone'))
     page.goto(f'http://127.0.0.1:{port}/#/launch')
     page.click('#lk-term')
     page.fill('#u', 'alice')
@@ -207,7 +229,7 @@ def main():
                 page.wait_for_timeout(600)
                 bad = page.evaluate("""() => {
                     const m = document.querySelector('main');
-                    const empty = [...m.querySelectorAll('[id^=ch]')].filter(d => !d.querySelector('canvas')).map(d => d.id);
+                    const empty = [...m.querySelectorAll('[id^=ch]')].filter(d => !d.querySelector('canvas') && !(d.id === 'chRole' && d.textContent.includes('No usage recorded yet'))).map(d => d.id);
                     return {loading: m.innerText.includes('Loading…'), empty, h1: (m.querySelector('h1') || {}).textContent};
                 }""")
                 where = f'{loop} {h}'

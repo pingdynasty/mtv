@@ -267,11 +267,13 @@ class Sessions:
             data = term_log(e)[off:off + min(1 << 20, args.get('max_bytes', 65536))]
             code = e['terminal'].get('code')
             return {'data': base64.b64encode(data).decode('ascii'), 'offset': off + len(data),
-                    'alive': code is None and e['row'].get('alive') is True, 'code': code}
+                    # as 10km: alive only for an active session (a done one's agent may still run)
+                    'alive': code is None and e['row'].get('alive') is True and e['row'].get('status') == 'active',
+                    'code': code}
         if tool == 'sessions.get':
             closed = bool(e.get('removed'))
             row = dict(e['row'], closed=closed)
-            if closed:
+            if closed or row.get('status') != 'active':       # alive for active sessions only, as 10km
                 row['alive'] = None
             out = {'name': name, 'session': row, 'usage': e.get('usage') or [], 'task': None, 'kind': e.get('kind')}
             if closed:

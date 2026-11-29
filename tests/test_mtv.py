@@ -892,7 +892,8 @@ class TestOperatorSessions(TestServer):
         self.start()
         rows = {r['name']: r for r in self.json('/api/basic/opsessions')['sessions']}
         self.assertEqual(sorted(rows), sorted([op_sessions.RUN, op_sessions.EXIT, op_sessions.DONE, op_sessions.ESC,
-                                               op_sessions.NOAGENT, op_sessions.TERM, op_sessions.TERMX,
+                                               op_sessions.NOAGENT, op_sessions.TERM, op_sessions.TERMX, op_sessions.TERMD,
+                                               op_sessions.TERMR,
                                                op_sessions.FAIL]))  # in loop.db
         r = rows[op_sessions.RUN]
         self.assertEqual((r['user'], r['kind'], r['state'], r['ahead'], r['uncommitted'], r['started_at']),
@@ -900,6 +901,12 @@ class TestOperatorSessions(TestServer):
         self.assertEqual((rows[op_sessions.EXIT]['ahead'], rows[op_sessions.EXIT]['uncommitted']), (1, 1))
         self.assertEqual(rows[op_sessions.ESC]['state'], 'escalated')
         self.assertEqual((rows[op_sessions.FAIL]['label'], rows[op_sessions.FAIL]['exit_code']), ('agent exited 3', 3))
+        self.assertEqual((rows[op_sessions.TERMD]['state'], rows[op_sessions.TERMD]['label']),
+                         ('done', 'done, waiting for the Curator'))  # the agent marked it done
+        # sessions.get has no alive for a done session: an interactive one's exit code says it's gone (M97)
+        self.assertIsNone(self.json('/api/basic/opsession?name=' + op_sessions.TERMR)['alive'])   # unknown
+        self.assertEqual(self.json('/api/basic/opsession?name=' + op_sessions.TERMD)['alive'], False)
+        self.assertIsNone(self.json('/api/basic/opsession?name=' + op_sessions.DONE)['alive'])   # one-shot: unknown
         self.assertEqual(self.json('/api/mixed/opsessions'), {'sessions': []})
 
     def test_launch_needs_allow_sessions(self):
