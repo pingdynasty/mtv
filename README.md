@@ -271,7 +271,9 @@ or group.
     make parity      # a real `10km mcp` against mtv 0.1's golden files (needs a 10km checkout)
 
 `make test` needs nothing beyond Python 3.9+ and git: no 10km, no MCP SDK, no Playwright. The
-GitHub workflow (`.github/workflows/test.yml`) runs it on Python 3.9 and 3.14.
+GitHub workflow (`.github/workflows/test.yml`) runs on pull requests to main and pushes to main,
+on Python 3.9 and 3.14: `make test`, then `make parity` against 10km's main (checked out beside
+mtv) and `make conformance` with the MCP SDK in a virtualenv of its own.
 
 `make conformance` runs mtv's client under `python3` against `tests/sdk_server.py`, which runs
 under `$MCP_SDK_PYTHON`, the Python of a virtualenv with the official MCP SDK (`mcp` 2.3.0+, MCP
