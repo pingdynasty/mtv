@@ -1,7 +1,9 @@
 .PHONY: test smoke conformance parity check build clean
 
+# The unit tests, in parallel processes (tests/run.py; JOBS=1 for one at a time).
+JOBS ?=
 test:
-	python3 -m unittest discover -s tests -v
+	python3 tests/run.py $(if $(JOBS),-j $(JOBS))
 
 # mtv's MCP client against a server built on the official MCP SDK (test-only,
 # MCP_SDK_PYTHON; no network). The client runs under python3, the server under the SDK's.

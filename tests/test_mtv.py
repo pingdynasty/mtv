@@ -493,7 +493,8 @@ class TestServer(Tmp):
         self.app = App(cfg, self.loops, Actions(self.state), token, open_access)
         self.httpd = serve(self.app, '127.0.0.1', 0)
         self.port = self.httpd.server_address[1]
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        # A short poll so that tearDown's shutdown() returns at once rather than after up to 0.5 s.
+        threading.Thread(target=self.httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True).start()
 
     def tearDown(self):
         if getattr(self, 'httpd', None):

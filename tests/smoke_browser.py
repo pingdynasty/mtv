@@ -11,8 +11,9 @@ launch page disabled with its reason.
     pip install playwright && playwright install chromium
     python3 tests/smoke_browser.py            # or: make smoke
 
-Exits 0 with a note when Playwright isn't installed, so it can sit in CI
-without being required for a build.
+Exits 0 with a note when Playwright isn't installed, so that it stays optional locally;
+with SMOKE_REQUIRED=1 (as the GitHub workflow sets) it fails with exit 2 instead, so a
+broken Playwright install can't pass as a skipped smoke test.
 """
 import os
 import shutil
@@ -27,6 +28,9 @@ sys.path.insert(0, HERE)
 try:
     from playwright.sync_api import sync_playwright
 except ImportError:
+    if os.environ.get('SMOKE_REQUIRED') == '1':
+        print('smoke: playwright not installed, and SMOKE_REQUIRED=1', file=sys.stderr)
+        sys.exit(2)
     print('smoke: playwright not installed, skipped')
     sys.exit(0)
 

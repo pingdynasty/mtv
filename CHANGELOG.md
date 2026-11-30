@@ -109,8 +109,13 @@ shapes. Needs loops on a 10km that has `10km mcp`.
   agent's exit is recorded; its terminal is read-only once the agent has exited, with no
   *restart agent*. A tab keeps its terminal's writer lease across reloads and revisits instead
   of being read-only until the lease ran out.
-- CI on pull requests to main and pushes to main (no longer on other pull requests) runs
-  `make parity` against 10km's main and `make conformance` with the MCP SDK, after `make test`.
+- CI on pull requests to main and pushes to main (no longer on other pull requests) runs, on
+  Python 3.9 and 3.14, `make test`, then the browser smoke test (`make smoke`, with Playwright
+  pinned per Python and its Chromium; `SMOKE_REQUIRED=1` makes a missing Playwright a failure
+  rather than a skip), `make parity` against 10km's main and `make conformance` with the MCP SDK.
+- `make test` runs the unit tests in parallel processes (`tests/run.py`, standard library;
+  `JOBS=N`, `JOBS=1` for one process), and the server tests stop their HTTP server without
+  waiting out its half-second poll: well under a minute instead of about a minute and a half.
 - Every `/api/<loop>/...` route is a tool call of the loop's own `10km mcp`
   (`<root>/central/loop/bin/10km mcp`, or `<tenkm>/bin/10km mcp` with `LOOP_ROOT` when `tenkm`
   is set), with the limits 0.1 used, so the API and the page are unchanged. The live view's
