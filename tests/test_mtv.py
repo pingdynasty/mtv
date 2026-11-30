@@ -27,6 +27,9 @@ from mtv.actions import Actions, build                              # noqa: E402
 from mtv.client import Backoff                                      # noqa: E402
 from mtv.loops import Loop, LoopUnavailable, from_config, server_env, unwrap  # noqa: E402
 from mtv.server import App, op_state, op_user, serve                # noqa: E402
+
+# Never the operator's own settings (~/.config/mtv/config.json): a path that can't exist.
+os.environ['MTV_CONFIG'] = os.path.join(os.devnull, 'config.json')
 import op_sessions                                                  # noqa: E402
 
 FAKE = os.path.join(HERE, 'fake_loop_server.py')
