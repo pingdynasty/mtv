@@ -83,6 +83,12 @@ def check_sessions(p, tmp, fails, ro_port):
         ok('md(): no raw HTML through its code-span marker', '<img' not in evil and '&lt;b&gt;' in evil, evil)
         ok('ops dashboard panel', page.locator('#ops tr.r').count() == 10)
         ok('ops dashboard panel: exit code', 'agent exited 3' in page.inner_text('#ops'))
+        heads = page.locator('main h2').all_text_contents()
+        ok('dashboard: sessions before repositories',
+           heads.index('SESSIONS') < heads.index('REPOSITORIES') if 'SESSIONS' in heads and 'REPOSITORIES' in heads
+           else False, repr(heads))
+        ok('dashboard: an escalation title opens it', page.locator('.escb .t a[href*="#/issue/"]').count() > 0)
+        ok('dashboard: other escalations as a table', page.locator('#oesc tr.r').count() > 0)
         for name, state in op_sessions.STATES.items():
             page.goto(f'http://127.0.0.1:{port}/#/session/{name}')
             page.wait_for_selector('#opstate', timeout=10000)
