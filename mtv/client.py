@@ -200,12 +200,14 @@ class Client:
             self.dead = ServerDied(f"can't start the loop's MCP server ({' '.join(self.argv)}): {e}")
             raise self.dead
         self.started_at = time.monotonic()
-        self._reader = threading.Thread(target=self._read_stdout, name=f'mcp-out {self.name}',
-                                        daemon=True)
-        self._reader.start()
+        # stderr's reader first: the stdout reader joins it when the server exits, which a
+        # server that fails at once does before a later-started thread has begun
         self._err_reader = threading.Thread(target=self._read_stderr, name=f'mcp-err {self.name}',
                                             daemon=True)
         self._err_reader.start()
+        self._reader = threading.Thread(target=self._read_stdout, name=f'mcp-out {self.name}',
+                                        daemon=True)
+        self._reader.start()
         try:
             self.discover()
             self.list_tools()

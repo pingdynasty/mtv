@@ -87,6 +87,9 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 
 ### Changed
 
+- The MCP client starts its stderr reader before its stdout reader: a loop's server that exited at
+  once could make the stdout reader join a thread not yet started, and the call wait for its
+  time-out instead of reporting why the server died.
 - A session's usage, summed over its runs, and the Sessions page leave out fields no run has
   data for (turns, tokens, cache reads, and cost from a harness that reports neither dollars nor
   credits) instead of showing "—" or "$0.00"; Sessions table columns no session on the page has
