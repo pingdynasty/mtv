@@ -7,9 +7,14 @@ loops. [README.md](README.md) describes what it does, its settings and its secur
   Python) when keeping to them costs more than it gives; say so in your report so the operator
   is told, without stopping the loop. The page (`mtv/static/`) bundles its libraries and works
   offline; no CDNs.
-- Run `make test` before every commit. Inside a 10km loop, run tests only through
-  `scripts/isolated` (`scripts/isolated make test`), which hides the live loop from them. `make smoke` (a browser test) needs Playwright and is
-  optional.
+- Run `make test` before every commit: the unit tests, in parallel processes, well under a
+  minute. Inside a 10km loop, run tests only through `scripts/isolated` (`scripts/isolated make
+  test`), which hides the live loop from them. CI also runs `make smoke` (the browser test; needs
+  Playwright and Chromium, optional locally), `make parity` (needs 10km's main at `../10km`) and
+  `make conformance` (needs `MCP_SDK_PYTHON`), on Python 3.9 and 3.14; run the ones a change
+  touches (the page: smoke; the MCP client or golden files: parity, conformance) when you can.
+  Tests run in any order and alongside each other: keep each to its own temporary directory and
+  a free port (port 0).
 - Layout: `mtv/client.py` is the MCP client, `mtv/loops.py` keeps one per loop (the loop's own
   `10km mcp`), `mtv/actions.py` maps actions to write tools, `mtv/server.py` serves the page and
   the JSON API, `mtv/cli.py` handles the command line and settings. Server tests use fake MCP

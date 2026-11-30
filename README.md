@@ -274,15 +274,35 @@ or group.
 
 ## Development
 
-    make test        # unit tests (standard library only)
-    make smoke       # optional browser smoke test (needs: pip install playwright && playwright install chromium)
+    make test        # unit tests, in parallel processes (standard library only)
+    make smoke       # browser smoke test (needs: pip install playwright && playwright install chromium)
     make conformance # mtv's MCP client against a server built on the official MCP SDK (needs MCP_SDK_PYTHON)
     make parity      # a real `10km mcp` against mtv 0.1's golden files (needs a 10km checkout)
 
-`make test` needs nothing beyond Python 3.9+ and git: no 10km, no MCP SDK, no Playwright. The
-GitHub workflow (`.github/workflows/test.yml`) runs on pull requests to main and pushes to main,
-on Python 3.9 and 3.14: `make test`, then `make parity` against 10km's main (checked out beside
-mtv) and `make conformance` with the MCP SDK in a virtualenv of its own.
+`make test` is the quick check to run before every commit: all of `tests/test_*.py` (the
+client, the loops, the server and its API against fake `10km mcp` servers, the settings, the
+docs), well under a minute. It needs nothing beyond Python 3.9+ and git: no 10km, no MCP SDK,
+no Playwright. `tests/run.py` hands the tests out one at a time to worker processes, as many as
+there are CPUs but at least 2 (`make test JOBS=4`; `JOBS=1` runs one test at a time). It lists
+failures as they happen and ends with a summary: the failures' tracebacks, the slowest tests and
+the counts. A test that runs past 300 s (`make test TIMEOUT=60`) has its worker killed and
+counts as an error, as does one whose worker dies or whose module fails to import; Ctrl-C stops
+the run (exit 130). `python3 tests/run.py -v TestServer` runs only the tests whose id contains
+`TestServer`, with a line and a time for each (and a skipped test's reason).
+
+The GitHub workflow (`.github/workflows/test.yml`) runs on pull requests to main and pushes to
+main, on Python 3.9 and 3.14 (pinned): `make test`, then `make smoke` (Playwright, pinned per
+Python, with its Chromium), `make parity` against 10km's main (checked out beside mtv) and `make
+conformance` with the MCP SDK in a virtualenv of its own. To run them locally as CI does:
+
+    python3 -m venv /tmp/pw && /tmp/pw/bin/pip install playwright==1.65.2 && /tmp/pw/bin/python -m playwright install chromium
+    PATH=/tmp/pw/bin:$PATH make smoke
+    make parity                                   # with 10km checked out at ../10km, or TENKM=<checkout>
+    MCP_SDK_PYTHON=<venv with mcp 2.3.0>/bin/python make conformance
+
+`make smoke` opens every view of the page in Chromium against fake servers and fails on any
+script error or empty chart (a few minutes). Without Playwright it prints a note and exits 0, so
+it stays optional locally; with `SMOKE_REQUIRED=1`, as in CI, it fails with exit 2 instead.
 
 `make conformance` runs mtv's client under `python3` against `tests/sdk_server.py`, which runs
 under `$MCP_SDK_PYTHON`, the Python of a virtualenv with the official MCP SDK (`mcp` 2.3.0+, MCP

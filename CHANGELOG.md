@@ -87,6 +87,12 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 
 ### Changed
 
+- A tab proposes its terminal writer lease's token, and keeps it before the reply comes: leaving
+  the page while the request was in flight no longer leaves a lease only the server knew,
+  making the tab read-only ("another tab is typing") for up to 15 s when it came back.
+- The MCP client starts its stderr reader before its stdout reader: a loop's server that exited at
+  once could make the stdout reader join a thread not yet started, and the call wait for its
+  time-out instead of reporting why the server died.
 - A session's usage, summed over its runs, and the Sessions page leave out fields no run has
   data for (turns, tokens, cache reads, and cost from a harness that reports neither dollars nor
   credits) instead of showing "—" or "$0.00"; Sessions table columns no session on the page has
@@ -109,8 +115,14 @@ shapes. Needs loops on a 10km that has `10km mcp`.
   agent's exit is recorded; its terminal is read-only once the agent has exited, with no
   *restart agent*. A tab keeps its terminal's writer lease across reloads and revisits instead
   of being read-only until the lease ran out.
-- CI on pull requests to main and pushes to main (no longer on other pull requests) runs
-  `make parity` against 10km's main and `make conformance` with the MCP SDK, after `make test`.
+- CI on pull requests to main and pushes to main (no longer on other pull requests) runs, on
+  Python 3.9 and 3.14, `make test`, then the browser smoke test (`make smoke`, with Playwright
+  pinned per Python and its Chromium; `SMOKE_REQUIRED=1` makes a missing Playwright a failure
+  rather than a skip), `make parity` against 10km's main and `make conformance` with the MCP SDK.
+- `make test` runs the unit tests in parallel worker processes (`tests/run.py`, standard
+  library; `JOBS=N`, default the CPUs and at least 2; a test past `TIMEOUT`, 300 s, or whose
+  worker dies is an error, and the run ends with a summary), and the server tests stop their HTTP server without
+  waiting out its half-second poll: well under a minute instead of about a minute and a half.
 - Every `/api/<loop>/...` route is a tool call of the loop's own `10km mcp`
   (`<root>/central/loop/bin/10km mcp`, or `<tenkm>/bin/10km mcp` with `LOOP_ROOT` when `tenkm`
   is set), with the limits 0.1 used, so the API and the page are unchanged. The live view's

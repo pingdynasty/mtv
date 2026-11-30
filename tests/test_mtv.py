@@ -493,7 +493,8 @@ class TestServer(Tmp):
         self.app = App(cfg, self.loops, Actions(self.state), token, open_access)
         self.httpd = serve(self.app, '127.0.0.1', 0)
         self.port = self.httpd.server_address[1]
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        # A short poll so that tearDown's shutdown() returns at once rather than after up to 0.5 s.
+        threading.Thread(target=self.httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True).start()
 
     def tearDown(self):
         if getattr(self, 'httpd', None):
@@ -1120,6 +1121,18 @@ class TestTerminal(TestServer):
         self.assertEqual(self.lease(name=op_sessions.TERMX)[0], 200)       # one lease per session
         log = self.log()
         self.assertEqual([(x['argv'], x['how']) for x in log], [(['mtv', 'terminal', 'open', self.TERM], 'take over')])
+
+    def test_a_proposed_lease_token_is_granted(self):
+        """A tab proposes its token, so a reply it never got can't lock it out of its terminal."""
+        self.start(allow=True, sessions=True)
+        mine, theirs = 'a' * 24, 'b' * 24
+        self.assertEqual(self.lease(lease=mine)[1], {'lease': mine, 'writer': True})
+        self.assertEqual(self.lease(lease=mine)[1]['lease'], mine)          # the reply was lost: same token
+        self.assertEqual(self.lease(lease=theirs)[1]['writer'], False)      # another tab
+        self.assertEqual(self.lease(lease=theirs, take=True)[1]['lease'], theirs)
+        code, r = self.lease(name=op_sessions.TERMX, lease='bad token!')   # not a token: a new one
+        self.assertEqual((code, r['writer']), (200, True))
+        self.assertNotEqual(r['lease'], 'bad token!')
 
     def test_lease_expires(self):
         self.start(allow=True, sessions=True)

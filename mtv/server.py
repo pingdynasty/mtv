@@ -61,6 +61,7 @@ ISSUES_FOR_SESSION = 50    # open issues naming a session, for its `escalated` s
 TERM_POLL = 65536          # sessions.terminal_read's max_bytes for the page's polls (M97)
 TERM_REPLAY = 1 << 20      # opening the page replays the last 1 MB of terminal.log (spec §4 task B)
 TERM_CHUNK = 256 * 1024    # ... in chunks of this size
+LEASE_TOKEN = re.compile(r'[A-Za-z0-9_-]{16,64}')   # a tab's proposed lease token
 LEASE_TTL = 15.0           # seconds a terminal's writer lease lasts unless renewed
 XTERM = ('xterm.js', 'xterm.css')    # in static/vendor/, with XTERM-LICENSE and XTERM-NOTICE (README)
 FIT = 'addon-fit.js'                 # xterm.js's fit addon, in static/vendor/ with ADDON-FIT-LICENSE
@@ -368,9 +369,10 @@ class App:
         return r
 
     def lease(self, loop, name, token, take):
-        """The writer lease of a session's terminal: renewed for its holder; granted, with a
-        new token, when no tab holds it (or the holder stopped renewing it for LEASE_TTL), or
-        when `take` (take over). None when another tab holds it. A take-over is logged."""
+        """The writer lease of a session's terminal: renewed for its holder; granted when no
+        tab holds it (or the holder stopped renewing it for LEASE_TTL), or when `take` (take
+        over), with the token the tab proposes (so a reply it never got can't lock it out)
+        or else a new one. None when another tab holds it. A take-over is logged."""
         now, key = time.monotonic(), (loop.id, name)
         with self._lock:
             cur = self._leases.get(key)
@@ -379,7 +381,9 @@ class App:
                 return {'lease': cur['token'], 'writer': True}
             if cur and now - cur['at'] <= LEASE_TTL and not take:
                 return None
-            new = self._leases[key] = {'token': secrets.token_urlsafe(18), 'at': now, 'opened': bool(take)}
+            proposed = str(token) if token and LEASE_TOKEN.fullmatch(str(token)) else None
+            new = self._leases[key] = {'token': proposed or secrets.token_urlsafe(18), 'at': now,
+                                       'opened': bool(take)}
         if take:
             self.actions.opened(loop, self.operator, name, 'take over')
         return {'lease': new['token'], 'writer': True}
