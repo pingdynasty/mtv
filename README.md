@@ -165,7 +165,10 @@ An operator session is a session with a worktree of every repo on its own branch
   *mark done* (`10km session done`) and *cancel session* (`10km session cancel`: the work
   isn't merged, uncommitted changes are lost, the branches keep the commits). Their
   confirmations list the uncommitted files that would be lost. These three need
-  `allow_actions` only.
+  `allow_actions` only. A done session, waiting for the Curator, offers only *cancel session*,
+  and, for an interactive one, *stop agent* until its agent's exit is recorded (an agent marks its
+  session done, then reports);
+  an escalated one says to answer the open issue.
 - **Dashboard**: a panel of the operator sessions still in the loop (user, kind, age, state,
   commits ahead, uncommitted files), each linking to its page.
 
@@ -177,10 +180,13 @@ An operator session is a session with a worktree of every repo on its own branch
   replays the last 1 MB of its terminal.log and carries on. The page reads the terminal every
   250 ms while it is visible and busy, less often when idle or hidden, sends your keystrokes
   (`sessions.terminal_write`) and its size (`sessions.terminal_resize`). When the agent exits,
-  the page shows its exit code and *restart agent* (`10km session run <name> --terminal`).
+  the page shows its exit code and *restart agent* (`10km session run <name> --terminal`), for
+  an active session; once the session is done and its agent has exited, the terminal is a
+  read-only record.
   Only one browser tab types at a time: it holds a writer lease from mtv's server, renewed
   every 5 s and lost after 15 s without renewal; other tabs show the terminal read-only, with
-  *take over*. The shared buttons (*stop agent*, *mark done*, *cancel session*) work as for
+  *take over*. A tab keeps its lease across reloads (in sessionStorage, claimed at load, so a
+  duplicated tab doesn't share it). The shared buttons (*stop agent*, *mark done*, *cancel session*) work as for
   one-shot sessions.
 - **The terminal emulator** is [xterm.js](https://xtermjs.org/) 6.0.0 with its fit addon
   (`@xterm/addon-fit` 0.11.0), both MIT, bundled unmodified like ECharts and loaded from mtv's

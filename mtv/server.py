@@ -413,6 +413,8 @@ class App:
     def op_session(self, loop, name, got=None):
         """An operator session's page: its state (op_state), kind (M85), commits once merged
         (M85), the open issues naming it, and its worktrees (M84) while it has them. Its
+        `alive` is sessions.get's; for a done interactive session false once its exit code is
+        recorded, true when terminal_read says so, else null (unknown).
         `exit_code` is sessions.get's (M110), for one-shot and interactive sessions alike:
         null while the agent runs or when unknown; a 10km older than M110 doesn't give it, and
         then an interactive session's is terminal_read's `code` (M97, read with max_bytes 0).
@@ -432,11 +434,24 @@ class App:
                 code = None
         if code is not None and state == 'running':        # the exit is recorded before the process is gone
             state = 'exited'
+        alive = (s.get('alive') if code is None else False) if s else None
+        if (alive is None and code is None and got.get('kind') == 'interactive' and s is not None
+                and s.get('status') == 'done' and not s.get('closed')):
+            # sessions.get gives alive for active sessions only, and a 10km's terminal_read may say
+            # false for any session that isn't active; a done one's agent may still be at its prompt
+            # (it marks the session done, then reports). Only a recorded exit code (M97) shows it is
+            # gone; else alive is true when terminal_read says so, unknown (null) otherwise.
+            try:
+                t = loop.call('sessions.terminal_read', {'name': name, 'offset': 0, 'max_bytes': 0})
+                code = t.get('code') if isinstance(t.get('code'), int) else None
+                alive = False if code is not None else True if t.get('alive') is True else None
+            except ToolError:
+                pass
         label = STATE_LABELS[state] + (f' {code}' if state == 'exited' and code is not None else '')
         out = {'name': name, 'user': (got.get('user') if cancelled else None) or op_user(name),
                'role': s.get('role') if s else None,
                'kind': got.get('kind'), 'state': state, 'label': label, 'exit_code': code,
-               'alive': (s.get('alive') if code is None else False) if s else None,
+               'alive': alive,
                'status': s.get('status') if s else 'cancelled' if cancelled else 'removed',
                'closed': bool(s.get('closed')) if s else True,
                'started_at': s.get('started_at') if s else None, 'commits': got.get('commits') or [],

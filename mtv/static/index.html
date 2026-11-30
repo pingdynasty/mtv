@@ -136,7 +136,7 @@ function ago(x){const d=ts(x);if(!d)return '—';let s=Math.max(0,(Date.now()-d)
 function inl(t){return t.replace(/`([^`]+)`/g,(m,c)=>'\u0000'+btoa(unescape(encodeURIComponent(c)))+'\u0000')
  .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s.,;:)]|$)/g,'$1<i>$2</i>')
  .replace(/\u0000([^\u0000]*)\u0000/g,(m,b)=>'<code>'+decodeURIComponent(escape(atob(b)))+'</code>')}
-function md(src){const L=esc(src||'').split('\n');let o=[],para=[],list=[],code=null;
+function md(src){const L=esc(String(src||'').replace(/\u0000/g,'')).split('\n');  /* NUL marks inl()'s code spans: never from the input */let o=[],para=[],list=[],code=null;
  const fp=()=>{if(para.length){o.push('<p>'+inl(para.join(' '))+'</p>');para=[]}};
  const fl=()=>{if(list.length){let h='',st=[];for(const it of list){while(st.length&&st[st.length-1]>it.d){h+='</li></ul>';st.pop()}if(!st.length||it.d>st[st.length-1]){h+=(st.length?'':'')+'<ul><li>';st.push(it.d)}else h+='</li><li>';h+=inl(it.t)}while(st.length){h+='</li></ul>';st.pop()}o.push(h);list=[]}};
  for(const raw of L){if(code!==null){if(/^\s*```/.test(raw)){o.push('<pre class="mdc">'+code.join('\n')+'</pre>');code=null}else code.push(raw);continue}
@@ -374,7 +374,9 @@ function opBlock(n){const O=get('os:'+n,'/api/opsession?name='+encodeURIComponen
  const cm=O.state==='merged'?`<h2>COMMITS ON MAIN</h2><table><tr><th>repo</th><th>commit</th><th>when</th><th>subject</th></tr>${O.commits.map(c=>`<tr><td>${esc(c.repo)}</td><td>${esc(c.sha.slice(0,12))}</td><td>${ago(c.time)}</td><td style="font-family:var(--page-sans);white-space:normal">${esc(c.subject)}</td></tr>`).join('')}</table>`:'';
  const wt=W?`<h2>WORKTREES</h2><table id="opwt"><tr><th>repo</th><th>branch</th><th>ahead / behind</th><th>uncommitted</th><th>diffstat</th></tr>${W.repos.map(r=>{const d=r.diffstat;return `<tr><td>${esc(r.repo)}</td><td>${esc(r.branch||'—')}</td><td>${r.ahead==null?'—':`<span class="tag">↑${r.ahead}</span> <span class="tag ${r.behind?'high':''}">↓${r.behind}</span>`}</td><td style="white-space:normal">${r.files_total?`<span class="tag high">${r.files_total}</span> ${r.files.map(f=>esc(f.slice(3))).join(', ')}${r.files_truncated?' …':''}`:'<span class="tag">clean</span>'}</td><td style="white-space:normal">${d&&d.files?`${d.files} file${d.files>1?'s':''} <span class="lime">+${d.insertions}</span> <span class="amber">−${d.deletions}</span><div class="dim">${d.rows.map(x=>esc(x.path)).join(', ')}${d.truncated?' …':''}</div>`:'—'}</td></tr>`}).join('')}</table>${W.repos.some(r=>r.commits.length)?`<details style="margin-top:8px"><summary class="mono dim" style="cursor:pointer">commits not on main</summary><table>${W.repos.flatMap(r=>r.commits.map(c=>`<tr><td>${esc(r.repo)}</td><td>${esc(c.sha.slice(0,12))}</td><td>${ago(c.time)}</td><td style="font-family:var(--page-sans);white-space:normal">${esc(c.subject)}</td></tr>`)).join('')}</table></details>`:''}`:O.worktrees_error?`<div class="warn">${esc(O.worktrees_error)}</div>`:'';
  const live=!O.closed&&(O.status==='active'||O.status==='done');   /* a closed session is history: no actions */const en=S.actions.enabled;
- const btn=!live?'':en?`<div style="margin-top:12px" id="opbtn"><button class="b"${O.alive===true?'':' disabled title="No agent of this session is running"'} onclick="opAct('stop','${n}')">stop agent</button><button class="b"${O.status==='active'?'':' disabled title="Already done"'} onclick="opAct('done','${n}')">mark done</button><button class="b kill" onclick="opAct('cancel','${n}')">cancel session</button></div>`:`<div class="ro">${ROmsg()}</div>`;
+ const cancelB=`<button class="b kill" onclick="opAct('cancel','${n}')">cancel session</button>`;
+ const btn=!live?'':!en?`<div class="ro">${ROmsg()}</div>`:O.status==='done'?`<div style="margin-top:12px" id="opbtn"><p class="dim" id="opdone" style="font-size:13px">${O.state==='escalated'?'Done, but the Curator couldn’t merge it: answer the open issue above, or cancel the session.':'Done: the Curator merges its commits and closes the session at its next pass.'}${O.alive===true?' Its agent is still running: stop it when you have finished with it (closing the session stops it too).':O.kind==='interactive'&&O.alive==null?' Its agent may still be running: stop it when you have finished with it (closing the session stops it too).':''}</p>${O.alive===true||O.kind==='interactive'&&O.alive==null?`<button class="b" onclick="opAct('stop','${n}')">stop agent</button>`:''}${cancelB}</div>`
+  :`<div style="margin-top:12px" id="opbtn"><button class="b"${O.alive===true?'':' disabled title="No agent of this session is running"'} onclick="opAct('stop','${n}')">stop agent</button><button class="b" onclick="opAct('done','${n}')">mark done</button>${cancelB}</div>`;
  const term=O.kind==='interactive'&&live?'<h2>TERMINAL</h2><div id="termslot"><div class="dim">loading the terminal…</div></div>':'';
  return `<div class="g"><div class="c s12"><h2>OPERATOR SESSION</h2>${st}${cn}${term}${esc_}${cm}${wt}${btn}</div></div>`}
 function opPanel(){if(!S.sessions.some(x=>x.role==='operator'&&(x.status==='active'||x.status==='done')))return '';const R=get('ops','/api/opsessions');
@@ -394,7 +396,13 @@ function xtermLoad(){if(XLOAD)return XLOAD;const js=src=>new Promise(ok=>{const 
 function termAttach(n){const slot=$('#termslot');if(TERM&&(TERM.name!==n||TERM.loop!==LOOP))termClose();if(!n||!slot)return;
  if(!TERM){if(TT().xterm&&!window.Terminal&&XOK===null){xtermLoad().then(ok=>{XOK=ok;if(view==='session'&&arg===n&&!TERM)termAttach(n)});return}TERM=termNew(n)}
  slot.replaceWith(TERM.box);if(!TERM.started)termStart(TERM);termBar(TERM)}
-function termNew(n){const T={name:n,loop:LOOP,off:0,alive:null,code:null,lease:'',writer:false,timer:null,idle:0,q:'',sending:false,closed:false,started:false,
+/* A tab keeps its writer lease across reloads and revisits (sessionStorage is per tab): a new page
+   instance would otherwise be read-only until its own old lease ran out (LEASE_TTL). */
+const LEASES=(()=>{const m={};try{const ss=window.sessionStorage;for(const k of Object.keys(ss))if(k.startsWith('mtv-lease:')){m[k]=ss.getItem(k);ss.removeItem(k)}}catch(e){}return m})();
+addEventListener('pagehide',()=>{try{for(const k in LEASES)window.sessionStorage.setItem(k,LEASES[k])}catch(e){}});
+addEventListener('pageshow',e=>{if(e.persisted)try{for(const k in LEASES)window.sessionStorage.removeItem(k)}catch(x){}});   /* back from the bfcache */   /* a duplicate made meanwhile gets none */
+const leaseKey=(loop,n)=>'mtv-lease:'+loop+':'+n;
+function termNew(n){const T={name:n,loop:LOOP,off:0,alive:null,code:null,lease:LEASES[leaseKey(LOOP,n)]||'',writer:false,timer:null,idle:0,q:'',sending:false,closed:false,started:false,
   dec:new TextDecoder(),pend:'',text:'',size:null};
  const b=T.box=document.createElement('div');b.id='termbox';
  b.innerHTML='<div class="tbar"><span id="tstate"></span><span class="sp"></span><button class="b" id="ttake">take over</button><button class="b" id="trestart">restart agent</button></div><div class="term" id="term"></div><div class="dim" id="tnote"></div>';
@@ -442,19 +450,22 @@ async function termFlush(T){if(T.sending||!T.q||T.closed)return;T.sending=true;c
  termKick(T);if(T.q)termFlush(T)}
 function termResize(T,cols,rows){T.size=[cols,rows];if(!T.writer)return;clearTimeout(T.rt);T.rt=setTimeout(async()=>{if(!T.writer||T.closed||T.alive===false)return;
  const r=await api('/api/action/terminal-resize',{name:T.name,cols:T.size[0],rows:T.size[1],lease:T.lease}).catch(e=>({error:String(e)}));if(r.writer===false){T.writer=false;termBar(T)}},200)}
-async function termLease(T,take){if(T.closed||!T.x)return;if(!TT().enabled){if(T.writer){T.writer=false;termBar(T)}return}
+const termActive=T=>((OPS[T.name]||{}).status||'active')==='active';
+const termDone=T=>!termActive(T)&&T.code!=null;  /* done, and its agent exited: the terminal is a record (a not-active
+   session's alive may read false while its agent still runs: only the exit code is proof) */
+async function termLease(T,take){if(T.closed||!T.x)return;if(!TT().enabled||termDone(T)){if(T.writer){T.writer=false;termBar(T)}return}
  if(take&&!confirm(`Take over the terminal of ${T.name}?\n\nThe other tab typing into it becomes read-only.`))return;
  let r;try{r=await api('/api/action/terminal-lease',{name:T.name,lease:T.lease||'',take:!!take})}catch(e){r={}}if(T.closed)return;
- const was=T.writer;T.writer=!!r.lease;if(r.lease)T.lease=r.lease;if(take&&!r.lease&&r.error)toast(r.error);
+ const was=T.writer;T.writer=!!r.lease;if(r.lease){T.lease=r.lease;LEASES[leaseKey(T.loop,T.name)]=r.lease}if(take&&!r.lease&&r.error)toast(r.error);
  if(T.writer&&!was){termFit(T);termResize(T,T.x.cols,T.x.rows);T.x.focus()}if(was!==T.writer)termBar(T)}
 async function termRestart(T){if(!confirm(`Restart the agent of ${T.name}?\n\nA new agent starts in the same session; its output continues in this terminal.`))return;
  const r=await act('session-restart',{name:T.name},'agent restarted');if(r.error)return;if(r.code!==0)showOut('output',(r.out||'')+(r.err||''));termKick(T);termLease(T)}
-function termBar(T){if(!T||!T.box)return;const tt=TT(),q=s=>T.box.querySelector(s),exited=T.code!=null||T.alive===false;
- q('#tstate').innerHTML=`<span class="tag ${exited?'high':''}" id="tagent" data-alive="${T.alive}">${T.code!=null?'agent exited with code '+T.code:T.alive===false?'agent not running':T.alive?'agent running':'connecting…'}</span> <span class="dim" id="tmode" data-writer="${T.writer}">${
-  !T.x?'read-only: no terminal emulator':!tt.enabled?'read-only: '+esc(tt.reason):T.writer?'you are typing here':'read-only: another tab is typing'}</span>`;
- const tk=q('#ttake');tk.style.display=T.x&&tt.enabled&&!T.writer?'':'none';
- const rs=q('#trestart');rs.style.display=exited?'':'none';rs.disabled=!tt.enabled;rs.title=tt.enabled?'':tt.reason;
- if(T.x&&T.x.options)T.x.options.disableStdin=!T.writer}
+function termBar(T){if(!T||!T.box)return;const tt=TT(),q=s=>T.box.querySelector(s),exited=T.code!=null||T.alive===false&&termActive(T),done=termDone(T);if(done)T.writer=false;
+ q('#tstate').innerHTML=`<span class="tag ${exited?'high':''}" id="tagent" data-alive="${T.alive}">${T.code!=null?'agent exited with code '+T.code:T.alive===false&&termActive(T)?'agent not running':T.alive?'agent running':!termActive(T)?'session done':'connecting…'}</span> <span class="dim" id="tmode" data-writer="${T.writer}">${
+  !T.x?'read-only: no terminal emulator':done?'read-only: the session is done':!tt.enabled?'read-only: '+esc(tt.reason):T.writer?'you are typing here':'read-only: another tab is typing'}</span>`;
+ const tk=q('#ttake');tk.style.display=T.x&&tt.enabled&&!done&&!T.writer?'':'none';
+ const rs=q('#trestart');rs.style.display=exited&&termActive(T)?'':'none';rs.disabled=!tt.enabled;rs.title=tt.enabled?'':tt.reason;
+ if(T.x&&T.x.options)T.x.options.disableStdin=!T.writer||done}
 function ec(id){$('#ecmd').textContent=`$ msm issue update ${id} '{"status": "answered", "resolution": "${$('#ans').value.replace(/"/g,'\\"')}"}'`}
 async function answer(id,res){const v=$('#ans').value.trim();if(!v){toast('Write your decision first');return}await act(res?'resolve':'answer',{id,resolution:v},res?'resolved':'answered; the assigner will act on it')}
 function tcard(k,p){const on=document.body.dataset.theme===k?' on':'';return `<button class="tc${on}" onclick="theme('${k}')"><div class="pv" style="background:${p[0]}"><div class="sb" style="background:${p[1]}"><i style="background:${p[3]};width:80%"></i><i style="background:${p[2]};opacity:.35;width:60%"></i><i style="background:${p[2]};opacity:.35;width:70%"></i><i style="background:${p[4]};width:45%"></i></div><div class="mn"><i style="background:${p[2]};width:70%;height:8px"></i><i style="background:${p[2]};opacity:.3;width:90%"></i><i style="background:${p[3]};width:40%;height:12px;margin-top:8px"></i></div></div><div class="nm">${k}<span>${p[3]}</span></div></button>`}

@@ -16,7 +16,8 @@ def _row(name, status='active', alive=True, created='2024-03-01T10:00:00Z', ende
             'handle': 'process:4242:Fri Mar  1 10:00:00 2024' if alive is not None else None,
             'working_directory': f'{ROOT}/{name}', 'started_at': created,
             'ended_at': None if status == 'active' else ended or created,
-            'cost_usd': None, 'credits': None, 'alive': alive if status == 'active' else None}
+            'cost_usd': None, 'credits': None,
+            'alive': alive}     # the agent's process; sessions.get gives it for active sessions only
 
 
 def _repo(name, repo, ahead=0, behind=0, files=(), diff=()):
@@ -45,11 +46,13 @@ RUN, EXIT, DONE, ESC, MERGED, GONE, NOAGENT = (
 
 FAIL, CANC = 'operator-alice-fail', 'operator-alice-cncl'        # one-shot: exited 3; cancelled (R355)
 TERM, TERMX = 'operator-alice-term', 'operator-alice-tdie'      # interactive: running, exited 1
+TERMD = 'operator-alice-tfin'                                   # interactive: the agent marked it done, exited 0
+TERMR = 'operator-alice-tdon'                                   # interactive: marked done, its agent still running
 TERM_LOG = b'fake agent\r\n$ \x1b[1mhello\x1b[0m'                # terminal.log of TERM
 
 STATES = {RUN: 'running', EXIT: 'exited', DONE: 'done', ESC: 'escalated', MERGED: 'merged', GONE: 'closed',
-          NOAGENT: 'active', TERM: 'running', TERMX: 'exited', FAIL: 'exited', CANC: 'cancelled'}
-EXIT_CODES = {EXIT: 0, FAIL: 3, TERMX: 1}                # M110; the others' are null (closed ones too)
+          NOAGENT: 'active', TERM: 'running', TERMX: 'exited', TERMD: 'done', TERMR: 'done', FAIL: 'exited', CANC: 'cancelled'}
+EXIT_CODES = {EXIT: 0, FAIL: 3, TERMX: 1, TERMD: 0}                # M110; the others' are null (closed ones too)
 CANC_BRANCHES = [{'repo': 'loop', 'branch': CANC, 'sha': 'c' * 40, 'subject': 'PLAN.md: draft phase 3',
                   'time': 1709290000},
                  {'repo': 'project', 'branch': CANC, 'sha': 'd' * 40, 'subject': 'src/app.py: try a fix',
@@ -105,6 +108,12 @@ def state():
         TERMX: {'kind': 'interactive', 'row': _row(TERMX),        # the host recorded the exit; alive lags
                 'worktrees': _worktrees(TERMX, _repo(TERMX, 'loop')),
                 'terminal': _terminal(b'fake agent\r\n$ exit\r\n', code=1)},
+        TERMD: {'kind': 'interactive', 'row': _row(TERMD, status='done', alive=False),
+                'worktrees': _worktrees(TERMD, _repo(TERMD, 'loop', ahead=1, diff=[('PLAN.md', 1, 0)])),
+                'terminal': _terminal(b'fake agent\r\n$ 10km session done\r\n', code=0)},
+        TERMR: {'kind': 'interactive', 'row': _row(TERMR, status='done'),     # alive: still at its prompt
+                'worktrees': _worktrees(TERMR, _repo(TERMR, 'loop', ahead=1, diff=[('PLAN.md', 1, 0)])),
+                'terminal': _terminal(b'fake agent\r\n$ msm session done\r\nDone: PLAN.md updated.\r\n$ ')},
     }
     issues = [{'id': 'e9-0000', 'type': 'escalation', 'title': f'Merge conflict in {ESC}',
                'description': f'Session {ESC} conflicts with main in config.env.', 'assigner_session': 'c-cur',

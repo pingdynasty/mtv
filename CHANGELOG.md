@@ -81,6 +81,13 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 
 ### Changed
 
+- Security: the page's markdown renderer (reports, issues, audits, plan documents) drops NUL
+  characters from its input, which could otherwise smuggle raw HTML past its escaping.
+- A done operator session's page says it waits for the Curator (or, escalated, to answer the
+  issue) and offers *cancel session*, plus, for an interactive session, *stop agent* until its
+  agent's exit is recorded; its terminal is read-only once the agent has exited, with no
+  *restart agent*. A tab keeps its terminal's writer lease across reloads and revisits instead
+  of being read-only until the lease ran out.
 - CI on pull requests to main and pushes to main (no longer on other pull requests) runs
   `make parity` against 10km's main and `make conformance` with the MCP SDK, after `make test`.
 - Every `/api/<loop>/...` route is a tool call of the loop's own `10km mcp`
