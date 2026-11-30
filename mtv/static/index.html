@@ -238,6 +238,13 @@ const LOADING='<div class="dim" style="padding:24px 0">Loading…</div>';
 function get(key,url){key=LOOP+'|'+key;VK.push(key);return need(key,url)}
 const fsm=(st,cur)=>{const k=st.indexOf(cur);return `<div class="fsm">${st.map((s,j)=>`<span class="${j===k?'now':j<k?'past':''}">${s}</span>`).join('')}</div>`};
 const kv=o=>`<div class="kv">${Object.entries(o).map(([k,v])=>`<span>${k}</span><span>${v??'—'}</span>`).join('')}</div>`;
+/* A session's usage over all its runs: each figure summed over the runs that report it, and
+   left out (null) when none does, as dollars and credits are (no cost when neither is reported). */
+function runSums(us){const sum=f=>us.some(x=>x[f]!=null)?us.reduce((a,x)=>a+(x[f]||0),0):null;
+ const usd=sum('total_cost_usd'),cr=sum('credits'),ms=sum('duration_ms'),n=v=>v==null?null:v.toLocaleString();
+ return {cost:usd==null&&cr==null?null:money(usd||0,cr||0)+(us.length>1?` <span class="dim">(${us.length} runs)</span>`:''),
+  turns:sum('num_turns'),time:ms?secs(ms/1000):null,'tokens out':n(sum('output_tokens')),'cache read':n(sum('cache_read_input_tokens')),
+  harness:[...new Set(us.map(x=>x.harness).filter(Boolean))].map(esc).join(', ')||null}}
 /* kv without the fields that have no data (a harness that doesn't report turns or tokens, say). */
 const kvs=o=>kv(Object.fromEntries(Object.entries(o).filter(([k,v])=>v!=null&&v!==''&&v!=='—')));
 const link=(v,a,t)=>a?`<a href="${hashOf(v,a)}" style="color:inherit" onclick="if(event.metaKey||event.ctrlKey)return true;go('${v}','${a}');return false">${esc(t||a)}</a>`:'—';
@@ -317,7 +324,7 @@ session(n){const D=get('s:'+n,'/api/session?name='+encodeURIComponent(n));if(!D)
  return `<div class="crumb">SESSION · ${role}</div><h1>${esc(n)}</h1>${s?(s.closed?`<div class="fsm"><span class="past">active</span><span class="past">${esc(s.status)}</span><span class="now">closed</span></div>`:fsm(['active',s.status==='expired'?'expired':'done'],s.status)):D.cancelled?'<div class="fsm"><span class="past">active</span><span class="now">cancelled</span></div>':'<div class="fsm"><span class="past">record removed</span></div>'}
  ${s&&s.status==='active'&&s.alive===false?'<div class="warn">The process for this session is gone; the Dispatcher will expire it.</div>':''}${s&&s.status==='active'&&s.alive==null&&s.working_directory&&s.handle?'<div class="warn">This session\'s folder is missing on this machine, so its process can\'t be checked.</div>':''}${op?opBlock(n):''}
  <div class="g"><div class="c s4"><h2>RECORD</h2>${kv({role,cycle:s?s.cycle:u.cycle,status:s?s.status:D.cancelled?'cancelled':'removed',handle:esc(s&&s.handle||'—'),started:s?dt(s.started_at):start?dt(start)+' <span class="dim">(from usage)</span>':'—',ended:s?(s.ended_at?dt(s.ended_at):'—'):end?dt(end):'—',duration:s?sDur(s):'—',closed:s?(s.closed?'yes: history':'no'):'record removed',task:task?link('task',task.id,task.shortname):'—'})}
- <h2 style="margin-top:14px">USAGE</h2>${us.length?kvs({cost:money(us.reduce((a,x)=>a+(x.total_cost_usd||0),0),us.reduce((a,x)=>a+(x.credits||0),0))+(us.length>1?` <span class="dim">(${us.length} runs)</span>`:''),turns:u.num_turns,time:u.duration_ms?secs(u.duration_ms/1000):'—','tokens out':u.output_tokens?.toLocaleString(),'cache read':u.cache_read_input_tokens?.toLocaleString(),harness:u.harness}):s&&s.closed&&(s.cost_usd!=null||s.credits!=null)?kv({cost:money(s.cost_usd,s.credits)}):'<div class="dim">Not recorded yet.</div>'}
+ <h2 style="margin-top:14px">USAGE</h2>${us.length?kvs(runSums(us)):s&&s.closed&&(s.cost_usd!=null||s.credits!=null)?kv({cost:money(s.cost_usd,s.credits)}):'<div class="dim">Not recorded yet.</div>'}
  <h2 style="margin-top:14px">WORKING DIRECTORY</h2><div class="mono" style="word-break:break-all">${esc(s&&s.working_directory||'—')}</div></div>
  ${D.kind==='interactive'?'<div class="c s8"><h2>AGENT OUTPUT</h2><div class="dim">This agent runs on a terminal: its output is in the terminal above (terminal.log), not in agent.log.</div></div></div>':`<div class="c s8"><h2>AGENT.LOG ${s&&s.status==='active'?'· live':''}</h2><div class="log ev" id="alog">loading…</div></div></div>`}
  ${s&&s.status==='active'&&!op?`<button class="b"${S.actions.enabled?'':' disabled'} onclick="if(confirm('Mark ${n} done?'))act('session-done',{name:'${n}'})">10km session done</button>`:''}`},
