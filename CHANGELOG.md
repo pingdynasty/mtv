@@ -87,6 +87,10 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 
 ### Changed
 
+- A session's usage, summed over its runs, and the Sessions page leave out fields no run has
+  data for (turns, tokens, cache reads, and cost from a harness that reports neither dollars nor
+  credits) instead of showing "—" or "$0.00"; Sessions table columns no session on the page has
+  are left out.
 - A session's agent.log shows what the agent said and its results as markdown (headings,
   lists, code, links); tool calls and other lines stay plain text.
 - The dashboard's sessions table shows each session's start time and duration instead of

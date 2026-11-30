@@ -265,6 +265,21 @@ def main():
             page.wait_for_selector('#alog .say', timeout=10000)
             ok_md = page.locator('#alog .say .md').count() > 0 and page.locator('#alog .tool .md').count() == 0
             print(f'  {"ok  " if ok_md else "FAIL"} agent.log: say and result as markdown, tools as text')
+            empty = page.evaluate("""() => { const h = [...document.querySelectorAll('h2')].find(e => e.textContent.trim() === 'USAGE');
+                const kv = h && h.nextElementSibling; if (!kv || !kv.classList.contains('kv')) return null;
+                return [...kv.children].filter((e, i) => i % 2 === 1 && e.textContent.trim() === '—').length; }""")
+            print(f'  {"ok  " if empty == 0 else "FAIL"} session usage: no fields without data')
+            if empty != 0:
+                fails.append(f'session usage: {empty} empty fields (None: no USAGE block)')
+            # a kiro run with neither dollars nor credits: no cost line at all
+            page.goto(f'http://127.0.0.1:{port}/?loop=mixed#/session/cycle12-worker1-k')
+            page.wait_for_selector('h2:has-text("USAGE")', timeout=10000)
+            usage = page.evaluate("""() => { const h = [...document.querySelectorAll('h2')].find(e => e.textContent.trim() === 'USAGE');
+                return h && h.nextElementSibling ? h.nextElementSibling.textContent : ''; }""")
+            ok_k = '$0.00' not in usage and 'cost' not in usage
+            print(f'  {"ok  " if ok_k else "FAIL"} session usage: no cost when no run reports one')
+            if not ok_k:
+                fails.append('kiro usage: ' + usage[:200])
             if not ok_md:
                 fails.append('agent.log markdown: ' + page.inner_html('#alog')[:300])
             for by in ('month', 'day', 'hour', 'cycle'):

@@ -144,7 +144,9 @@ terminal resizes are not logged (see [Security](#security)). Reads aren't logged
 
 `10km metrics` and `10km doctor` have no tool and run from a shell; the page shows the
 figures of `10km metrics` (per session: times, agent time, turns, tokens, cost) on the Sessions
-page under History and on each cycle's page, from `sessions.search`. Start-time columns show
+page under History and on each cycle's page, from `sessions.search`. Figures no run reports
+(turns and tokens from some harnesses, cost from one that reports neither dollars nor credits)
+are left out, and so are table columns no session on the page has. Start-time columns show
 the time, or how long ago: click a column's header to switch (kept per browser).
 
 ### Operator sessions
