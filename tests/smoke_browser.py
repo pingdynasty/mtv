@@ -156,15 +156,43 @@ SCREEN = """() => { const b = TERM && TERM.x && TERM.x.buffer.active; if (!b) re
     return out.join('\\n'); }"""
 
 
+LEASES = []   # (page url, status, body) of every terminal-lease reply, for a failed wait's report
+
+
+def watch_leases(page):
+    def on(r):
+        if '/action/terminal-lease' in r.url:
+            try:
+                body = r.text()[:200]
+            except Exception as e:  # noqa: BLE001: the page may be gone
+                body = repr(e)
+            LEASES.append((page.url, r.status, body))
+    page.on('response', on)
+
+
+def wait_writer(page, timeout=10000):
+    """Wait for this tab to hold the terminal's writer lease; on a time-out, say why:
+    the page's terminal state and the last lease replies."""
+    try:
+        page.wait_for_selector('#tmode[data-writer=true]', timeout=timeout)
+    except Exception:
+        state = page.evaluate("""() => ({tt: typeof TT === 'function' ? TT() : null,
+            term: TERM ? {name: TERM.name, writer: TERM.writer, lease: TERM.lease, alive: TERM.alive,
+                          code: TERM.code, closed: TERM.closed, x: !!TERM.x} : null,
+            mode: (document.querySelector('#tmode') || {}).outerHTML || null, url: location.href})""")
+        raise AssertionError(f'no writer lease: {state}; lease replies: {LEASES[-6:]}')
+
+
 def check_terminal(page, browser, port, ok):
     """spec §4 task B: the interactive session's terminal against the fake agent, which echoes.
     With xterm.js bundled: type and see the echo, a second tab read-only until it takes over.
     Without it: the plain-text terminal, escapes stripped, no input."""
     url = f'http://127.0.0.1:{port}/#/session/'
+    watch_leases(page)
     page.goto(url + op_sessions.TERM)
     page.wait_for_selector('#tagent[data-alive=true]', timeout=10000)
     if XTERM:
-        page.wait_for_selector('#tmode[data-writer=true]', timeout=10000)
+        wait_writer(page)
         page.click('#term')
         page.keyboard.type('echo hi')
         page.keyboard.press('Enter')
@@ -175,15 +203,16 @@ def check_terminal(page, browser, port, ok):
             return d && {cols: TERM.x.cols, rows: TERM.x.rows, want: [d.cols, d.rows]}; }""")
         ok('terminal: fitted by the fit addon', bool(fit) and [fit['cols'], fit['rows']] == fit['want'], repr(fit))
         page.reload()
-        page.wait_for_selector('#tmode[data-writer=true]', timeout=4000)    # well inside LEASE_TTL (15 s)
+        wait_writer(page, 4000)    # well inside LEASE_TTL (15 s)
         ok('terminal: a reload keeps the tab typing', True)
         other = browser.new_page()
+        watch_leases(other)
         other.on('dialog', lambda d: d.accept())
         other.goto(url + op_sessions.TERM)
         other.wait_for_selector('#tmode[data-writer=false]', timeout=10000)
         ok('terminal: a second tab is read-only, with take over', other.is_visible('#ttake'))
         other.click('#ttake')
-        other.wait_for_selector('#tmode[data-writer=true]', timeout=10000)
+        wait_writer(other)
         page.wait_for_selector('#tmode[data-writer=false]', timeout=15000)    # at its next renewal
         ok('terminal: take over makes the first tab read-only', True)
         other.close()
@@ -211,7 +240,7 @@ def check_terminal(page, browser, port, ok):
     page.goto(url + op_sessions.TERMR)            # marked done, its agent still at its prompt
     page.wait_for_selector('#opdone', timeout=10000)
     if XTERM:
-        page.wait_for_selector('#tmode[data-writer=true]', timeout=10000)
+        wait_writer(page)
     ok('done interactive session, agent running: typing, stop agent and cancel, no restart',
        'may still be running' in page.text_content('#opdone') and not page.is_visible('#trestart')
        and page.locator('#opbtn button').all_text_contents() == ['stop agent', 'cancel session'])
