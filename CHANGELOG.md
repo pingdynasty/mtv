@@ -87,6 +87,8 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 
 ### Changed
 
+- A session's usage and the Sessions page leave out fields no run has data for (turns, tokens,
+  cache reads from a harness that doesn't report them) instead of showing "—".
 - A session's agent.log shows what the agent said and its results as markdown (headings,
   lists, code, links); tool calls and other lines stay plain text.
 - The dashboard's sessions table shows each session's start time and duration instead of
