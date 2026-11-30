@@ -87,6 +87,8 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 
 ### Changed
 
+- A session's agent.log shows what the agent said and its results as markdown (headings,
+  lists, code, links); tool calls and other lines stay plain text.
 - The dashboard's sessions table shows each session's start time and duration instead of
   *since*. The Sessions page's *time* column is *duration*, and every duration reads as 45s,
   12m, 1h5m or 2d4h instead of whole minutes.
