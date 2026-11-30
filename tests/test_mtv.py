@@ -1122,6 +1122,18 @@ class TestTerminal(TestServer):
         log = self.log()
         self.assertEqual([(x['argv'], x['how']) for x in log], [(['mtv', 'terminal', 'open', self.TERM], 'take over')])
 
+    def test_a_proposed_lease_token_is_granted(self):
+        """A tab proposes its token, so a reply it never got can't lock it out of its terminal."""
+        self.start(allow=True, sessions=True)
+        mine, theirs = 'a' * 24, 'b' * 24
+        self.assertEqual(self.lease(lease=mine)[1], {'lease': mine, 'writer': True})
+        self.assertEqual(self.lease(lease=mine)[1]['lease'], mine)          # the reply was lost: same token
+        self.assertEqual(self.lease(lease=theirs)[1]['writer'], False)      # another tab
+        self.assertEqual(self.lease(lease=theirs, take=True)[1]['lease'], theirs)
+        code, r = self.lease(name=op_sessions.TERMX, lease='bad token!')   # not a token: a new one
+        self.assertEqual((code, r['writer']), (200, True))
+        self.assertNotEqual(r['lease'], 'bad token!')
+
     def test_lease_expires(self):
         self.start(allow=True, sessions=True)
         _, a = self.lease()

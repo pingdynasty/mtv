@@ -435,6 +435,7 @@ const LEASES=(()=>{const m={};try{const ss=window.sessionStorage;for(const k of 
 addEventListener('pagehide',()=>{try{for(const k in LEASES)window.sessionStorage.setItem(k,LEASES[k])}catch(e){}});
 addEventListener('pageshow',e=>{if(e.persisted)try{for(const k in LEASES)window.sessionStorage.removeItem(k)}catch(x){}});   /* back from the bfcache */   /* a duplicate made meanwhile gets none */
 const leaseKey=(loop,n)=>'mtv-lease:'+loop+':'+n;
+const leaseToken=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18)))).replace(/\+/g,'-').replace(/\//g,'_');
 function termNew(n){const T={name:n,loop:LOOP,off:0,alive:null,code:null,lease:LEASES[leaseKey(LOOP,n)]||'',writer:false,timer:null,idle:0,q:'',sending:false,closed:false,started:false,
   dec:new TextDecoder(),pend:'',text:'',size:null};
  const b=T.box=document.createElement('div');b.id='termbox';
@@ -488,7 +489,8 @@ const termDone=T=>!termActive(T)&&T.code!=null;  /* done, and its agent exited: 
    session's alive may read false while its agent still runs: only the exit code is proof) */
 async function termLease(T,take){if(T.closed||!T.x)return;if(!TT().enabled||termDone(T)){if(T.writer){T.writer=false;termBar(T)}return}
  if(take&&!confirm(`Take over the terminal of ${T.name}?\n\nThe other tab typing into it becomes read-only.`))return;
- let r;try{r=await api('/api/action/terminal-lease',{name:T.name,lease:T.lease||'',take:!!take})}catch(e){r={}}if(T.closed)return;
+ if(!T.lease){T.lease=leaseToken();LEASES[leaseKey(T.loop,T.name)]=T.lease}   /* known before the reply: a lost reply can't lock this tab out */
+ let r;try{r=await api('/api/action/terminal-lease',{name:T.name,lease:T.lease,take:!!take})}catch(e){r={}}if(T.closed)return;
  const was=T.writer;T.writer=!!r.lease;if(r.lease){T.lease=r.lease;LEASES[leaseKey(T.loop,T.name)]=r.lease}if(take&&!r.lease&&r.error)toast(r.error);
  if(T.writer&&!was){termFit(T);termResize(T,T.x.cols,T.x.rows);T.x.focus()}if(was!==T.writer)termBar(T)}
 async function termRestart(T){if(!confirm(`Restart the agent of ${T.name}?\n\nA new agent starts in the same session; its output continues in this terminal.`))return;

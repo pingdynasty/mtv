@@ -87,6 +87,9 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 
 ### Changed
 
+- A tab proposes its terminal writer lease's token, and keeps it before the reply comes: leaving
+  the page while the request was in flight no longer leaves a lease only the server knew,
+  making the tab read-only ("another tab is typing") for up to 15 s when it came back.
 - The MCP client starts its stderr reader before its stdout reader: a loop's server that exited at
   once could make the stdout reader join a thread not yet started, and the call wait for its
   time-out instead of reporting why the server died.
