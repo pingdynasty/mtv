@@ -9,6 +9,12 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 
 ### Added
 
+- Start-time columns (dashboard sessions and repositories, the Sessions page, cycles *planned*,
+  issues *created*, kept branches) switch between the time and how long ago when you click
+  their header (or press Enter or Space on it), kept per browser. Durations: the dashboard's
+  sessions, the cycles list and each cycle's and session's record show how long it took (a
+  cycle from planned to curated, a session from start to end), with "so far" while open; the
+  "ago" and "so far" figures keep counting between changes.
 - Favicon: the monkey, as an SVG served from /static/favicon.svg.
 - `mtv/client.py`: an MCP stdio client (standard library) for a loop's `10km mcp`, with
   pipelined calls, per-call time-outs, and clear errors for an old 10km, a revision mismatch, a
@@ -81,6 +87,9 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 
 ### Changed
 
+- The dashboard's sessions table shows each session's start time and duration instead of
+  *since*. The Sessions page's *time* column is *duration*, and every duration reads as 45s,
+  12m, 1h5m or 2d4h instead of whole minutes.
 - Dashboard: once a cycle closes, the headline and sidebar name the cycle being planned (the
   Planner's, else the next) instead of "Cycle N is planning" for the closed one; sessions come
   before repositories; other open escalations are a table; an escalation card's title and
