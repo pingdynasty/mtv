@@ -1,9 +1,11 @@
 .PHONY: test smoke conformance parity check build clean
 
-# The unit tests, in parallel processes (tests/run.py; JOBS=1 for one at a time).
+# The unit tests, in parallel worker processes (tests/run.py): JOBS=N workers (default: the
+# CPUs, at least 2; JOBS=1 for one test at a time), TIMEOUT=secs per test (default 300).
 JOBS ?=
+TIMEOUT ?=
 test:
-	python3 tests/run.py $(if $(JOBS),-j $(JOBS))
+	python3 tests/run.py $(if $(JOBS),-j $(JOBS)) $(if $(TIMEOUT),--timeout $(TIMEOUT))
 
 # mtv's MCP client against a server built on the official MCP SDK (test-only,
 # MCP_SDK_PYTHON; no network). The client runs under python3, the server under the SDK's.

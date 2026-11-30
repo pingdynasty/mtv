@@ -282,10 +282,13 @@ or group.
 `make test` is the quick check to run before every commit: all of `tests/test_*.py` (the
 client, the loops, the server and its API against fake `10km mcp` servers, the settings, the
 docs), well under a minute. It needs nothing beyond Python 3.9+ and git: no 10km, no MCP SDK,
-no Playwright. `tests/run.py` runs the tests one at a time in as many worker processes as there
-are CPUs (`make test JOBS=4`, or `JOBS=1` for one at a time in a single process); `python3
-tests/run.py -v TestServer` runs only the tests whose id contains `TestServer`, with a line and
-a time for each.
+no Playwright. `tests/run.py` hands the tests out one at a time to worker processes, as many as
+there are CPUs but at least 2 (`make test JOBS=4`; `JOBS=1` runs one test at a time). It lists
+failures as they happen and ends with a summary: the failures' tracebacks, the slowest tests and
+the counts. A test that runs past 300 s (`make test TIMEOUT=60`) has its worker killed and
+counts as an error, as does one whose worker dies or whose module fails to import; Ctrl-C stops
+the run (exit 130). `python3 tests/run.py -v TestServer` runs only the tests whose id contains
+`TestServer`, with a line and a time for each (and a skipped test's reason).
 
 The GitHub workflow (`.github/workflows/test.yml`) runs on pull requests to main and pushes to
 main, on Python 3.9 and 3.14 (pinned): `make test`, then `make smoke` (Playwright, pinned per

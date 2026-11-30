@@ -54,9 +54,11 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: make test
+        timeout-minutes: 10
       # The browser smoke test: Playwright for the Python under test, its Chromium and the
       # system libraries that needs. SMOKE_REQUIRED: fail, rather than skip, without Playwright.
       - name: Playwright
+        timeout-minutes: 10
         run: |
           python3 -m pip install --only-binary=:all: "playwright==${{ matrix.playwright }}"
           python3 -m playwright install --with-deps chromium

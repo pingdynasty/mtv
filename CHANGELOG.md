@@ -113,8 +113,9 @@ shapes. Needs loops on a 10km that has `10km mcp`.
   Python 3.9 and 3.14, `make test`, then the browser smoke test (`make smoke`, with Playwright
   pinned per Python and its Chromium; `SMOKE_REQUIRED=1` makes a missing Playwright a failure
   rather than a skip), `make parity` against 10km's main and `make conformance` with the MCP SDK.
-- `make test` runs the unit tests in parallel processes (`tests/run.py`, standard library;
-  `JOBS=N`, `JOBS=1` for one process), and the server tests stop their HTTP server without
+- `make test` runs the unit tests in parallel worker processes (`tests/run.py`, standard
+  library; `JOBS=N`, default the CPUs and at least 2; a test past `TIMEOUT`, 300 s, or whose
+  worker dies is an error, and the run ends with a summary), and the server tests stop their HTTP server without
   waiting out its half-second poll: well under a minute instead of about a minute and a half.
 - Every `/api/<loop>/...` route is a tool call of the loop's own `10km mcp`
   (`<root>/central/loop/bin/10km mcp`, or `<tenkm>/bin/10km mcp` with `LOOP_ROOT` when `tenkm`
