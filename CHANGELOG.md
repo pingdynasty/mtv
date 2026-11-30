@@ -81,6 +81,8 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 
 ### Changed
 
+- CI on pull requests to main and pushes to main (no longer on other pull requests) runs
+  `make parity` against 10km's main and `make conformance` with the MCP SDK, after `make test`.
 - Every `/api/<loop>/...` route is a tool call of the loop's own `10km mcp`
   (`<root>/central/loop/bin/10km mcp`, or `<tenkm>/bin/10km mcp` with `LOOP_ROOT` when `tenkm`
   is set), with the limits 0.1 used, so the API and the page are unchanged. The live view's

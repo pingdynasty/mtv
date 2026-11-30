@@ -1,9 +1,13 @@
 name: test
 
+# On pull requests to main and pushes to main: the unit tests, then parity (a real `10km mcp`
+# from 10km's main against the golden files) and conformance (the official MCP SDK).
+
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read
@@ -11,13 +15,40 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04   # last runner image with Python 3.9 builds
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.9", "3.14"]
+    defaults:
+      run:
+        working-directory: mtv
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: mtv
+          persist-credentials: false
+      - uses: actions/checkout@v4   # the sibling ../10km that `make parity` runs
+        with:
+          repository: pingdynasty/10km
+          ref: main
+          path: 10km
+          persist-credentials: false
+      # The MCP SDK, test-only, in its own virtualenv (pre-built wheels only).
+      - uses: actions/setup-python@v5
+        id: sdk
+        with:
+          python-version: "3.14"
+      - name: MCP SDK
+        run: |
+          "${{ steps.sdk.outputs.python-path }}" -m venv "$RUNNER_TEMP/sdk"
+          "$RUNNER_TEMP/sdk/bin/pip" install --only-binary=:all: "mcp==2.3.0"
+      # The Python under test: python3 for mtv and 10km from here on.
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
       - run: make test
+      - run: git -C ../10km log -1 --format='10km main at %H' && make parity
+      - run: make conformance
+        env:
+          MCP_SDK_PYTHON: ${{ runner.temp }}/sdk/bin/python
