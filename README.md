@@ -146,8 +146,9 @@ prefix. For a loop on another host, over ssh:
 {"name": "gamma", "exec": ["ssh", "-T", "-o", "BatchMode=yes", "loophost"], "root": "/home/alice/loops/gamma"}
 ```
 
-`-T` (no terminal) and `BatchMode` (no password prompt) are needed; use a key or an ssh agent. The
-remote `python3` must be 3.9 or later: if the default one is older, add `"PATH=/opt/python3/bin:$PATH"`
+`BatchMode` (never prompt) is needed: use a key or an ssh agent, and connect once by hand so the
+host key is known; `-T` (no terminal) is a safeguard. The remote shell re-parses the command, so
+`root` must be an absolute path without spaces. The remote `python3` must be 3.9 or later: if the default one is older, add `"PATH=/opt/python3/bin:$PATH"`
 as the prefix's last word. The settings page and mtv's startup lines show the prefix.
 
 ## Actions
@@ -303,7 +304,7 @@ the loop's user (uid 1000 in the 10km image) or in its group.
     make test        # unit tests, in parallel processes (standard library only)
     make smoke       # browser smoke test (needs: pip install playwright && playwright install chromium)
     make conformance # mtv's MCP client against a server built on the official MCP SDK (needs MCP_SDK_PYTHON)
-    make parity      # a real `10km mcp` against mtv 0.1's golden files (needs a 10km checkout)
+    make parity      # a real `10km mcp` against the pre-0.1.0 console's golden files (needs a 10km checkout)
 
 `make test` is the quick check to run before every commit: all of `tests/test_*.py` (the
 client, the loops, the server and its API against fake `10km mcp` servers, the settings, the
@@ -334,7 +335,7 @@ it stays optional locally; with `SMOKE_REQUIRED=1`, as in CI, it fails with exit
 under `$MCP_SDK_PYTHON`, the Python of a virtualenv with the official MCP SDK (`mcp` 2.3.0+, MCP
 2026-07-28; test-only, no network). Without it, the target fails with exit 2 and says so.
 
-`make parity` checks that a real `10km mcp` serves what mtv 0.1 showed: `tests/parity.py` builds
+`make parity` checks that a real `10km mcp` serves what the pre-0.1.0 console showed: `tests/parity.py` builds
 each fixture loop, starts `<10km>/bin/10km mcp` on it through `mtv/client.py`, makes one call
 per golden file in `tests/golden/<fixture>/` and compares the output with the file (after
 undoing 10km's stated differences from 0.1 and normalising paths, `alive` and the time). It also
@@ -348,7 +349,7 @@ sibling checkout `../10km`; without one that has `mcp`, the target fails with ex
     scripts/isolated make test
 
 The server tests run against fake `10km mcp` servers (`tests/fake_loop_server.py`) that answer
-from the golden files, mtv 0.1's output on the synthetic loops of `tests/fixtures.py` (imported
+from the golden files, the pre-0.1.0 console's output on the synthetic loops of `tests/fixtures.py` (imported
 history, Kiro credits, malformed usage lines, sessions whose folder is missing, a loop that has
 never run). `tests/op_sessions.py` adds operator sessions in each state (`--sessions`). With
 `--status FILE` a fake server is a 10km 0.2 one, whose status.get answers with a file of
