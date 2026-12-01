@@ -104,6 +104,8 @@ def check_sessions(p, tmp, fails, ro_port):
         page.wait_for_function("document.getElementById('favicon').href.startsWith('data:')", timeout=5000)
         ok('tab: escalations to you in the title and as a dot on the icon',
            page.title().startswith(f'({n}) mtv') and n > 0, page.title())
+        ok('tab: the dot is red for a blocking escalation',
+           '%23e5484d' in page.evaluate("document.getElementById('favicon').href"))
         page.evaluate("localStorage.removeItem('mtv-tmode')")
         page.reload()
         page.wait_for_selector('th.tog', timeout=10000)
