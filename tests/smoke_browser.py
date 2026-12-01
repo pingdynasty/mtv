@@ -254,6 +254,13 @@ def check_terminal(page, browser, port, ok):
     page.goto(url + op_sessions.ESC)
     page.wait_for_selector('#opdone', timeout=10000)
     ok('escalated session: answer the issue or cancel', 'answer the open issue' in page.text_content('#opdone'))
+    # ids and names reach go(), act() and opAct() through data attributes: quotes arrive intact
+    page.evaluate("window.go = (v, a) => { window.WENT = [v, a] }; window.opAct = (k, n) => { window.OPPED = [k, n] }")
+    page.click('.lrow:has-text("Merge conflict")')
+    page.click('#opbtn button:has-text("cancel session")')
+    went = page.evaluate('[window.WENT, window.OPPED]')
+    ok('an issue id with quotes, and a session name, reach the handlers intact',
+       went == [['issue', op_sessions.ESC_ISSUE], ['cancel', op_sessions.ESC]], went)
     page.goto(f'http://127.0.0.1:{port}/#/launch')
     page.click('#lk-term')
     page.fill('#u', 'alice')

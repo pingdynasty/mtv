@@ -48,6 +48,7 @@ FAIL, CANC = 'operator-alice-fail', 'operator-alice-cncl'        # one-shot: exi
 TERM, TERMX = 'operator-alice-term', 'operator-alice-tdie'      # interactive: running, exited 1
 TERMD = 'operator-alice-tfin'                                   # interactive: the agent marked it done, exited 0
 TERMR = 'operator-alice-tdon'                                   # interactive: marked done, its agent still running
+ESC_ISSUE = 'e9-\'q"-0000'                                       # an issue id with quotes: the page must pass it intact
 TERM_LOG = b'fake agent\r\n$ \x1b[1mhello\x1b[0m'                # terminal.log of TERM
 
 STATES = {RUN: 'running', EXIT: 'exited', DONE: 'done', ESC: 'escalated', MERGED: 'merged', GONE: 'closed',
@@ -115,7 +116,7 @@ def state():
                 'worktrees': _worktrees(TERMR, _repo(TERMR, 'loop', ahead=1, diff=[('PLAN.md', 1, 0)])),
                 'terminal': _terminal(b'fake agent\r\n$ msm session done\r\nDone: PLAN.md updated.\r\n$ ')},
     }
-    issues = [{'id': 'e9-0000', 'type': 'escalation', 'title': f'Merge conflict in {ESC}',
+    issues = [{'id': ESC_ISSUE, 'type': 'escalation', 'title': f'Merge conflict in {ESC}',
                'description': f'Session {ESC} conflicts with main in config.env.', 'assigner_session': 'c-cur',
                'assigner_role': 'curator', 'assignee_role': 'operator', 'severity': 'high', 'status': 'open',
                'created_at': '2024-03-01T12:00:00Z', 'answered_at': None, 'resolved_at': None}]

@@ -1005,7 +1005,7 @@ class TestOperatorSessions(TestServer):
         self.assertEqual(self.json('/api/basic/opsession?name=' + op_sessions.DONE)['label'],
                          'done, waiting for the Curator')
         esc = self.json('/api/basic/opsession?name=' + op_sessions.ESC)
-        self.assertEqual([e['id'] for e in esc['escalations']], ['e9-0000'])
+        self.assertEqual([e['id'] for e in esc['escalations']], [op_sessions.ESC_ISSUE])
         self.assertIn({'tool': 'issues.list', 'arguments': {'status': 'open', 'q': op_sessions.ESC, 'offset': 0,
                                                             'limit': 50}}, self.calls('issues.list'))
         merged = self.json('/api/basic/opsession?name=' + op_sessions.MERGED)
