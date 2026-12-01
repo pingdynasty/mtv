@@ -27,7 +27,8 @@ JSON with the golden file.
   smoke test show, must have no object key the real answer lacks (status_keys); keys only the
   real answer has are fields 10km added within format 1: reported as notes, not failures, and
   ignored in the comparison with <fixture>.json (status_like). A 10km without status.get
-  (0.1.0) skips both.
+  (0.1.0) skips both. Its version.tenkm must equal the fresh server's serverInfo.version, or mtv
+  would mark every such loop's server stale.
 
 Exit status: 0 when every file matches and coverage holds; 1 on any difference; 2 when there
 is no 10km with `mcp` to run. Standard library only; needs no mtv/data.py.
@@ -247,13 +248,18 @@ def status_like(got, want):
     return got
 
 
-def check_status(kind, call):
+def check_status(kind, call, server_version=None):
     """status.get on one fixture (the server lists it): (problems, notes), as strings. A
     problem: the answer differs from golden_status/<kind>.json in a field that file has, or
     lacks a key golden_status/rich.json has; a note: a key the real answer has and rich.json
-    lacks (10km adds fields within format 1: add them to rich.json when the page shows them)."""
+    lacks (10km adds fields within format 1: add them to rich.json when the page shows them).
+    server_version: the fresh server's serverInfo.version, which version.tenkm must equal."""
     got = call('status.get', {})
     problems = []
+    tenkm = (got.get('version') or {}).get('tenkm') if isinstance(got, dict) else None
+    if server_version is not None and tenkm != server_version:
+        problems.append(f"version.tenkm is {tenkm!r} but a fresh server's serverInfo.version is "
+                        f"{server_version!r}: mtv would show every 10km 0.2 loop as stale")
     p = os.path.join(GOLDEN_STATUS, kind + '.json')
     if os.path.exists(p):
         with open(p, encoding='utf-8') as f:
@@ -310,7 +316,7 @@ def check_fixture(kind, root, argv, golden, say):
                     break
         if c.alive and 'status.get' in c.tools:
             try:
-                problems, notes = check_status(kind, c.call)
+                problems, notes = check_status(kind, c.call, (c.server_info or {}).get('version'))
             except (client.ClientError, client.ToolError) as e:
                 problems, notes = [str(e)], []
             for note in notes:

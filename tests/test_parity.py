@@ -210,6 +210,13 @@ class TestStatus(unittest.TestCase):
         self.assertEqual(problems, ['golden_status/rich.json has status.dispatcher.overdue, which the real answer lacks',
                                     'golden_status/rich.json has status.sessions.active[].pid, which the real answer lacks'])
 
+    def test_version_equals_server_info(self):
+        got = self.load('basic')
+        self.assertEqual(parity.check_status('fresh', returns(got), '0.2.0'), ([], []))
+        problems, _ = parity.check_status('fresh', returns(got), '0.1.9')
+        self.assertEqual(len(problems), 1)
+        self.assertIn("serverInfo.version is '0.1.9'", problems[0])
+
     def test_keys_skip_empty_lists_and_nulls(self):
         self.assertEqual(parity.status_keys({'a': [{'x': 1}], 'b': {'y': 1}}, {'a': [], 'b': None}), ([], []))
 
