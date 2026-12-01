@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- The tab shows escalations waiting for you: their count in the title, `(2) mtv · alpha`, and a
+  dot on the icon, red when one is blocking, amber otherwise.
+
 ## [0.2.0] - 2026-12-01
 
 Reads 10km 0.2's status report as data and shows each loop's 10km version; still works with

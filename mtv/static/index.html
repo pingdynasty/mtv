@@ -1,5 +1,5 @@
 <!DOCTYPE html><html><head><meta charset="UTF-8"><title>mtv</title>
-<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="icon" id="favicon" href="/static/favicon.svg" type="image/svg+xml">
 <script src="/static/vendor/echarts.min.js"></script>
 <style>
 :root{--page-ink:#ffffff;--page-ink2:#f6f5f1;--page-ink3:#ebe9e3;--page-line:#d9d6ce;--page-bone:#1d2329;--page-dim:#6b7076;--page-lime:#1f4e8c;--page-amber:#b45309;--page-red:#b42318;
@@ -200,11 +200,20 @@ async function load(force){try{if(!LOOPS)await loops();if(!LOOP){$('#main').inne
   if(r.status===503||r.status===500){const d=await r.json().catch(()=>({}));ETAG='';S=null;unavailable(d.error||('HTTP '+r.status));return}
   if(!r.ok)throw new Error('HTTP '+r.status);
   ETAG=r.headers.get('ETag')||'';S=await r.json();GEN++;
-  $('#live').textContent='updated '+hm(new Date())+(S.actions.enabled?' · actions on':' · read-only');$('#lname').textContent=' / '+S.name;document.title='mtv · '+S.name;$('#ver').textContent='mtv '+S.version+' · '+tkv(S.tenkm);
+  $('#live').textContent='updated '+hm(new Date())+(S.actions.enabled?' · actions on':' · read-only');$('#lname').textContent=' / '+S.name;flag();$('#ver').textContent='mtv '+S.version+' · '+tkv(S.tenkm);
   if(force==='init'&&!LS.get('mtv-mb')&&S.counts.cycles>150)MB='day';
   if(force==='init'){const [v,a]=fromHash();view=V[v]?v:'dash';arg=a}tree();if(force||!document.querySelector('#main textarea:focus, #main input:focus, #rng.drag')){const y=scrollY;ANIM=!!force;render();scrollTo(0,y)}}catch(e){if(String(e.message)==='401')return;$('#live').textContent='server unreachable';if(!S)$('#main').innerHTML=`<div class="crumb">mtv</div><h1>Can't reach server.</h1><div class="warn">${esc(String(e&&e.message||e))}</div><p class="dim">mtv retries every few seconds.</p>`}}
 async function act(cmd,body,label){const r=await api('/api/action/'+cmd,body||{});if(r.error){toast(r.error+(r.argv?' — '+r.argv.join(' '):''));return r}toast((r.code===0?'✓ ':'✗ ')+(label||r.argv.join(' ')));setTimeout(()=>load(true),800);return r}
 const curC=()=>S.cycle||{};const openEsc=()=>S.escalations.filter(x=>x.assignee_role==='operator');const otherEsc=()=>S.escalations.filter(x=>x.assignee_role!=='operator');
+// The tab shows escalations waiting for you: a count in the title and a dot on the icon,
+// red for a blocking one, amber otherwise.
+let ICON=null,ICONSET='';
+async function flag(){const e=openEsc(),n=e.length;document.title=(n?`(${n}) `:'')+'mtv · '+S.name;
+ const want=n?(e.some(x=>x.severity==='blocking')?'#e5484d':'#f2a93b'):'';if(want===ICONSET)return;ICONSET=want;
+ const l=$('#favicon');if(!want){l.href='/static/favicon.svg';return}
+ try{if(ICON===null)ICON=await (await fetch('/static/favicon.svg')).text()}catch(_){ICON=null;return}
+ const dot=`<circle cx="50" cy="14" r="13" fill="${want}" stroke="#ffffff" stroke-width="3"/>`;
+ l.href='data:image/svg+xml,'+encodeURIComponent(ICON.replace('</svg>',dot+'</svg>'))}
 function it(label,v,a,led,cls=''){const on=view===v&&String(arg)===String(a)?' on':'';return `<div class="it ${cls}${on}" role="link" tabindex="0" title="${esc(label)}" ${a===null?'':`data-a="${esc(a)}" `}onclick="go('${v}',${a===null?'null':'this.dataset.a'})">${led?`<i class="led ${esc(led)}"></i>`:''}${esc(label)}</div>`}
 function sec(k,t,cnt,body,ac,sel){if(sel&&SELK!==k+':'+arg){open[k]=true;SELK=k+':'+arg}return `<details class="sec" ${open[k]?'open':''} data-k="${k}"><summary><b>${t}</b><span class="cnt ${ac?'a':''}">${esc(cnt)}</span></summary>${body}</details>`}
 function tree(){const c=curC(),L=S.loop,e=openEsc(),N=S.counts;const ss=[...S.sessions].sort((a,b)=>(a.status!=='active')-(b.status!=='active')||(b.started_at>a.started_at?1:-1));

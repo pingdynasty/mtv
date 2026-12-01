@@ -100,6 +100,10 @@ def check_sessions(p, tmp, fails, ro_port):
            else False, repr(heads))
         ok('dashboard: an escalation title opens it', page.locator('.escb .t a[href*="#/issue/"]').count() > 0)
         ok('dashboard: other escalations as a table', page.locator('#oesc tr.r').count() > 0)
+        n = page.evaluate("openEsc().length")
+        page.wait_for_function("document.getElementById('favicon').href.startsWith('data:')", timeout=5000)
+        ok('tab: escalations to you in the title and as a dot on the icon',
+           page.title().startswith(f'({n}) mtv') and n > 0, page.title())
         page.evaluate("localStorage.removeItem('mtv-tmode')")
         page.reload()
         page.wait_for_selector('th.tog', timeout=10000)
