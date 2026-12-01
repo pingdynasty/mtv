@@ -240,7 +240,7 @@ function sessBlock(){return `${(()=>{get('tl:all','/api/timeline');const lo=Math
 const LOADING='<div class="dim" style="padding:24px 0">Loading…</div>';
 function get(key,url){key=LOOP+'|'+key;VK.push(key);return need(key,url)}
 const fsm=(st,cur)=>{const k=st.indexOf(cur);return `<div class="fsm">${st.map((s,j)=>`<span class="${j===k?'now':j<k?'past':''}">${s}</span>`).join('')}</div>`};
-const kv=o=>`<div class="kv">${Object.entries(o).map(([k,v])=>`<span>${k}</span><span>${v??'—'}</span>`).join('')}</div>`;
+const kv=o=>`<div class="kv">${Object.entries(o).map(([k,v])=>`<span>${k}</span><span>${v==null||v===''?'—':v}</span>`).join('')}</div>`;
 /* A session's usage over all its runs: each figure summed over the runs that report it, and
    left out (null) when none does, as dollars and credits are (no cost when neither is reported). */
 function runSums(us){const sum=f=>us.some(x=>x[f]!=null)?us.reduce((a,x)=>a+(x[f]||0),0):null;
