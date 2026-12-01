@@ -90,7 +90,7 @@ jobs:
         # tag's); mtv's server works on a fake loop; no git directory or credentials in the
         # image (tests/image_smoke.py, from this checkout, mounted read-only).
         run: |
-          want=$(PYTHONPATH=. python3 -c 'import mtv; print(mtv.__version__)')
+          want=$(PYTHONPATH=. python3 -B -c 'import mtv; print(mtv.__version__)')  # -B: no __pycache__ in the build context
           got=$(docker run --rm mtv:smoke --version)
           [ "$got" = "mtv $want" ] || { echo "smoke: mtv --version said '$got', want 'mtv $want'" >&2; exit 1; }
           echo "$got"

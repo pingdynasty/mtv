@@ -328,7 +328,9 @@ class TestWorkflow(unittest.TestCase):
 
     def test_the_smoke_test(self):
         script = step(job(workflow(), 'image'), '- name: Smoke test')
-        self.assertIn("want=$(PYTHONPATH=. python3 -c 'import mtv; print(mtv.__version__)')", script)
+        # -B, and .dockerignore: no bytecode from the host's import in the pushed build's context
+        self.assertIn("want=$(PYTHONPATH=. python3 -B -c 'import mtv; print(mtv.__version__)')", script)
+        self.assertIn('**/__pycache__', read(os.path.join(REPO, '.dockerignore')).split())
         self.assertIn('got=$(docker run --rm mtv:smoke --version)', script)
         self.assertIn('[ "$got" = "mtv $want" ]', script)
         self.assertIn('-v "$PWD/tests:/opt/mtv-tests:ro" --entrypoint python3 mtv:smoke', script)

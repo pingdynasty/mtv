@@ -1,0 +1,3 @@
+# Not in the image: bytecode a step may have written into the build context.
+**/__pycache__
+**/*.pyc
