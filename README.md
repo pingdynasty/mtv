@@ -8,15 +8,16 @@ mtv is an MCP client of every loop it watches: each loop's own `10km mcp` serves
 operator actions (MCP revision 2026-07-28, over stdio), and mtv reads no loop files itself. It
 needs loops on a 10km that has `10km mcp`; an older loop is shown as needing a 10km update.
 Python 3.9+, standard library only. The page bundles its chart library
-(Apache ECharts) and works offline. Demo: [tenkm.org](https://tenkm.org/). The design of 0.2 is
-in [docs/spec-10km-mcp.md](docs/spec-10km-mcp.md).
+(Apache ECharts) and works offline. Demo: [tenkm.org](https://tenkm.org/). The design of mtv
+as an MCP client is in [docs/spec-10km-mcp.md](docs/spec-10km-mcp.md).
 
 ## Install
 
     pip install git+https://github.com/pingdynasty/mtv     # or: python3 -m pip install .
     mtv --help
 
-Or run it from a checkout without installing: `python3 -m mtv`.
+Or run it from a checkout without installing: `python3 -m mtv`, or from the image:
+`docker run ghcr.io/pingdynasty/mtv:latest --help` (see [Where to run it](#where-to-run-it)).
 
 ## Run it
 
@@ -36,10 +37,10 @@ At startup mtv starts each loop's `10km mcp` and prints one line per loop (its r
 prefix if any, or why it is unavailable), then the address and whether actions and sessions
 are on.
 
-### What changed from 0.1
+### What changed from the console before 0.1.0
 
-- mtv 0.1 read each loop's database and files itself (`mtv/data.py`) and ran its `msm` and
-  `10km` commands, sourcing `host.env`. 0.2 does neither: every page request and every action
+- Before 0.1.0, mtv read each loop's database and files itself (`mtv/data.py`) and ran its `msm`
+  and `10km` commands, sourcing `host.env`. Now it does neither: every page request and every action
   is a tool call of the loop's own `10km mcp`, so a loop needs a 10km that has it. The page
   and its JSON API are unchanged.
 - Loops in containers are reached through an `exec` prefix (`docker exec -i ...`) instead of a
@@ -95,7 +96,7 @@ Flags with no setting: `--config PATH`, `--no-token` (see [Security](#security))
 For each loop, mtv runs the loop's own MCP server, `<root>/central/loop/bin/10km mcp`
 (`<tenkm>/bin/10km mcp` with `LOOP_ROOT=<root>` when `tenkm` is set), with `--read-only` when
 actions are off or `read_only` is set, and keeps one running per loop. 10km reads the loop's
-`host.env` and `config.env` itself; mtv sources nothing. The server runs with mtv's environment,
+settings itself; mtv sources nothing. The server runs with mtv's environment,
 less `LOOP_ROOT`, `MSM_DB`, `LOOP_SESSION`, `USAGE_LOG`, `MSM_LOG` and mtv's token variable, so
 it acts as the operator. Each page request is a tool call (`loop.live`, `cycles.list`, ...),
 and the live view is refreshed when `loop.changes` says the loop changed.
@@ -120,9 +121,9 @@ from before `mcp`) is shown as needing a 10km update, with the commands that mer
 `origin/main` into the loop's `central/loop`; a server that speaks another MCP revision is shown
 with both revisions, and one that lacks a tool the page needs as needing a 10km update.
 
-### Container loops
+### Container and remote loops
 
-A loop in a container is reached through an `exec` prefix, a non-empty list of strings, instead
+A loop in a container, or on another host, is reached through an `exec` prefix, a non-empty list of strings, instead
 of a bind mount:
 
 ```json
@@ -139,7 +140,16 @@ session variables above (`docker exec` passes none of it into the container). Re
 a 10km update" work as for a local loop; that message gives the merge commands through the exec
 prefix, and, since a failing exec command (say, a stopped container) also exits before answering,
 the exec command's last error. Any command that runs its arguments with stdio attached works as a
-prefix, such as `["ssh", "loophost"]`. The settings page and mtv's startup lines show the prefix.
+prefix. For a loop on another host, over ssh:
+
+```json
+{"name": "gamma", "exec": ["ssh", "-T", "-o", "BatchMode=yes", "loophost"], "root": "/home/alice/loops/gamma"}
+```
+
+`BatchMode` (never prompt) is needed: use a key or an ssh agent, and connect once by hand so the
+host key is known; `-T` (no terminal) is a safeguard. The remote shell re-parses the command, so
+`root` must be an absolute path without spaces. The remote `python3` must be 3.9 or later: if the default one is older, add `"PATH=/opt/python3/bin:$PATH"`
+as the prefix's last word. The settings page and mtv's startup lines show the prefix.
 
 ## Actions
 
@@ -278,21 +288,23 @@ Because mtv runs the loop's own code, it belongs in the loop's sandbox:
 - **Inside the loop's container** (`docker exec -d myloop mtv /home/monkey/loop --host 0.0.0.0`,
   with the port published to `127.0.0.1`): the same, plus the container's limits.
 - **On the host, for a container loop:** give the loop an `exec` prefix
-  (`["docker", "exec", "-i", "myloop"]`, see [Container loops](#container-loops)), so its
+  (`["docker", "exec", "-i", "myloop"]`, see [Container and remote loops](#container-and-remote-loops)), so its
   `10km mcp` runs in the container, with no bind mount. mtv's user then needs access to the
   docker daemon, which is root-equivalent on the host.
+- **On another machine, for a remote loop:** an `ssh` prefix runs its `10km mcp` on the loop's
+  host as the ssh user; nothing is installed or opened there beyond ssh.
 - **A separate sidecar container** is a different sandbox from the loop's. Keep it read-only.
 
-SQLite in WAL mode needs write access to `.10km/` even for reading (for its `-shm` file), so run
-mtv, whose user runs a local loop's `10km mcp`, as the loop's user (uid 1000 in the 10km image)
-or group.
+SQLite in WAL mode needs write access to `.10km/` even for reading (for its `-shm` file), so the
+user that runs a loop's `10km mcp` (mtv's user, the ssh user, or the `docker exec` user) must be
+the loop's user (uid 1000 in the 10km image) or in its group.
 
 ## Development
 
     make test        # unit tests, in parallel processes (standard library only)
     make smoke       # browser smoke test (needs: pip install playwright && playwright install chromium)
     make conformance # mtv's MCP client against a server built on the official MCP SDK (needs MCP_SDK_PYTHON)
-    make parity      # a real `10km mcp` against mtv 0.1's golden files (needs a 10km checkout)
+    make parity      # a real `10km mcp` against the pre-0.1.0 console's golden files (needs a 10km checkout)
 
 `make test` is the quick check to run before every commit: all of `tests/test_*.py` (the
 client, the loops, the server and its API against fake `10km mcp` servers, the settings, the
@@ -323,7 +335,7 @@ it stays optional locally; with `SMOKE_REQUIRED=1`, as in CI, it fails with exit
 under `$MCP_SDK_PYTHON`, the Python of a virtualenv with the official MCP SDK (`mcp` 2.3.0+, MCP
 2026-07-28; test-only, no network). Without it, the target fails with exit 2 and says so.
 
-`make parity` checks that a real `10km mcp` serves what mtv 0.1 showed: `tests/parity.py` builds
+`make parity` checks that a real `10km mcp` serves what the pre-0.1.0 console showed: `tests/parity.py` builds
 each fixture loop, starts `<10km>/bin/10km mcp` on it through `mtv/client.py`, makes one call
 per golden file in `tests/golden/<fixture>/` and compares the output with the file (after
 undoing 10km's stated differences from 0.1 and normalising paths, `alive` and the time). It also
@@ -337,7 +349,7 @@ sibling checkout `../10km`; without one that has `mcp`, the target fails with ex
     scripts/isolated make test
 
 The server tests run against fake `10km mcp` servers (`tests/fake_loop_server.py`) that answer
-from the golden files, mtv 0.1's output on the synthetic loops of `tests/fixtures.py` (imported
+from the golden files, the pre-0.1.0 console's output on the synthetic loops of `tests/fixtures.py` (imported
 history, Kiro credits, malformed usage lines, sessions whose folder is missing, a loop that has
 never run). `tests/op_sessions.py` adds operator sessions in each state (`--sessions`). With
 `--status FILE` a fake server is a 10km 0.2 one, whose status.get answers with a file of

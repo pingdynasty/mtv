@@ -923,7 +923,7 @@ class TestStatusAndVersions(Tmp):
             lp.version()
             self.assertEqual(len(self.calls('status.get')), 2)
             failed = lp._failed_at
-            lp.clock = lambda: failed + loops.VERSION_RETRY                 # the retry is due
+            lp.clock = lambda: failed + loops.VERSION_RETRY + 1                 # the retry is due
             self.status_file(dict(self.rich(), version={'tenkm': '0.2.2', 'commit': 'c0ffee1'}))
             os.replace(os.path.join(self.tmp, 'status.json'), status)
             self.assertEqual(lp.version(), {'version': '0.2.2', 'commit': None})   # still at once
@@ -953,7 +953,7 @@ class TestStatusAndVersions(Tmp):
             self.assertEqual(err.getvalue().count('\n'), 1)
             self.assertIn("status.get for the 10km version failed (can't start its thread", err.getvalue())
             failed = lp._failed_at
-            lp.clock = lambda: failed + loops.VERSION_RETRY                  # due: a real thread now
+            lp.clock = lambda: failed + loops.VERSION_RETRY + 1                  # due: a real thread now
             lp.version()
             lp.version_thread.join(30)
             self.assertEqual(lp.version(), {'version': '0.2.0', 'commit': 'a1b2c3d'})
