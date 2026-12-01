@@ -868,21 +868,28 @@ class TestStatusAndVersions(Tmp):
         self.assertIsNone(self.app.loops['old'].version_thread)              # no status.get: never asked
 
     def test_a_slow_status_get_holds_nothing_up(self):
-        """status.get runs in the background: /api/loops and /live answer with serverInfo's
-        version at once, and the next /live after it answers has the commit (a new ETag)."""
+        """status.get runs in the background: while it is held back (the fake's --status-gate),
+        /api/loops and /live answer with serverInfo's version; once it answers, the next /live
+        has the commit (a new ETag)."""
+        gate = os.path.join(self.tmp, 'gate')
+        os.mkfifo(gate)
+        fd = os.open(gate, os.O_RDWR)          # held open: the fake's read waits for our line
+        self.addCleanup(os.close, fd)
         self.loops = [Loop('new', 'new', self.loop_root('new', 'basic', '--status', os.path.join(self.STATUS, 'rich.json'),
-                                                        '--server-version', '0.2.0', '--status-delay', '5'))]
+                                                        '--server-version', '0.2.0', '--status-gate', gate))]
         self.app = App({'state_dir': os.path.join(self.tmp, 'state')}, self.loops)
         self.httpd = serve(self.app, '127.0.0.1', 0)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True).start()
         self.assertEqual(self.json('/api/new/live')['loop']['current_cycle'], 3)   # starts the server
-        t0 = time.monotonic()
         self.assertEqual(self.json('/api/loops')['loops'][0]['tenkm'], {'version': '0.2.0', 'commit': None})
         code, h, body = self.req('/api/new/live')
-        self.assertLess(time.monotonic() - t0, 2.5)                          # not the 5 s of status.get
-        self.assertEqual(json.loads(body)['tenkm']['commit'], None)
-        self.settle()
+        self.assertEqual((code, json.loads(body)['tenkm']), (200, {'version': '0.2.0', 'commit': None}))
+        thread = self.app.loops['new'].version_thread
+        self.assertTrue(thread.is_alive())                                   # status.get still held back
+        os.write(fd, b'go\n')                                               # let it answer
+        thread.join(30)
+        self.assertFalse(thread.is_alive())
         code, h2, body = self.req('/api/new/live', headers={'If-None-Match': h['ETag']})
         self.assertEqual(code, 200)                                          # changed: the commit
         self.assertEqual(json.loads(body)['tenkm'], {'version': '0.2.0', 'commit': 'a1b2c3d'})
