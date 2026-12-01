@@ -351,6 +351,51 @@ Layout:
     mtv/server.py    HTTP server: page, JSON API per loop (routes as tool calls), auth
     mtv/cli.py       command line
     mtv/static/      the page and its bundled libraries
+    scripts/         isolated (tests cut off from a live loop); check-release, newest-release and
+                     still-newest (releases and the image's tags, README "Releases")
+
+## Releases
+
+mtv's version is `__version__` in `mtv/__init__.py`, `X.Y.Z` in [semantic
+versioning](https://semver.org/): a new major for changes users or scripts must adapt to
+(settings, the JSON API, the loops' 10km it needs), a minor for new features, a patch for
+fixes. Between releases it is the next release's version, and `CHANGELOG.md` collects the
+changes under `## [Unreleased] (X.Y.Z)`. The page shows it in the sidebar and on the settings
+page; `mtv --version` prints it.
+
+To release `X.Y.Z`:
+
+1. On a branch, set `__version__ = 'X.Y.Z'` (if it isn't already), and in `CHANGELOG.md`
+   rename `## [Unreleased] (X.Y.Z)` to `## [X.Y.Z] - YYYY-MM-DD`, checking it lists what
+   changed. Run `scripts/check-release vX.Y.Z`, then merge the branch into `main` once CI
+   passes.
+2. Tag that commit on `main` and push the tag:
+   `git tag -a vX.Y.Z -m "mtv X.Y.Z" && git push origin vX.Y.Z`.
+3. The image workflow (`.github/workflows/image.yml`) runs `scripts/check-release vX.Y.Z` and
+   checks the tagged commit is on `main`: unless the tag is `vX.Y.Z`, `__version__` is
+   `X.Y.Z`, `CHANGELOG.md` has `## [X.Y.Z]` and the commit is on `main`, it fails and
+   publishes nothing. Then it runs the test workflow, builds the image, smoke-tests it
+   (`mtv --version` must be `mtv X.Y.Z`; `tests/image_smoke.py`, mounted into the image, starts
+   mtv's server on a fake 10km 0.2 loop and checks the page, its bundled files, the API and
+   that the image holds no git directory or credentials) and pushes that tested build (from
+   its cache), for linux/amd64 and linux/arm64, as `ghcr.io/<owner>/mtv:X.Y.Z` and
+   `:sha-<commit>`, and `:latest` if it is the newest release (`scripts/newest-release`: the
+   highest `vX.Y.Z` tag on `main` that passes `check-release`, so a stray tag is skipped),
+   checked against the remote right before pushing (`scripts/still-newest`, on a copy of the
+   git directory): a patch to an older release, a manual run on an older tag, or a release
+   tagged meanwhile doesn't move `latest` back.
+4. Start the next version: on `main`, set `__version__` to the next version and add an empty
+   `## [Unreleased] (X.Y.Z)` section to `CHANGELOG.md`.
+
+Builds of `main` (each push, a manual run, and a weekly run that rebuilds without the cache,
+for newer Debian and Python packages) publish `:main` and `:sha-<commit>`, never `:latest`.
+Releases aren't rebuilt: a release's image keeps the packages it was built with until the
+next release. Every checkout in the workflows is made with `persist-credentials: false`, so no
+token is left in `.git/config`; the image copies only `mtv/` in any case. A tag that fails the
+checks publishes nothing: delete it (`git push origin :vX.Y.Z`, `git tag -d vX.Y.Z`), fix
+`main`, and tag again. `tests/test_release.py` (in `make test`) tests the scripts, the
+workflow steps that run them, and the image smoke test on a copy of mtv laid out as in the
+image. To check an image: `docker run --rm ghcr.io/<owner>/mtv:X.Y.Z --version`.
 
 ## Roadmap
 

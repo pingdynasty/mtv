@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Usage: scripts/check-release <tag> [root]
+
+Checks that a release tag agrees with the code: the tag is vX.Y.Z, mtv/__init__.py's
+__version__ is X.Y.Z, and CHANGELOG.md has a section `## [X.Y.Z]` (Keep a Changelog:
+`## [X.Y.Z] - YYYY-MM-DD`). root: the checkout to check (default: this one). Exit 0 if
+they agree, else 1 with the reason on stderr. The image workflow runs it on every v* tag,
+before publishing (README, "Releases"). Standard library only.
+"""
+import os
+import re
+import sys
+
+USAGE = "usage: scripts/check-release <tag> [root]"
+TAG = re.compile(r"v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))")  # semver: no leading zeros
+VERSION = re.compile(r"""(?m)^__version__ = (['"])([^'"]*)\1""")
+
+
+def fail(message):
+    print(f"check-release: {message}", file=sys.stderr)
+    return 1
+
+
+def problem(tag, read):
+    """Why `tag` isn't a release of the code `read` reads (read(path) -> text, or OSError),
+    or None. scripts/newest-release calls it with a reader of the tag's files."""
+    m = TAG.fullmatch(tag)
+    if not m:
+        return (f"{tag} is not a release tag: release tags are vX.Y.Z, numbers "
+                "without leading zeros")
+    want = m.group(1)
+    try:
+        found = VERSION.search(read("mtv/__init__.py"))
+    except OSError as e:
+        return f"can't read mtv/__init__.py: {e}"
+    if not found:
+        return "no __version__ in mtv/__init__.py"
+    if found.group(2) != want:
+        return (f"tag {tag} but __version__ is {found.group(2)}: bump __version__ "
+                f"to {want} and tag that commit")
+    try:
+        changelog = read("CHANGELOG.md")
+    except OSError as e:
+        return f"can't read CHANGELOG.md: {e}"
+    if not re.search(rf"(?m)^## \[{re.escape(want)}\]", changelog):
+        return f"CHANGELOG.md has no section `## [{want}] - <date>` for {tag}"
+    return None
+
+
+def main(argv):
+    if not 1 <= len(argv) <= 2:
+        print(USAGE, file=sys.stderr)
+        return 2
+    tag = argv[0]
+    root = argv[1] if len(argv) == 2 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def read(path):
+        with open(os.path.join(root, path), encoding="utf-8") as f:
+            return f.read()
+
+    why = problem(tag, read)
+    if why:
+        return fail(why)
+    print(f"check-release: {tag} matches __version__ {TAG.fullmatch(tag).group(1)} and CHANGELOG.md")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

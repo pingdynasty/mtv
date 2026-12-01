@@ -1,0 +1,118 @@
+name: image
+
+# Publishes ghcr.io/<owner>/mtv (README, "Releases").
+#
+# Tags: a release tag vX.Y.Z publishes `X.Y.Z` and `sha-<commit>`, and `latest` if it is
+# the newest release (scripts/newest-release), once scripts/check-release has found the
+# tag, __version__ and CHANGELOG.md agree and the tagged commit is on main. Each build of
+# main (pushes, the weekly rebuild, a manual run) publishes `main` and `sha-<commit>`,
+# never `latest`. Before pushing, the image is smoke-tested (tests/image_smoke.py: its
+# version, mtv's server on a fake loop, no git directory or credentials in it); what is
+# pushed is built from the smoke-tested build's cache: the image that passed. Releases
+# aren't rebuilt weekly: the weekly run rebuilds main only, on newer base packages.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  schedule:
+    - cron: "23 4 * * 1"  # weekly: main on newer Debian and Python packages
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/mtv
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # origin/main, for the check below
+          persist-credentials: false
+      - name: Check the tag against __version__ and CHANGELOG.md
+        if: github.ref_type == 'tag'
+        run: python3 scripts/check-release "$GITHUB_REF_NAME"
+      - name: Check the tagged commit is on main
+        if: github.ref_type == 'tag'
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "check-release: $GITHUB_REF_NAME ($GITHUB_SHA) is not on main" >&2; exit 1; }
+
+  test:
+    needs: release
+    uses: ./.github/workflows/test.yml
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags and main, for scripts/still-newest
+          persist-credentials: false  # no token in .git/config
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build for the smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: mtv:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          no-cache: ${{ github.event_name == 'schedule' }}  # the weekly run: newer packages
+          pull: true
+      - name: Smoke test
+        # `mtv --version` is this checkout's __version__ (on a tag, check-release made it the
+        # tag's); mtv's server works on a fake loop; no git directory or credentials in the
+        # image (tests/image_smoke.py, from this checkout, mounted read-only).
+        run: |
+          want=$(PYTHONPATH=. python3 -c 'import mtv; print(mtv.__version__)')
+          got=$(docker run --rm mtv:smoke --version)
+          [ "$got" = "mtv $want" ] || { echo "smoke: mtv --version said '$got', want 'mtv $want'" >&2; exit 1; }
+          echo "$got"
+          docker run --rm -v "$PWD/tests:/opt/mtv-tests:ro" --entrypoint python3 mtv:smoke \
+            /opt/mtv-tests/image_smoke.py --version "$want" --home /opt/mtv
+      - name: Is this the newest release?
+        id: newest
+        # `latest` only for the newest release, checked against the remote right before
+        # pushing (on a copy of the git directory): a patch to an older release, a manual run
+        # on an older tag, or a newer release tagged while this ran, must not move it back.
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then scripts/still-newest "$GITHUB_REF_NAME"
+          else echo latest=false >> "$GITHUB_OUTPUT"; fi
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=main,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}
+            type=sha
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        # From the smoke build's cache: the image that passed the smoke test.
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha

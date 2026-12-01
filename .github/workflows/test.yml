@@ -1,14 +1,16 @@
 name: test
 
-# On pull requests to main and pushes to main, on each pinned Python: the unit tests (`make
-# test`), the browser smoke test (`make smoke`, Playwright and its Chromium), then parity (a real
-# `10km mcp` from 10km's main against the golden files) and conformance (the official MCP SDK).
+# On pull requests to main and pushes to main, and before the image workflow builds
+# (image.yml), on each pinned Python: the unit tests (`make test`), the browser smoke test
+# (`make smoke`, Playwright and its Chromium), then parity (a real `10km mcp` from 10km's main
+# against the golden files) and conformance (the official MCP SDK).
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:   # the image workflow runs it before building (image.yml)
 
 permissions:
   contents: read
