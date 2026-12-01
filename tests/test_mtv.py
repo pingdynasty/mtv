@@ -917,9 +917,17 @@ class TestStatusAndVersions(Tmp):
             self.assertEqual(lp.version(), {'version': '0.2.2', 'commit': None})
             lp.version_thread.join(30)
             self.assertEqual(lp.version(), {'version': '0.2.2', 'commit': None})
-            self.assertEqual(len([c for c in self.calls('status.get')]), 2)   # one each; no retry
+            self.assertEqual(len(self.calls('status.get')), 2)              # one each; no retry yet
             lp.version()
             self.assertEqual(len(self.calls('status.get')), 2)
+            failed = lp._failed_at
+            lp.clock = lambda: failed + loops.VERSION_RETRY                 # the retry is due
+            self.status_file(dict(self.rich(), version={'tenkm': '0.2.2', 'commit': 'c0ffee1'}))
+            os.replace(os.path.join(self.tmp, 'status.json'), status)
+            self.assertEqual(lp.version(), {'version': '0.2.2', 'commit': None})   # still at once
+            lp.version_thread.join(30)
+            self.assertEqual(len(self.calls('status.get')), 3)
+            self.assertEqual(lp.version(), {'version': '0.2.2', 'commit': 'c0ffee1'})
         finally:
             lp.close()
         self.assertIsNone(Loop('none', 'none', os.path.join(self.tmp, 'none')).version())   # no server
