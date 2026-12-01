@@ -4,7 +4,8 @@
     GET  /static/...                bundled assets (ECharts, xterm.js and its fit addon)
     GET  /api/loops                 watched loops and their state in one line each
     GET  /api/<loop>/live           small live state, with an ETag (304 when unchanged)
-    GET  /api/<loop>/{cycles,issues,cycle,task,issue,audit,audits,session,metrics,timeline,docs,log,status}
+    GET  /api/<loop>/{cycles,issues,cycle,task,issue,audit,audits,session,metrics,timeline,docs,log}
+    GET  /api/<loop>/status         status.get's object as `status` (10km 0.2), else status.report's text
     GET  /api/<loop>/worktrees?name=<session>    sessions.worktrees, with explicit limits (M84)
     GET  /api/<loop>/opsession?name=<session>    an operator session's page: state and worktrees
     GET  /api/<loop>/opsessions                  the dashboard's panel of operator sessions
@@ -41,7 +42,7 @@ from urllib.parse import urlparse, parse_qs
 from . import __version__
 from .actions import Actions, build
 from .client import ToolError
-from .loops import TERMINAL_TOOLS, LoopUnavailable
+from .loops import STATUS_TOOL, TERMINAL_TOOLS, LoopUnavailable
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
@@ -62,6 +63,7 @@ TERM_POLL = 65536          # sessions.terminal_read's max_bytes for the page's p
 TERM_REPLAY = 1 << 20      # opening the page replays the last 1 MB of terminal.log (spec §4 task B)
 TERM_CHUNK = 256 * 1024    # ... in chunks of this size
 LEASE_TOKEN = re.compile(r'[A-Za-z0-9_-]{16,64}')   # a tab's proposed lease token
+STATUS_FORMATS = (1,)       # the `10km status --json` formats the page reads (10km's docs/usage.md)
 LEASE_TTL = 15.0           # seconds a terminal's writer lease lasts unless renewed
 XTERM = ('xterm.js', 'xterm.css')    # in static/vendor/, with XTERM-LICENSE and XTERM-NOTICE (README)
 FIT = 'addon-fit.js'                 # xterm.js's fit addon, in static/vendor/ with ADDON-FIT-LICENSE
@@ -219,17 +221,20 @@ class App:
             c = self._live.get(loop.id)
         ch = loop.call('loop.changes', {'since': c['token']} if c else {})
         actions = self.actions_state(loop)
-        if c and not ch.get('changed') and c['actions'] == actions:
+        tenkm = loop.version()
+        if c and not ch.get('changed') and c['actions'] == actions and c['tenkm'] == tenkm:
             return c['body'], c['etag']
         d = loop.call('loop.live')
         d['actions'] = actions
         d['loops'] = [{'id': i, 'name': self.loops[i].name} for i in self.order]
-        d['version'] = __version__
+        d['version'] = __version__                                 # mtv's
+        d['tenkm'] = tenkm                                         # the loop's 10km: {version, commit} or null
         d['exec'] = loop.exec_prefix                               # a container loop's prefix
         body = json.dumps(d, default=str, separators=(',', ':')).encode()
         etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
         with self._lock:
-            self._live[loop.id] = {'token': ch.get('token'), 'actions': actions, 'body': body, 'etag': etag}
+            self._live[loop.id] = {'token': ch.get('token'), 'actions': actions, 'tenkm': tenkm,
+                                   'body': body, 'etag': etag}
         return body, etag
 
     def forget(self, loop):
@@ -249,6 +254,7 @@ class App:
                                        if x.get('assignee_role') == 'operator' and x.get('status') == 'open')
                 v, ok, missing = l.call('loop.schema')
                 e['schema'] = {'version': v, 'supported': ok, 'missing': missing}
+                e['tenkm'] = l.version()
             except (LoopUnavailable, ToolError) as ex:
                 e['error'] = str(ex)
             out.append(e)
@@ -321,8 +327,8 @@ class App:
             if not SESSION_NAME.fullmatch(name):
                 return {'exists': False, 'events': []}
             return self.get(loop, 'sessions.log', {'name': name, 'tail_bytes': LOG_TAIL})
-        if path == 'status':                                         # M56
-            return self.actions.run(loop, build('status', {}))
+        if path == 'status':                                         # M114, else M56
+            return self.status(loop)
         if path == 'worktrees':                                      # M84
             name = a.get('name') or ''
             if not SESSION_NAME.fullmatch(name):
@@ -347,6 +353,28 @@ class App:
         if path == 'opsessions':
             return self.op_sessions(loop)
         raise NotFound('not found')
+
+    def status(self, loop):
+        """The status view's report: from status.get (10km 0.2, M114) as `status`, the object
+        `10km status --json` prints, when the loop's server lists it and its `format` is one
+        mtv reads (STATUS_FORMATS); else status.report's text (M56) as `out`, mtv 0.1's
+        {code, out, err, argv}, with `note` saying why when status.get was there."""
+        note = None
+        if loop.has_tool(STATUS_TOOL):
+            argv = ['10km', 'status', '--json']
+            try:
+                data = loop.status()
+            except ToolError as e:
+                return {'code': None, 'status': None, 'out': '', 'err': str(e), 'argv': argv}
+            if isinstance(data, dict) and data.get('format') in STATUS_FORMATS:
+                return {'code': 0, 'status': data, 'out': '', 'err': '', 'argv': argv}
+            fmt = data.get('format') if isinstance(data, dict) else None
+            note = (f"This loop's 10km gives its status as format {fmt}, which this mtv doesn't read: "
+                    'showing the text report. Update mtv to see it as a page.')
+        r = self.actions.run(loop, build('status', {}))
+        if note:
+            r['note'] = note
+        return r
 
     # ---------------------------------------------------------------- terminals (spec §4 task B)
     def terminal_replay(self, loop, name):
@@ -458,7 +486,8 @@ class App:
                'alive': alive,
                'status': s.get('status') if s else 'cancelled' if cancelled else 'removed',
                'closed': bool(s.get('closed')) if s else True,
-               'started_at': s.get('started_at') if s else None, 'commits': got.get('commits') or [],
+               'started_at': s.get('started_at') if s else None, 'ended_at': s.get('ended_at') if s else None,
+               'commits': got.get('commits') or [],
                'cancelled': cancelled, 'cancelled_at': got.get('cancelled_at') if cancelled else None,
                'branches': (got.get('branches') or []) if cancelled else [],
                'escalations': esc, 'worktrees': None, 'worktrees_error': None}
@@ -472,8 +501,8 @@ class App:
 
     def op_sessions(self, loop):
         """The dashboard's panel: each operator session still in loop.db (active, or done and
-        waiting for the Curator) with its user, kind, age, state, commits ahead and
-        uncommitted files, summed over its repos."""
+        waiting for the Curator) with its user, kind, status, start and end (for its duration),
+        state, commits ahead and uncommitted files, summed over its repos."""
         rows = []
         for s in loop.call('loop.live').get('sessions') or []:
             if s.get('role') != 'operator' or s.get('status') not in ('active', 'done'):
@@ -483,7 +512,8 @@ class App:
             except NotFound:
                 continue
             w = (d['worktrees'] or {}).get('repos')
-            rows.append({k: d[k] for k in ('name', 'user', 'kind', 'state', 'label', 'exit_code', 'started_at')}
+            rows.append({k: d[k] for k in ('name', 'user', 'kind', 'state', 'label', 'exit_code', 'status',
+                                                 'started_at', 'ended_at')}
                         | {'ahead': sum(r.get('ahead') or 0 for r in w) if w is not None else None,
                            'uncommitted': sum(r.get('files_total') or 0 for r in w) if w is not None else None,
                            'worktrees_error': d['worktrees_error']})

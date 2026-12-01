@@ -100,6 +100,20 @@ less `LOOP_ROOT`, `MSM_DB`, `LOOP_SESSION`, `USAGE_LOG`, `MSM_LOG` and mtv's tok
 it acts as the operator. Each page request is a tool call (`loop.live`, `cycles.list`, ...),
 and the live view is refreshed when `loop.changes` says the loop changed.
 
+mtv works with loops on 10km 0.1.0 and later, and finds out what a loop's server offers from
+its tools/list. With 10km 0.2's `status.get` (`10km status --json`'s report as data), the status
+view is built from it (loop, dispatcher, budget, the current cycle and its tasks, active
+sessions and those waiting to be curated with their start and duration, your escalations and
+answered issues, the first four of each and how many more by severity, counts, repositories),
+and its `version` gives the loop's 10km and commit; on a 10km 0.1.0 loop, the status view is
+`status.report`'s text and the version is what the server reports in serverInfo (a 10km 0.1.0
+has no release number of its own there). mtv shows the serverInfo version at once and the
+commit once status.get has answered (one background call per server start, tried again 300 s
+after a failure, or the status view);
+if the two versions differ, the loop's 10km was upgraded after its server started, and the page
+says to restart mtv to reconnect. The sidebar shows mtv's version and the loop's 10km; the settings page shows both, and
+each loop's 10km in the list of loops.
+
 If the server exits, mtv restarts it after 1, 2, 4 ... up to 60 seconds; meanwhile the page shows
 the loop as unavailable, with the reason. A loop whose `10km mcp` exits before answering (a 10km
 from before `mcp`) is shown as needing a 10km update, with the commands that merge 10km's
@@ -147,7 +161,8 @@ figures of `10km metrics` (per session: times, agent time, turns, tokens, cost) 
 page under History and on each cycle's page, from `sessions.search`. Figures no run reports
 (turns and tokens from some harnesses, cost from one that reports neither dollars nor credits)
 are left out, and so are table columns no session on the page has. Start-time columns show
-the time, or how long ago: click a column's header to switch (kept per browser).
+the time, or how long ago: click a column's header to switch (kept per browser). Sessions and
+cycles show how long they took (a cycle from planned to curated), or "so far" while open.
 
 ### Operator sessions
 
@@ -172,7 +187,7 @@ An operator session is a session with a worktree of every repo on its own branch
   and, for an interactive one, *stop agent* until its agent's exit is recorded (an agent marks its
   session done, then reports);
   an escalated one says to answer the open issue.
-- **Dashboard**: a panel of the operator sessions still in the loop (user, kind, age, state,
+- **Dashboard**: a panel of the operator sessions still in the loop (user, kind, start, duration, state,
   commits ahead, uncommitted files), each linking to its page.
 
 - **Interactive sessions** (the launch page's *interactive* choice; same settings): you talk
@@ -290,8 +305,8 @@ counts as an error, as does one whose worker dies or whose module fails to impor
 the run (exit 130). `python3 tests/run.py -v TestServer` runs only the tests whose id contains
 `TestServer`, with a line and a time for each (and a skipped test's reason).
 
-The GitHub workflow (`.github/workflows/test.yml`) runs on pull requests to main and pushes to
-main, on Python 3.9 and 3.14 (pinned): `make test`, then `make smoke` (Playwright, pinned per
+The GitHub workflow (`.github/workflows/test.yml`) runs on pull requests to main, and on pushes
+to main and release tags from the image workflow (see [Releases](#releases)), on Python 3.9 and 3.14 (pinned): `make test`, then `make smoke` (Playwright, pinned per
 Python, with its Chromium), `make parity` against 10km's main (checked out beside mtv) and `make
 conformance` with the MCP SDK in a virtualenv of its own. To run them locally as CI does:
 
@@ -324,7 +339,11 @@ sibling checkout `../10km`; without one that has `mcp`, the target fails with ex
 The server tests run against fake `10km mcp` servers (`tests/fake_loop_server.py`) that answer
 from the golden files, mtv 0.1's output on the synthetic loops of `tests/fixtures.py` (imported
 history, Kiro credits, malformed usage lines, sessions whose folder is missing, a loop that has
-never run). `tests/op_sessions.py` adds operator sessions in each state (`--sessions`).
+never run). `tests/op_sessions.py` adds operator sessions in each state (`--sessions`). With
+`--status FILE` a fake server is a 10km 0.2 one, whose status.get answers with a file of
+`tests/golden_status/`: `basic.json`, a real `10km status --json` of the 'basic' fixture, and
+`rich.json`, made by hand to fill every part of the report; `make parity` checks both against a
+10km that has status.get.
 
 Layout:
 
@@ -335,6 +354,62 @@ Layout:
     mtv/server.py    HTTP server: page, JSON API per loop (routes as tool calls), auth
     mtv/cli.py       command line
     mtv/static/      the page and its bundled libraries
+    scripts/         isolated (tests cut off from a live loop); check-release, newest-release and
+                     still-newest (releases and the image's tags, README "Releases")
+
+## Releases
+
+mtv's version is `__version__` in `mtv/__init__.py`, `X.Y.Z` in [semantic
+versioning](https://semver.org/): a new major for changes users or scripts must adapt to
+(settings, the JSON API, the loops' 10km it needs), a minor for new features, a patch for
+fixes. Between releases it is the next release's version, and `CHANGELOG.md` collects the
+changes under `## [Unreleased] (X.Y.Z)`. The page shows it in the sidebar and on the settings
+page; `mtv --version` prints it.
+
+To release `X.Y.Z`:
+
+1. On a branch, set `__version__ = 'X.Y.Z'` (if it isn't already), and in `CHANGELOG.md`
+   rename `## [Unreleased] (X.Y.Z)` to `## [X.Y.Z] - YYYY-MM-DD`, checking it lists what
+   changed. Run `scripts/check-release vX.Y.Z`, then merge the branch into `main` once CI
+   passes.
+2. Tag that commit on `main` and push the tag:
+   `git tag -a vX.Y.Z -m "mtv X.Y.Z" && git push origin vX.Y.Z`.
+3. The image workflow (`.github/workflows/image.yml`) runs `scripts/check-release vX.Y.Z` and
+   checks the tagged commit is on `main`: unless the tag is `vX.Y.Z`, `__version__` is
+   `X.Y.Z`, `CHANGELOG.md` has `## [X.Y.Z]` and the commit is on `main`, it fails and
+   publishes nothing. Then it runs the test workflow, builds the image, smoke-tests it
+   (`mtv --version` must be `mtv X.Y.Z`; `tests/image_smoke.py`, mounted into the image, starts
+   mtv's server on a fake 10km 0.2 loop and checks the page, its bundled files, the API and
+   that the image holds no git directory or credentials) and pushes by digest, without tags,
+   for linux/amd64 that tested build (from its cache) and linux/arm64, built from the same
+   Dockerfile but not smoke-tested. It checks the pushed linux/amd64 image's layers (diff_ids)
+   are the smoke-tested image's, failing (with nothing tagged) if not, and only then tags the
+   digest `ghcr.io/<owner>/mtv:X.Y.Z` and `:sha-<commit>`. A last job, one at a time across
+   all runs, tags `:latest` the newest release's `:X.Y.Z` image, whichever tag's run it is:
+   the newest release (`scripts/newest-release`: the highest `vX.Y.Z` tag on `main` that
+   passes `check-release`, so a stray tag is skipped) is found on the remote right before
+   (`scripts/still-newest`, on a copy of the git directory). So a patch to an older release,
+   a manual run on an older tag, or a release tagged meanwhile doesn't move `latest` back, and
+   a waiting job GitHub cancels loses nothing: the next one tags the same image. When the
+   newest release is another tag whose image isn't pushed yet, the job skips with a note
+   (that release's own run tags it); any other failure, or this run's own release's image
+   missing, fails it. Image names are lower-cased for the registry.
+4. Start the next version: on `main`, set `__version__` to the next version and add an empty
+   `## [Unreleased] (X.Y.Z)` section to `CHANGELOG.md`.
+
+Builds of `main` (each push, a manual run, and a weekly run that rebuilds without the cache,
+for newer Debian and Python packages) publish `:main` and `:sha-<commit>`, never `:latest`; a
+manual run on another branch publishes nothing. Runs of one ref are one at a time, so an older
+run of main can't push `:main` after a newer one; each tag has its own, so no tag's run is
+dropped. The test workflow doesn't run on its own for pushes to main: pull requests to main
+run it, and the image workflow's test job runs it for main and for tags.
+Releases aren't rebuilt: a release's image keeps the packages it was built with until the
+next release. Every checkout in the workflows is made with `persist-credentials: false`, so no
+token is left in `.git/config`; the image copies only `mtv/` in any case. A tag that fails the
+checks publishes nothing: delete it (`git push origin :vX.Y.Z`, `git tag -d vX.Y.Z`), fix
+`main`, and tag again. `tests/test_release.py` (in `make test`) tests the scripts, the
+workflow steps that run them, and the image smoke test on a copy of mtv laid out as in the
+image. To check an image: `docker run --rm ghcr.io/<owner>/mtv:X.Y.Z --version`.
 
 ## Roadmap
 

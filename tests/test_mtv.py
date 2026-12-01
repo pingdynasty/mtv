@@ -5,6 +5,7 @@ servers (tests/fake_loop_server.py, answering from tests/golden/). Standard libr
 """
 import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -22,7 +24,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, '..'))
 sys.path.insert(0, HERE)
 
-from mtv import client, config, loops                               # noqa: E402
+from mtv import __version__ as mtv_version, client, config, loops   # noqa: E402
 from mtv.actions import Actions, build                              # noqa: E402
 from mtv.client import Backoff                                      # noqa: E402
 from mtv.loops import Loop, LoopUnavailable, from_config, server_env, unwrap  # noqa: E402
@@ -784,6 +786,191 @@ class TestServer(Tmp):
         self.assertTrue(h.authed({}))          # --no-token: served
 
 
+class TestStatusAndVersions(Tmp):
+    """10km 0.2's status.get (M114) and the loops' 10km versions (M12), feature-detected in
+    tools/list: 'new' is a 10km 0.2 loop (tests/golden_status/rich.json), 'old' a 10km 0.1.0
+    one, without status.get and with a git describe as its serverInfo version."""
+    STATUS = os.path.join(HERE, 'golden_status')
+    OLD_VERSION = 'v0.1.0-4-g1a2b3c4'
+
+    req, json = TestServer.req, TestServer.json
+
+    def tearDown(self):
+        if getattr(self, 'httpd', None):
+            self.httpd.shutdown()
+            self.httpd.server_close()
+            self.app.close()
+        super().tearDown()
+
+    def start(self, status=os.path.join(HERE, 'golden_status', 'rich.json')):
+        self.loops = [Loop('new', 'new', self.loop_root('new', 'basic', '--status', status,
+                                                        '--server-version', '0.2.0')),
+                      Loop('old', 'old', self.loop_root('old', 'mixed', '--server-version', self.OLD_VERSION)),
+                      Loop('gone', 'gone', os.path.join(self.tmp, 'gone'))]
+        self.app = App({'state_dir': os.path.join(self.tmp, 'state')}, self.loops)
+        self.httpd = serve(self.app, '127.0.0.1', 0)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True).start()
+
+    def status_file(self, data):
+        p = os.path.join(self.tmp, 'status.json')
+        with open(p, 'w') as f:
+            json.dump(data, f)
+        return p
+
+    def rich(self):
+        with open(os.path.join(self.STATUS, 'rich.json')) as f:
+            return json.load(f)
+
+    def test_status_from_status_get(self):
+        self.start()
+        st = self.json('/api/new/status')
+        self.assertEqual(st['status'], self.rich())
+        self.assertEqual((st['code'], st['argv']), (0, ['10km', 'status', '--json']))
+        self.assertEqual(self.calls('status.report'), [])
+
+    def test_status_falls_back_to_text_on_an_old_loop(self):
+        self.start()
+        st = self.json('/api/old/status')
+        self.assertEqual((st['code'], st['out'], st['argv']), (0, 'loop: running\n', ['10km', 'status']))
+        self.assertNotIn('status', st)
+        self.assertEqual([c['tool'] for c in self.calls() if c['tool'].startswith('status.')], ['status.report'])
+
+    def test_status_get_error(self):
+        self.start(status=os.path.join(self.tmp, 'nothing.json'))       # isError: no database
+        st = self.json('/api/new/status')
+        self.assertIsNone(st['code'])
+        self.assertIsNone(st['status'])
+        self.assertIn('no database', st['err'])
+
+    def test_unknown_status_format_falls_back_to_text(self):
+        self.start(status=self.status_file(dict(self.rich(), format=2)))
+        st = self.json('/api/new/status')
+        self.assertEqual(st['out'], 'loop: running\n')
+        self.assertIn('format 2', st['note'])
+
+    def settle(self, name='new'):
+        """Wait for the loop's background status.get (one per server start), if one started."""
+        t = self.app.loops[name].version_thread
+        if t is not None:
+            t.join(30)
+
+    def test_versions(self):
+        self.start()
+        ls = {l['id']: l for l in self.json('/api/loops')['loops']}
+        self.assertEqual(ls['new']['tenkm'], {'version': '0.2.0', 'commit': None})        # serverInfo's, at once
+        self.assertEqual(ls['old']['tenkm'], {'version': self.OLD_VERSION, 'commit': None})
+        self.assertNotIn('tenkm', ls['gone'])
+        self.settle()
+        live = self.json('/api/new/live')
+        self.assertEqual((live['version'], live['tenkm']), (mtv_version, {'version': '0.2.0', 'commit': 'a1b2c3d'}))
+        self.assertEqual(self.json('/api/old/live')['tenkm'], {'version': self.OLD_VERSION, 'commit': None})
+        self.assertEqual(self.json('/api/loops')['loops'][0]['tenkm'], {'version': '0.2.0', 'commit': 'a1b2c3d'})
+        self.assertEqual(len(self.calls('status.get')), 1)                  # once per server start
+        self.assertIsNone(self.app.loops['old'].version_thread)              # no status.get: never asked
+
+    def test_a_slow_status_get_holds_nothing_up(self):
+        """status.get runs in the background: while it is held back (the fake's --status-gate),
+        /api/loops and /live answer with serverInfo's version; once it answers, the next /live
+        has the commit (a new ETag)."""
+        gate = os.path.join(self.tmp, 'gate')
+        os.mkfifo(gate)
+        fd = os.open(gate, os.O_RDWR)          # held open: the fake's read waits for our line
+        self.addCleanup(os.close, fd)
+        self.loops = [Loop('new', 'new', self.loop_root('new', 'basic', '--status', os.path.join(self.STATUS, 'rich.json'),
+                                                        '--server-version', '0.2.0', '--status-gate', gate))]
+        self.app = App({'state_dir': os.path.join(self.tmp, 'state')}, self.loops)
+        self.httpd = serve(self.app, '127.0.0.1', 0)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True).start()
+        self.assertEqual(self.json('/api/new/live')['loop']['current_cycle'], 3)   # starts the server
+        self.assertEqual(self.json('/api/loops')['loops'][0]['tenkm'], {'version': '0.2.0', 'commit': None})
+        code, h, body = self.req('/api/new/live')
+        self.assertEqual((code, json.loads(body)['tenkm']), (200, {'version': '0.2.0', 'commit': None}))
+        thread = self.app.loops['new'].version_thread
+        self.assertTrue(thread.is_alive())                                   # status.get still held back
+        os.write(fd, b'go\n')                                               # let it answer
+        thread.join(30)
+        self.assertFalse(thread.is_alive())
+        code, h2, body = self.req('/api/new/live', headers={'If-None-Match': h['ETag']})
+        self.assertEqual(code, 200)                                          # changed: the commit
+        self.assertEqual(json.loads(body)['tenkm'], {'version': '0.2.0', 'commit': 'a1b2c3d'})
+        self.assertEqual(len(self.calls('status.get')), 1)
+
+    def test_an_upgraded_10km_marks_the_server_stale(self):
+        """status.get (the loop's 10km now) newer than serverInfo (the running server's)."""
+        self.start(status=self.status_file(dict(self.rich(), version={'tenkm': '0.3.0', 'commit': 'b0b0b0b'})))
+        self.json('/api/new/live')
+        self.settle()
+        self.assertEqual(self.json('/api/new/live')['tenkm'],
+                         {'version': '0.3.0', 'commit': 'b0b0b0b', 'server': '0.2.0', 'stale': True})
+
+    def test_version_without_a_commit_or_status(self):
+        status = self.status_file(dict(self.rich(), version={'tenkm': '0.2.0', 'commit': None}))
+        self.start(status=status)
+        self.json('/api/new/live')
+        self.settle()
+        self.assertEqual(self.json('/api/new/live')['tenkm'], {'version': '0.2.0', 'commit': None})
+        os.remove(status)                                                   # status.get fails: serverInfo's
+        lp = Loop('again', 'again', self.loop_root('again', 'basic', '--status', status,
+                                                   '--server-version', '0.2.2'))
+        try:
+            lp.call('loop.live')
+            self.assertEqual(lp.version(), {'version': '0.2.2', 'commit': None})
+            lp.version_thread.join(30)
+            self.assertEqual(lp.version(), {'version': '0.2.2', 'commit': None})
+            self.assertEqual(len(self.calls('status.get')), 2)              # one each; no retry yet
+            lp.version()
+            self.assertEqual(len(self.calls('status.get')), 2)
+            failed = lp._failed_at
+            lp.clock = lambda: failed + loops.VERSION_RETRY                 # the retry is due
+            self.status_file(dict(self.rich(), version={'tenkm': '0.2.2', 'commit': 'c0ffee1'}))
+            os.replace(os.path.join(self.tmp, 'status.json'), status)
+            self.assertEqual(lp.version(), {'version': '0.2.2', 'commit': None})   # still at once
+            lp.version_thread.join(30)
+            self.assertEqual(len(self.calls('status.get')), 3)
+            self.assertEqual(lp.version(), {'version': '0.2.2', 'commit': 'c0ffee1'})
+        finally:
+            lp.close()
+        self.assertIsNone(Loop('none', 'none', os.path.join(self.tmp, 'none')).version())   # no server
+
+    def test_no_thread_for_status_get(self):
+        """If the background thread can't start, the failure is noted (one line on stderr) and
+        retried after VERSION_RETRY, like a failed call."""
+        class NoThread(threading.Thread):
+            def start(self):
+                raise RuntimeError("can't start new thread")
+        lp = Loop('nt', 'nt', self.loop_root('nt', 'basic', '--status', os.path.join(self.STATUS, 'rich.json'),
+                                             '--server-version', '0.2.0'))
+        try:
+            lp.call('loop.live')
+            err = io.StringIO()
+            with mock.patch.object(loops.threading, 'Thread', NoThread), mock.patch.object(loops.sys, 'stderr', err):
+                self.assertEqual(lp.version(), {'version': '0.2.0', 'commit': None})
+                self.assertEqual(lp.version(), {'version': '0.2.0', 'commit': None})   # not again yet
+            self.assertIsNone(lp.version_thread)
+            self.assertIsNotNone(lp._failed_at)
+            self.assertEqual(err.getvalue().count('\n'), 1)
+            self.assertIn("status.get for the 10km version failed (can't start its thread", err.getvalue())
+            failed = lp._failed_at
+            lp.clock = lambda: failed + loops.VERSION_RETRY                  # due: a real thread now
+            lp.version()
+            lp.version_thread.join(30)
+            self.assertEqual(lp.version(), {'version': '0.2.0', 'commit': 'a1b2c3d'})
+        finally:
+            lp.close()
+
+    def test_status_view_refreshes_the_version(self):
+        status = self.status_file(self.rich())
+        self.start(status=status)
+        self.json('/api/new/live')
+        self.settle()
+        self.assertEqual(self.json('/api/new/live')['tenkm']['commit'], 'a1b2c3d')
+        self.status_file(dict(self.rich(), version={'tenkm': '0.2.0', 'commit': 'f00d123'}))
+        self.json('/api/new/status')
+        self.assertEqual(self.json('/api/new/live')['tenkm']['commit'], 'f00d123')   # rebuilt: new version
+
+
 class TestOperatorSessions(TestServer):
     """spec §4 (console): allow_sessions, the session actions (M83, M89, M66), the session
     page's state and worktrees (M84, M85) and the dashboard's panel."""
@@ -846,7 +1033,7 @@ class TestOperatorSessions(TestServer):
         self.assertEqual(self.json('/api/basic/opsession?name=' + op_sessions.DONE)['label'],
                          'done, waiting for the Curator')
         esc = self.json('/api/basic/opsession?name=' + op_sessions.ESC)
-        self.assertEqual([e['id'] for e in esc['escalations']], ['e9-0000'])
+        self.assertEqual([e['id'] for e in esc['escalations']], [op_sessions.ESC_ISSUE])
         self.assertIn({'tool': 'issues.list', 'arguments': {'status': 'open', 'q': op_sessions.ESC, 'offset': 0,
                                                             'limit': 50}}, self.calls('issues.list'))
         merged = self.json('/api/basic/opsession?name=' + op_sessions.MERGED)
@@ -902,6 +1089,7 @@ class TestOperatorSessions(TestServer):
         r = rows[op_sessions.RUN]
         self.assertEqual((r['user'], r['kind'], r['state'], r['ahead'], r['uncommitted'], r['started_at']),
                          ('alice', 'one_shot', 'running', 2, 2, '2024-03-01T10:00:00Z'))
+        self.assertEqual((r['status'], r['ended_at']), ('active', None))       # for its duration, "so far"
         self.assertEqual((rows[op_sessions.EXIT]['ahead'], rows[op_sessions.EXIT]['uncommitted']), (1, 1))
         self.assertEqual(rows[op_sessions.ESC]['state'], 'escalated')
         self.assertEqual((rows[op_sessions.FAIL]['label'], rows[op_sessions.FAIL]['exit_code']), ('agent exited 3', 3))

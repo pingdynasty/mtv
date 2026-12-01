@@ -20,6 +20,16 @@ JSON with the golden file.
 - Coverage (LEARNINGS: golden files are only as good as the fixtures): every read tool with
   an mtv 0.1 source must have a golden file with non-empty content on some fixture.
 
+- status.get (10km 0.2, M114; no mtv 0.1 source), when the server lists it: on a fixture with
+  tests/golden_status/<fixture>.json, its answer must equal that file but for what follows the
+  clock and the 10km (generated_at, running_secs, open_secs, version: status_normalise); on
+  every fixture, the hand-made tests/golden_status/rich.json, which the server tests and the
+  smoke test show, must have no object key the real answer lacks (status_keys); keys only the
+  real answer has are fields 10km added within format 1: reported as notes, not failures, and
+  ignored in the comparison with <fixture>.json (status_like). A 10km without status.get
+  (0.1.0) skips both. Its version.tenkm must equal the fresh server's serverInfo.version, or mtv
+  would mark every such loop's server stale.
+
 Exit status: 0 when every file matches and coverage holds; 1 on any difference; 2 when there
 is no 10km with `mcp` to run. Standard library only; needs no mtv/data.py.
 """
@@ -34,6 +44,7 @@ import tempfile
 TESTS = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(TESTS)
 GOLDEN = os.path.join(TESTS, 'golden')
+GOLDEN_STATUS = os.path.join(TESTS, 'golden_status')
 for _p in (os.path.join(TESTS, 'golden'), TESTS, REPO):
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -195,6 +206,75 @@ def server_env(root, environ=None):
     return env
 
 
+def status_normalise(status):
+    """status.get's answer without what follows the clock or the 10km (M114)."""
+    out = json.loads(json.dumps(status))
+    out.pop('generated_at', None)
+    out['version'] = '<VERSION>'
+    for s in (out.get('sessions') or {}).get('active') or []:
+        s['running_secs'] = '<SECS>'
+    for e in out.get('escalations') or []:
+        e['open_secs'] = '<SECS>'
+    return out
+
+
+def status_keys(want, got, path='status'):
+    """(missing, added): `want`'s object keys that `got` lacks, and `got`'s keys that `want`
+    lacks, as paths; compared wherever both are objects, and for lists each of `want`'s items
+    against `got`'s first."""
+    missing, added = [], []
+    if isinstance(want, dict) and isinstance(got, dict):
+        missing += [f'{path}.{k}' for k in sorted(set(want) - set(got))]
+        added += [f'{path}.{k}' for k in sorted(set(got) - set(want))]
+        for k in sorted(set(want) & set(got)):
+            m, a = status_keys(want[k], got[k], f'{path}.{k}')
+            missing += m
+            added += a
+    elif isinstance(want, list) and isinstance(got, list) and got:
+        for w in want:
+            m, a = status_keys(w, got[0], f'{path}[]')
+            missing += [x for x in m if x not in missing]
+            added += [x for x in a if x not in added]
+    return missing, added
+
+
+def status_like(got, want):
+    """`got` with only the object keys `want` has (recursively): fields 10km adds within a
+    format (docs/usage.md: "Fields are added over time") don't make a golden file differ."""
+    if isinstance(want, dict) and isinstance(got, dict):
+        return {k: status_like(got[k], want[k]) for k in got if k in want}
+    if isinstance(want, list) and isinstance(got, list) and want:
+        return [status_like(g, want[min(i, len(want) - 1)]) for i, g in enumerate(got)]
+    return got
+
+
+def check_status(kind, call, server_version=None):
+    """status.get on one fixture (the server lists it): (problems, notes), as strings. A
+    problem: the answer differs from golden_status/<kind>.json in a field that file has, or
+    lacks a key golden_status/rich.json has; a note: a key the real answer has and rich.json
+    lacks (10km adds fields within format 1: add them to rich.json when the page shows them).
+    server_version: the fresh server's serverInfo.version, which version.tenkm must equal."""
+    got = call('status.get', {})
+    problems = []
+    v = got.get('version') if isinstance(got, dict) else None
+    tenkm = v.get('tenkm') if isinstance(v, dict) else None
+    if server_version is not None and tenkm != server_version:
+        problems.append(f"version.tenkm is {tenkm!r} but a fresh server's serverInfo.version is "
+                        f"{server_version!r}: mtv would show every 10km 0.2 loop as stale")
+    p = os.path.join(GOLDEN_STATUS, kind + '.json')
+    if os.path.exists(p):
+        with open(p, encoding='utf-8') as f:
+            want = status_normalise(json.load(f))
+        seen = status_like(status_normalise(got), want)
+        if seen != want:
+            problems.append(f'differs from golden_status/{kind}.json\n{short_diff(want, seen)}')
+    with open(os.path.join(GOLDEN_STATUS, 'rich.json'), encoding='utf-8') as f:
+        missing, added = status_keys(json.load(f), got)
+    problems += [f'golden_status/rich.json has {k}, which the real answer lacks' for k in missing]
+    notes = [f'the real answer has {k}, which golden_status/rich.json lacks' for k in added]
+    return problems, notes
+
+
 def load_golden():
     """{(fixture, stem): parsed golden value} for every file in tests/golden/<fixture>/."""
     out = {}
@@ -235,6 +315,16 @@ def check_fixture(kind, root, argv, golden, say):
                 say(f'FAIL {where}: {problem}')
                 if not c.alive:
                     break
+        if c.alive and 'status.get' in c.tools:
+            try:
+                problems, notes = check_status(kind, c.call, (c.server_info or {}).get('version'))
+            except (client.ClientError, client.ToolError) as e:
+                problems, notes = [str(e)], []
+            for note in notes:
+                say(f'note {kind}: status.get: {note}')
+            for problem in problems:
+                failures += 1
+                say(f'FAIL {kind}: status.get: {problem}')
         live = golden.get((kind, 'loop.live'))
         if live is not None and c.alive:
             for args in SEARCHES:

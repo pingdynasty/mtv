@@ -23,6 +23,9 @@ and an old 10km, a crash and the restarts work the same through it.
 """
 import os
 import shlex
+import sys
+import threading
+import time
 
 from . import client
 from .client import Client, ClientError, Reconnector, Backoff, ToolError  # noqa: F401 (re-exported)
@@ -44,10 +47,15 @@ SESSION_TOOLS = ('sessions.start_one_shot',)
 # terminal, everything else works. sessions.terminal_read is the one read tool.
 TERMINAL_TOOLS = ('sessions.start_interactive', 'sessions.restart_interactive', 'sessions.terminal_write',
                   'sessions.terminal_resize', 'sessions.terminal_read')
+# 10km 0.2's status report as data (M114), optional: mtv feature-detects it in tools/list and
+# falls back to status.report's text on a 10km 0.1.0 loop. Its `version` gives the loop's 10km.
+STATUS_TOOL = 'status.get'
 READ_TIMEOUT = 30.0
-# status.report and writes have the server's 120 s time-out (M33, M56); repos.status runs git.
-SLOW = {'status.report': 135.0, 'repos.status': 60.0}
+# status.report, status.get and writes have the server's 120 s time-out (M33, M56, M114);
+# repos.status runs git.
+SLOW = {'status.report': 135.0, 'status.get': 135.0, 'repos.status': 60.0}
 WRITE_TIMEOUT = 135.0
+VERSION_RETRY = 300.0      # seconds before a failed background status.get is tried again
 
 # Never passed to a loop's server: they would point it at another loop or session,
 # or hand it mtv's token.
@@ -69,6 +77,15 @@ def unwrap(tool, data):
     if tool == 'repos.status':
         return data.get('repos')
     return data
+
+
+def version_of(status):
+    """{version, commit} from status.get's `version` ({tenkm, commit}, M114), or None."""
+    v = status.get('version') if isinstance(status, dict) else None
+    if not isinstance(v, dict) or not isinstance(v.get('tenkm'), str) or not v['tenkm']:
+        return None
+    commit = v.get('commit')
+    return {'version': v['tenkm'], 'commit': commit if isinstance(commit, str) and commit else None}
 
 
 def server_env(root=None, tenkm='', exec_prefix=None, drop=(), base=None):
@@ -97,6 +114,12 @@ class Loop:
                                                                  tenkm=tenkm)
         self.env = env if env is not None else server_env(root, tenkm, exec_prefix, drop_env)
         self.reconnector = Reconnector(self._connect, backoff or Backoff())
+        self._version = (None, None)       # (the client it is for, status.get's version)
+        self._fetching = None              # the client a background status.get was started for
+        self._failed_at = None             # when that call failed (clock()), or None
+        self.clock = time.monotonic        # for the retry (tests replace it)
+        self.version_thread = None         # that call's thread (tests join it)
+        self._version_lock = threading.Lock()
 
     def _connect(self):
         return Client(self.argv, required_tools=READ_TOOLS, timeout=READ_TIMEOUT, env=self.env,
@@ -147,6 +170,78 @@ class Loop:
             raise
         except ClientError as e:
             raise LoopUnavailable(f'{tool}: {self._reason(e)}')
+
+    def has_tool(self, tool):
+        """Whether the loop's server lists `tool` (starting it if due; else LoopUnavailable)."""
+        return tool in self.client().tools
+
+    def version(self):
+        """The loop's 10km, {version, commit}, without waiting: serverInfo's version (10km 0.2
+        reports its __version__ there; a 10km 0.1.0 something else, such as a git describe)
+        with commit None, until status.get (10km 0.2+) has given its `version`, with the
+        commit. That comes from the status view (status()) or from one background call per
+        server start, which the next call here picks up; a failed one is tried again after
+        VERSION_RETRY seconds, on a later call. When the two versions differ, the
+        running server is older than the loop's 10km (upgraded since it started): `server`
+        names its version and `stale` is true. None while no server runs, or when neither says.
+        """
+        c = self.reconnector.current
+        if c is None or not c.alive:
+            return None
+        info = c.server_info if isinstance(c.server_info, dict) else {}
+        sv = info.get('version') if isinstance(info.get('version'), str) and info['version'] else None
+        with self._version_lock:
+            got = self._version[1] if self._version[0] is c else None
+            retry = (self._fetching is c and self._failed_at is not None
+                     and self.clock() - self._failed_at >= VERSION_RETRY)
+            fetch = got is None and STATUS_TOOL in c.tools and (self._fetching is not c or retry)
+            if fetch:
+                self._fetching, self._failed_at = c, None   # one call at a time (single flight)
+        if fetch:
+            t = threading.Thread(target=self._fetch_version, args=(c,), name=f'version {self.id}', daemon=True)
+            try:
+                t.start()
+                self.version_thread = t
+            except RuntimeError as e:                    # no thread to be had: try again later
+                self._version_failed(c, f"can't start its thread: {e}")
+        if got is None:
+            return {'version': sv, 'commit': None} if sv else None
+        if sv and sv != got['version']:
+            return dict(got, server=sv, stale=True)
+        return got
+
+    def _fetch_version(self, c):
+        try:
+            if self._keep_version(c, c.call(STATUS_TOOL, {}, SLOW[STATUS_TOOL])):
+                return
+            why = 'its answer has no version'
+        except Exception as e:                           # a thread of its own: never let it die silently
+            why = f'{type(e).__name__}: {e}'
+        self._version_failed(c, why)
+
+    def _version_failed(self, c, why):
+        """Note, in one line, why status.get gave no version; retry it after VERSION_RETRY."""
+        print(f'mtv: {self.id}: status.get for the 10km version failed ({why}); '
+              f'serverInfo\'s version stands, retried in {VERSION_RETRY:.0f} s', file=sys.stderr, flush=True)
+        with self._version_lock:
+            if self._fetching is c:
+                self._failed_at = self.clock()
+
+    def _keep_version(self, c, status):
+        """Keep status.get's version for client c; whether it had one."""
+        v = version_of(status)
+        if v is not None:
+            with self._version_lock:
+                if self.reconnector.current is c:        # not for a server started since
+                    self._version = (c, v)
+        return v is not None
+
+    def status(self):
+        """status.get's answer (M114), keeping its version for the client that gave it."""
+        c = self.client()
+        data = self.call(STATUS_TOOL)
+        self._keep_version(c, data)
+        return data
 
     def missing_write_tools(self, tools=WRITE_TOOLS):
         """Write tools the running server lacks (all of them with --read-only); None when

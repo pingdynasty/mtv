@@ -1,6 +1,63 @@
 # Changelog
 
-## Unreleased (0.2)
+## [Unreleased] (0.2.0)
+
+Reads 10km 0.2's status report as data and shows each loop's 10km version; still works with
+loops on 10km 0.1.0, which have neither.
+
+### Added
+
+- `/api/<loop>/status` gives 10km 0.2's `status.get` (M114), the object `10km status --json`
+  prints, as `status`, when the loop's server lists the tool (feature-detected in tools/list)
+  and its `format` is 1. Otherwise, on a 10km 0.1.0 loop or with a format mtv doesn't read
+  (then with a `note` saying so), it gives `status.report`'s text as before.
+- Each loop's 10km version: `/api/loops` and `/api/<loop>/live` give `tenkm`, `{version,
+  commit}`: at once the server's serverInfo version with `commit` null (10km 0.2 reports its
+  version there; a 10km 0.1.0 something else, such as a git describe), then, once status.get
+  has answered (one background call per server start, never waited for and tried again 300 s
+  after a failure, or the status view),
+  its `version` with the commit; null when neither says. When the two differ, the server is
+  older than the loop's 10km (upgraded since it started): `server` and `stale: true`, and the
+  page says to restart mtv to reconnect. live's `version` stays mtv's.
+- `/api/<loop>/opsessions` rows have `status` and `ended_at`, for each session's duration.
+- The status view, on a 10km 0.2 loop, is a page built from status.get: the loop, the
+  dispatcher (with OVERDUE), the budget, the current cycle with its tasks and how long it has
+  run, active sessions (start, running for, of the time-out, process) and those waiting to be
+  curated or closed (start, ran), escalations to you and answered issues (the first four of
+  each, then "and N more: 1 high, 2 low" linking to the issue list), counts, repositories and
+  the 10km version. On a 10km 0.1.0 loop it is status.report's text, as before.
+- Versions, small: the sidebar shows mtv's version and the loop's 10km (version and commit,
+  else what its server reports, else "unknown"); the settings page has a *Versions* row and
+  each loop's 10km in its list of loops.
+
+- Releases with tagged Docker images: `.github/workflows/image.yml` publishes
+  `ghcr.io/<owner>/mtv`. A `vX.Y.Z` tag must match `__version__` and a `## [X.Y.Z]` section of
+  CHANGELOG.md (`scripts/check-release`) and be on main; then the tests run, the image is
+  smoke-tested on linux/amd64 (`mtv --version`, and `tests/image_smoke.py`: mtv's server on a
+  fake loop, no git directory or credentials in the image) and that build is pushed by
+  digest, with a linux/arm64 build; once the pushed amd64 image's layers are found to be the
+  tested image's, the digest is tagged `:X.Y.Z` and `:sha-<commit>`, and a last job, one at a
+  time across all runs, tags the newest release's `:X.Y.Z` image `:latest` (`scripts/newest-release`
+  on the remote, right before, by `scripts/still-newest`), whichever tag's run it is. Builds of main, and a weekly rebuild
+  of main, push `:main` and `:sha-<commit>`; main's runs are one at a time, so an older one
+  can't move `:main` back, and each tag runs in its own group. README: a
+  Releases section. Tested in `tests/test_release.py`.
+- The test workflow runs on pull requests to main, and from the image workflow
+  (`workflow_call`) on pushes to main and tags, no longer also on its own on pushes to main.
+
+### Changed
+
+- Durations where they were missing: the dashboard's cycle shows when it was planned and how
+  long it has run (or took) instead of "planned 2h ago"; the operator sessions panel shows each
+  session's start and duration instead of its age; an operator session's page its start and
+  duration. (0.1.0 already showed start and duration in the sessions tables, and each cycle's
+  duration in the cycles list and on its page.)
+- `make parity` checks status.get when the 10km has it: on the 'basic' fixture its answer must
+  equal `tests/golden_status/basic.json` (but for the clock and the version), and the hand-made
+  `tests/golden_status/rich.json` must have the keys a real answer has. The fake server takes
+  `--status FILE` (a 10km 0.2 server, with status.get) and `--server-version V`.
+
+## [0.1.0] - 2026-11-30
 
 mtv becomes an MCP client of each loop's own `10km mcp` (MCP revision 2026-07-28, over stdio)
 and reads no loop files itself; it gains container loops, `--read-only`, and operator sessions
@@ -144,9 +201,10 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 - 0.1's launch of an operator session without an agent: the console has no session without
   one. `10km doctor` from the page answers "not available" (no tool yet).
 
-## 0.1.0 (2026-11-23)
+## Before 0.1.0: the 10km console (2026-11-23)
 
-First release as mtv (previously the 10km console).
+First version as mtv (previously the 10km console), never tagged as a release: it read each
+loop's files itself (`mtv/data.py`). The README, the tests and the golden files call it mtv 0.1.
 
 - Watches one or more loops in local folders or shared volumes, with a loop switcher.
 - Dashboard with escalations first, loop controls, current cycle, repositories and sessions.

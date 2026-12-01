@@ -204,7 +204,8 @@ Names are dotted by area. Read tools take paging and size parameters; defaults s
 (see the payload budget in §6) and mtv passes explicit limits.
 
 **Output shapes are fixed by mtv 0.1.** Each read tool returns exactly what the named mtv 0.1
-function returns for the same loop (`mtv/data.py` at the tag `v0.1.0`), except where the table
+function returns for the same loop (`mtv/data.py` of mtv 0.1, the 10km console: commit `72234c6`, which the tag `v0.1.0`
+named until it moved to the first MCP release), except where the table
 says otherwise. Before `data.py` is deleted, its output on every fixture loop is saved as golden
 files (§6).
 
