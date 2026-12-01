@@ -196,18 +196,19 @@ class TestReleaseScripts(unittest.TestCase):
         self.assertEqual(r.newest(), 'v0.13.0\n')   # no check-release in it: not checked
 
     def test_latest_only_for_the_newest_release(self):
-        """The image job's `newest` step: latest only on a tag that is the remote's newest
-        release now; never on main."""
+        """The latest job's `newest` step: latest only for the tag that is the remote's newest
+        release now."""
         r = Repo(self)
         r.origin(self)
         for v in ('0.1.0', '0.2.0', '0.9.3', '0.10.0'):
             r.release(v)
         r.git('push', '-q', 'origin', 'main:refs/heads/main', '--tags')
-        script = step(job(workflow(), 'image'), 'id: newest')
-        for ref_type, name, want in (('tag', 'v0.10.0', 'true'), ('tag', 'v0.9.3', 'false'),
-                                     ('tag', 'v0.2.0', 'false'), ('branch', 'main', 'false')):
+        latest = job(workflow(), 'latest')
+        script = re.search(r'id: newest\n        run: ([^\n]*)\n', latest).group(1)
+        self.assertEqual(script, 'scripts/still-newest "$GITHUB_REF_NAME"')
+        for name, want in (('v0.10.0', 'true'), ('v0.9.3', 'false'), ('v0.2.0', 'false')):
             with self.subTest(name=name):
-                p, out = r.run(script, GITHUB_REF_TYPE=ref_type, GITHUB_REF_NAME=name)
+                p, out = r.run(script, GITHUB_REF_NAME=name)
                 self.assertEqual((p.returncode, out), (0, f'latest={want}\n'), p.stderr)
 
     def test_still_newest_leaves_the_checkout_alone(self):
@@ -259,30 +260,40 @@ class TestWorkflow(unittest.TestCase):
         self.assertIn('\n  pull_request:\n    branches: [main]\n', tests)
 
     def test_tags(self):
-        """X.Y.Z for a release, latest only by the newest step, main and sha-* for main."""
+        """X.Y.Z and sha-* for a release, main and sha-* for main, added once the pushed image is
+        checked; latest only in the last job, in one group for every run, for the newest release."""
         image = job(workflow(), 'image')
         self.assertIn('images: ${{ env.IMAGE }}', image)
         self.assertIn('IMAGE: ghcr.io/${{ github.repository_owner }}/mtv', workflow())
-        self.assertIn('latest=false', image)          # only the explicit rule below sets latest
+        self.assertIn('latest=false', image)
         self.assertIn('type=raw,value=main,enable={{is_default_branch}}', image)
         self.assertIn('type=semver,pattern={{version}}', image)
-        self.assertIn("type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}", image)
         self.assertIn('type=sha', image)
-        self.assertNotIn('value=latest,enable={{is_default_branch}}', image)
+        self.assertNotIn('value=latest', image)
+        self.assertIn('digest: ${{ steps.push.outputs.digest }}', image)    # the job's output
+        latest = job(workflow(), 'latest')
+        self.assertIn("needs: image\n    if: github.ref_type == 'tag'\n", latest)
+        self.assertIn('concurrency:\n      group: image-latest\n      cancel-in-progress: false\n', latest)
+        self.assertIn('PUSHED: ${{ env.IMAGE }}@${{ needs.image.outputs.digest }}', latest)
+        self.assertIn('docker buildx imagetools create -t "$IMAGE:latest" "$PUSHED"', latest)
+        self.assertEqual(latest.count("if: steps.newest.outputs.latest == 'true'"), 3)
 
-    def test_the_tested_build_is_pushed(self):
+    def test_the_tested_build_is_pushed_by_digest_then_tagged(self):
         """The smoke test runs on a build whose cache the push reuses (no new pull, no
-        no-cache): what is pushed is what passed. The weekly run builds without the cache."""
+        no-cache); the push is by digest, with no tags; the layer check, then the tags."""
         image = job(workflow(), 'image')
-        smoke, push = image.split('- name: Build and push')
+        smoke, push = image.split('- name: Build and push by digest')
         self.assertIn('load: true', smoke)
         self.assertIn('cache-to: type=gha,mode=max', smoke)
         self.assertIn("no-cache: ${{ github.event_name == 'schedule' }}", smoke)
+        self.assertNotIn('push=true', smoke)
+        self.assertNotIn('push: true', smoke)
         self.assertIn('cache-from: type=gha', push)
         self.assertNotIn('no-cache', push)
         self.assertNotIn('pull: true', push)
-        self.assertIn('push: true', push)
-        self.assertNotIn('push: true', smoke)
+        self.assertIn('outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true', push)
+        self.assertNotIn('tags: ${{', push)
+        self.assertLess(push.index('The pushed amd64 image is the tested one'), push.index('Tag the pushed image'))
         self.assertLess(smoke.index('- name: Smoke test'), smoke.index('docker/login-action'))
 
     def test_the_smoke_test(self):
@@ -294,32 +305,53 @@ class TestWorkflow(unittest.TestCase):
         self.assertIn('/opt/mtv-tests/image_smoke.py --version "$want" --home /opt/mtv', script)
         self.assertIn('COPY mtv /opt/mtv/mtv', read(os.path.join(REPO, 'Dockerfile')))   # what --home holds
 
-    def test_the_pushed_image_is_checked_against_the_tested_one(self):
-        """After the push, the pushed linux/amd64 image's diff_ids must be mtv:smoke's: run here
-        with a stand-in `docker` giving the layers each command would."""
-        image = job(workflow(), 'image')
-        self.assertIn('      - name: Build and push\n        id: push\n', image)
-        after = image.split('- name: Build and push')[1]
-        self.assertIn('PUSHED: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}', after)
-        script = step(after, '- name: The pushed amd64 image is the tested one')
+    def stub_docker(self):
+        """A stand-in `docker` on PATH: `image inspect` prints $TESTED, `buildx imagetools inspect`
+        $PUSHED_LAYERS for linux/amd64, `buildx imagetools create` appends its argv to $CALLS."""
         tmp = tempfile.mkdtemp(prefix='mtv-wf-docker-')
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         with open(os.path.join(tmp, 'docker'), 'w') as f:
-            f.write('#!/bin/sh\ncase "$1 $2" in\n'
-                    '  "image inspect") echo "$TESTED";;\n'
-                    '  "buildx imagetools") case "$*" in *\'"linux/amd64"\'*) echo "$PUSHED_LAYERS";; *) exit 3;; esac;;\n'
+            f.write('#!/bin/sh\ncase "$1 $2 $3" in\n'
+                    '  "image inspect "*) echo "$TESTED";;\n'
+                    '  "buildx imagetools inspect") case "$*" in *\'"linux/amd64"\'*) echo "$PUSHED_LAYERS";; *) exit 3;; esac;;\n'
+                    '  "buildx imagetools create") shift 3; printf "%s\\n" "$@" >> "$CALLS";;\n'
                     '  *) exit 2;;\nesac\n')
         os.chmod(os.path.join(tmp, 'docker'), 0o755)
+        return dict(os.environ, PATH=tmp + os.pathsep + os.environ.get('PATH', ''), CALLS=os.path.join(tmp, 'calls'),
+                    PUSHED='ghcr.io/alice/mtv@sha256:' + 'c' * 64)
+
+    def bash(self, script, env):
+        """A step's script as GitHub runs a bash step: bash -eo pipefail."""
+        return subprocess.run(['bash', '-eo', 'pipefail', '-c', script], capture_output=True, text=True, env=env,
+                              stdin=subprocess.DEVNULL)
+
+    def test_the_pushed_image_is_checked_against_the_tested_one(self):
+        """The pushed linux/amd64 image's diff_ids must be mtv:smoke's."""
+        after = job(workflow(), 'image').split('- name: Build and push by digest')[1]
+        self.assertIn('PUSHED: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}', after)
+        script = step(after, '- name: The pushed amd64 image is the tested one')
+        env = self.stub_docker()
         a, b = '"sha256:' + 'a' * 64 + '"', '"sha256:' + 'b' * 64 + '"'
-        env = dict(os.environ, PATH=tmp + os.pathsep + os.environ.get('PATH', ''), PUSHED='ghcr.io/alice/mtv@sha256:x')
-        run = lambda tested, pushed: subprocess.run(['bash', '-e', '-c', script], capture_output=True, text=True,
-                                                    env=dict(env, TESTED=tested, PUSHED_LAYERS=pushed),
-                                                    stdin=subprocess.DEVNULL)
+        run = lambda tested, pushed: self.bash(script, dict(env, TESTED=tested, PUSHED_LAYERS=pushed))
         self.assertEqual(run(f'[{a},{b}]', f'[{a},{b}]').returncode, 0)
         p = run(f'[{a},{b}]', f'[{a}]')
         self.assertEqual(p.returncode, 1)
         self.assertIn('other layers than the smoke-tested mtv:smoke', p.stderr)
-        self.assertEqual(run('', '').returncode, 1)                   # nothing to compare: a failure
+        p = run('', 'null')                                            # nothing to compare: a failure, said
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('other layers than the smoke-tested mtv:smoke', p.stderr)
+
+    def test_the_tags_are_added_to_the_pushed_digest(self):
+        script = step(job(workflow(), 'image'), '- name: Tag the pushed image')
+        env = self.stub_docker()
+        tags = 'ghcr.io/alice/mtv:0.2.0\nghcr.io/alice/mtv:sha-1234567\n'
+        p = self.bash(script, dict(env, TAGS=tags))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(read(env['CALLS']).split('\n'), ['-t', 'ghcr.io/alice/mtv:0.2.0', '-t',
+                                                           'ghcr.io/alice/mtv:sha-1234567', env['PUSHED'], ''])
+        p = self.bash(script, dict(env, TAGS=''))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('no tags', p.stderr)
 
     def test_no_token_in_the_checkouts(self):
         """Every checkout in every workflow is without persisted credentials (actions/checkout

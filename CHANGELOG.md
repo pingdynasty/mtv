@@ -33,12 +33,13 @@ loops on 10km 0.1.0, which have neither.
   `ghcr.io/<owner>/mtv`. A `vX.Y.Z` tag must match `__version__` and a `## [X.Y.Z]` section of
   CHANGELOG.md (`scripts/check-release`) and be on main; then the tests run, the image is
   smoke-tested on linux/amd64 (`mtv --version`, and `tests/image_smoke.py`: mtv's server on a
-  fake loop, no git directory or credentials in the image) and that build is pushed, with a
-  linux/arm64 build, as `:X.Y.Z`, `:sha-<commit>` and, for the newest release only
-  (`scripts/newest-release`, checked again right before pushing by `scripts/still-newest`),
-  `:latest`; then the pushed amd64 image's layers must be the tested image's. Builds of main,
-  and a weekly rebuild of main, push `:main` and `:sha-<commit>`; main's runs are one at a
-  time, so an older one can't move `:main` back, and each tag runs in its own group. README: a
+  fake loop, no git directory or credentials in the image) and that build is pushed by
+  digest, with a linux/arm64 build; once the pushed amd64 image's layers are found to be the
+  tested image's, the digest is tagged `:X.Y.Z` and `:sha-<commit>`, and a last job, one at a
+  time across all runs, tags it `:latest` for the newest release only (`scripts/newest-release`,
+  checked again right before by `scripts/still-newest`). Builds of main, and a weekly rebuild
+  of main, push `:main` and `:sha-<commit>`; main's runs are one at a time, so an older one
+  can't move `:main` back, and each tag runs in its own group. README: a
   Releases section. Tested in `tests/test_release.py`.
 - The test workflow runs on pull requests to main, and from the image workflow
   (`workflow_call`) on pushes to main and tags, no longer also on its own on pushes to main.

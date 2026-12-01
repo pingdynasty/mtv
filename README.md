@@ -379,15 +379,18 @@ To release `X.Y.Z`:
    publishes nothing. Then it runs the test workflow, builds the image, smoke-tests it
    (`mtv --version` must be `mtv X.Y.Z`; `tests/image_smoke.py`, mounted into the image, starts
    mtv's server on a fake 10km 0.2 loop and checks the page, its bundled files, the API and
-   that the image holds no git directory or credentials) and pushes, for linux/amd64, that
-   tested build (from its cache), and linux/arm64, built from the same Dockerfile but not
-   smoke-tested, as `ghcr.io/<owner>/mtv:X.Y.Z` and
-   `:sha-<commit>`, and `:latest` if it is the newest release (`scripts/newest-release`: the
+   that the image holds no git directory or credentials) and pushes by digest, without tags,
+   for linux/amd64 that tested build (from its cache) and linux/arm64, built from the same
+   Dockerfile but not smoke-tested. It checks the pushed linux/amd64 image's layers (diff_ids)
+   are the smoke-tested image's, failing (with nothing tagged) if not, and only then tags the
+   digest `ghcr.io/<owner>/mtv:X.Y.Z` and `:sha-<commit>`. A last job, one at a time across
+   all runs, tags it `:latest` if it is the newest release (`scripts/newest-release`: the
    highest `vX.Y.Z` tag on `main` that passes `check-release`, so a stray tag is skipped),
-   checked against the remote right before pushing (`scripts/still-newest`, on a copy of the
-   git directory): a patch to an older release, a manual run on an older tag, or a release
-   tagged meanwhile doesn't move `latest` back. After the push it checks that the pushed
-   linux/amd64 image's layers (diff_ids) are the smoke-tested image's, and fails if not.
+   checked against the remote right before (`scripts/still-newest`, on a copy of the git
+   directory): a patch to an older release, a manual run on an older tag, or a release tagged
+   meanwhile doesn't move `latest` back. GitHub keeps one waiting job in that group: if two
+   tags' latest jobs wait, the earlier is cancelled; re-run it if it was the newest
+   release's.
 4. Start the next version: on `main`, set `__version__` to the next version and add an empty
    `## [Unreleased] (X.Y.Z)` section to `CHANGELOG.md`.
 
@@ -395,7 +398,8 @@ Builds of `main` (each push, a manual run, and a weekly run that rebuilds withou
 for newer Debian and Python packages) publish `:main` and `:sha-<commit>`, never `:latest`; a
 manual run on another branch publishes nothing. Runs of one ref are one at a time, so an older
 run of main can't push `:main` after a newer one; each tag has its own, so no tag's run is
-dropped.
+dropped. The test workflow doesn't run on its own for pushes to main: pull requests to main
+run it, and the image workflow's test job runs it for main and for tags.
 Releases aren't rebuilt: a release's image keeps the packages it was built with until the
 next release. Every checkout in the workflows is made with `persist-credentials: false`, so no
 token is left in `.git/config`; the image copies only `mtv/` in any case. A tag that fails the

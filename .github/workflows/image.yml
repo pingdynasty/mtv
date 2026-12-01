@@ -11,9 +11,11 @@ name: image
 # fake loop, no git directory or credentials in it); the amd64 image pushed is built from
 # that build's cache, the image that passed; linux/arm64 is built from the same Dockerfile
 # and isn't smoke-tested. Releases aren't rebuilt weekly: the weekly run rebuilds main only.
-# Runs of one ref are serialised (main's one at a time, so an older run can't push `main`
-# after a newer one); each tag has its own group, so no tag's run is dropped. After the push,
-# the pushed amd64 image's layers must be mtv:smoke's: the image that was tested.
+# The image is pushed by digest only; its tags are added once the pushed amd64 image's
+# layers are found to be mtv:smoke's (the image that was tested). Runs of one ref are
+# serialised (main's one at a time, so an older run can't push `main` after a newer one);
+# each tag has its own group, so no tag's run is dropped. `latest` is set by a last job in
+# one group shared by every run, which checks the tag is still the newest release first.
 
 on:
   push:
@@ -61,6 +63,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,16 +93,6 @@ jobs:
           echo "$got"
           docker run --rm -v "$PWD/tests:/opt/mtv-tests:ro" --entrypoint python3 mtv:smoke \
             /opt/mtv-tests/image_smoke.py --version "$want" --home /opt/mtv
-      - name: Is this the newest release?
-        id: newest
-        # `latest` only for the newest release, checked against the remote right before
-        # pushing (on a copy of the git directory): a patch to an older release, a manual run
-        # on an older tag, or a newer release tagged while this ran, must not move it back.
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then scripts/still-newest "$GITHUB_REF_NAME"
-          else echo latest=false >> "$GITHUB_OUTPUT"; fi
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
       - id: meta
         uses: docker/metadata-action@v5
         with:
@@ -108,35 +102,87 @@ jobs:
           tags: |
             type=raw,value=main,enable={{is_default_branch}}
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}
             type=sha
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push
+      - name: Build and push by digest
         id: push
-        # amd64 from the smoke build's cache: the image that passed the smoke test.
+        # amd64 from the smoke build's cache: the image that passed the smoke test. No tags yet.
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
       - name: The pushed amd64 image is the tested one
-        # Its layers (the config's diff_ids) must be mtv:smoke's, layer for layer.
+        # Its layers (the config's diff_ids) must be mtv:smoke's, layer for layer, before any tag.
         env:
           PUSHED: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
         run: |
-          tested=$(docker image inspect mtv:smoke --format '{{json .RootFS.Layers}}' | grep -o 'sha256:[0-9a-f]*')
+          set -o pipefail
+          tested=$(docker image inspect mtv:smoke --format '{{json .RootFS.Layers}}' | { grep -o 'sha256:[0-9a-f]*' || true; })
           pushed=$(docker buildx imagetools inspect "$PUSHED" --format '{{json (index .Image "linux/amd64").RootFS.DiffIDs}}' \
-            | grep -o 'sha256:[0-9a-f]*')
+            | { grep -o 'sha256:[0-9a-f]*' || true; })
           if [ -z "$tested" ] || [ "$tested" != "$pushed" ]; then
             echo "image: the pushed linux/amd64 image ($PUSHED) has other layers than the smoke-tested mtv:smoke" >&2
             echo "tested:" >&2; echo "$tested" >&2; echo "pushed:" >&2; echo "$pushed" >&2
             exit 1
           fi
           echo "the pushed linux/amd64 image has the smoke-tested layers:"; echo "$tested"
+      - name: Tag the pushed image
+        # X.Y.Z and sha-<commit> for a release, main and sha-<commit> for main; latest is the
+        # next job's.
+        env:
+          PUSHED: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -o pipefail
+          args=()
+          while IFS= read -r t; do [ -n "$t" ] && args+=(-t "$t"); done <<< "$TAGS"
+          [ "${#args[@]}" -gt 0 ] || { echo "image: no tags for $PUSHED" >&2; exit 1; }
+          docker buildx imagetools create "${args[@]}" "$PUSHED"
+
+  # `latest` only for the newest release, in one group for every run: checked against the
+  # remote (scripts/still-newest, on a copy of the git directory) right before it is set, so a
+  # patch to an older release, a manual run on an older tag, or a release tagged meanwhile
+  # can't move it back. GitHub keeps one waiting job per group: if two tags' jobs wait, the
+  # earlier is cancelled; when that was the newest release's, re-run its latest job.
+  latest:
+    needs: image
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: image-latest
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags and main, for scripts/still-newest
+          persist-credentials: false
+      - name: Is this the newest release?
+        id: newest
+        run: scripts/still-newest "$GITHUB_REF_NAME"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: docker/setup-buildx-action@v3
+        if: steps.newest.outputs.latest == 'true'
+      - uses: docker/login-action@v3
+        if: steps.newest.outputs.latest == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag it latest
+        if: steps.newest.outputs.latest == 'true'
+        env:
+          PUSHED: ${{ env.IMAGE }}@${{ needs.image.outputs.digest }}
+        run: |
+          [ -n "${PUSHED#*@}" ] || { echo "latest: no digest from the image job" >&2; exit 1; }
+          docker buildx imagetools create -t "$IMAGE:latest" "$PUSHED"
