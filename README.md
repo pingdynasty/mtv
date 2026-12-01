@@ -107,8 +107,10 @@ sessions and those waiting to be curated with their start and duration, your esc
 answered issues, the first four of each and how many more by severity, counts, repositories),
 and its `version` gives the loop's 10km and commit; on a 10km 0.1.0 loop, the status view is
 `status.report`'s text and the version is what the server reports in serverInfo (a 10km 0.1.0
-has no release number of its own there). mtv asks status.get for the version once per server
-start. The sidebar shows mtv's version and the loop's 10km; the settings page shows both, and
+has no release number of its own there). mtv shows the serverInfo version at once and the
+commit once status.get has answered (one background call per server start, or the status view);
+if the two versions differ, the loop's 10km was upgraded after its server started, and the page
+says to restart mtv to reconnect. The sidebar shows mtv's version and the loop's 10km; the settings page shows both, and
 each loop's 10km in the list of loops.
 
 If the server exits, mtv restarts it after 1, 2, 4 ... up to 60 seconds; meanwhile the page shows
@@ -302,8 +304,8 @@ counts as an error, as does one whose worker dies or whose module fails to impor
 the run (exit 130). `python3 tests/run.py -v TestServer` runs only the tests whose id contains
 `TestServer`, with a line and a time for each (and a skipped test's reason).
 
-The GitHub workflow (`.github/workflows/test.yml`) runs on pull requests to main and pushes to
-main, on Python 3.9 and 3.14 (pinned): `make test`, then `make smoke` (Playwright, pinned per
+The GitHub workflow (`.github/workflows/test.yml`) runs on pull requests to main, and on pushes
+to main and release tags from the image workflow (see [Releases](#releases)), on Python 3.9 and 3.14 (pinned): `make test`, then `make smoke` (Playwright, pinned per
 Python, with its Chromium), `make parity` against 10km's main (checked out beside mtv) and `make
 conformance` with the MCP SDK in a virtualenv of its own. To run them locally as CI does:
 
@@ -384,14 +386,16 @@ To release `X.Y.Z`:
    highest `vX.Y.Z` tag on `main` that passes `check-release`, so a stray tag is skipped),
    checked against the remote right before pushing (`scripts/still-newest`, on a copy of the
    git directory): a patch to an older release, a manual run on an older tag, or a release
-   tagged meanwhile doesn't move `latest` back.
+   tagged meanwhile doesn't move `latest` back. After the push it checks that the pushed
+   linux/amd64 image's layers (diff_ids) are the smoke-tested image's, and fails if not.
 4. Start the next version: on `main`, set `__version__` to the next version and add an empty
    `## [Unreleased] (X.Y.Z)` section to `CHANGELOG.md`.
 
 Builds of `main` (each push, a manual run, and a weekly run that rebuilds without the cache,
 for newer Debian and Python packages) publish `:main` and `:sha-<commit>`, never `:latest`; a
-manual run on another branch publishes nothing. Runs are one at a time (for main, and for all
-tags), so an older run can't push `:main` or `:latest` after a newer one.
+manual run on another branch publishes nothing. Runs of one ref are one at a time, so an older
+run of main can't push `:main` after a newer one; each tag has its own, so no tag's run is
+dropped.
 Releases aren't rebuilt: a release's image keeps the packages it was built with until the
 next release. Every checkout in the workflows is made with `persist-credentials: false`, so no
 token is left in `.git/config`; the image copies only `mtv/` in any case. A tag that fails the

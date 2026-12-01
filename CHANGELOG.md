@@ -12,9 +12,12 @@ loops on 10km 0.1.0, which have neither.
   and its `format` is 1. Otherwise, on a 10km 0.1.0 loop or with a format mtv doesn't read
   (then with a `note` saying so), it gives `status.report`'s text as before.
 - Each loop's 10km version: `/api/loops` and `/api/<loop>/live` give `tenkm`, `{version,
-  commit}`, from status.get's `version` (asked once per server start, and kept fresh by the
-  status view), else the server's serverInfo version with `commit` null (a 10km 0.1.0 reports
-  something else there, such as a git describe), else null. live's `version` stays mtv's.
+  commit}`: at once the server's serverInfo version with `commit` null (10km 0.2 reports its
+  version there; a 10km 0.1.0 something else, such as a git describe), then, once status.get
+  has answered (one background call per server start, never waited for, or the status view),
+  its `version` with the commit; null when neither says. When the two differ, the server is
+  older than the loop's 10km (upgraded since it started): `server` and `stale: true`, and the
+  page says to restart mtv to reconnect. live's `version` stays mtv's.
 - `/api/<loop>/opsessions` rows have `status` and `ended_at`, for each session's duration.
 - The status view, on a 10km 0.2 loop, is a page built from status.get: the loop, the
   dispatcher (with OVERDUE), the budget, the current cycle with its tasks and how long it has
@@ -31,12 +34,14 @@ loops on 10km 0.1.0, which have neither.
   CHANGELOG.md (`scripts/check-release`) and be on main; then the tests run, the image is
   smoke-tested on linux/amd64 (`mtv --version`, and `tests/image_smoke.py`: mtv's server on a
   fake loop, no git directory or credentials in the image) and that build is pushed, with a
-  linux/arm64 build, as `:X.Y.Z`,
-  `:sha-<commit>` and, for the newest release only (`scripts/newest-release`, checked again
-  right before pushing by `scripts/still-newest`), `:latest`. Builds of main, and a weekly
-  rebuild of main, push `:main` and `:sha-<commit>`; runs are serialised, so an older one
-  can't move `:main` or `:latest` back. README: a Releases section. The test
-  workflow can be called by it (`workflow_call`). Tested in `tests/test_release.py`.
+  linux/arm64 build, as `:X.Y.Z`, `:sha-<commit>` and, for the newest release only
+  (`scripts/newest-release`, checked again right before pushing by `scripts/still-newest`),
+  `:latest`; then the pushed amd64 image's layers must be the tested image's. Builds of main,
+  and a weekly rebuild of main, push `:main` and `:sha-<commit>`; main's runs are one at a
+  time, so an older one can't move `:main` back, and each tag runs in its own group. README: a
+  Releases section. Tested in `tests/test_release.py`.
+- The test workflow runs on pull requests to main, and from the image workflow
+  (`workflow_call`) on pushes to main and tags, no longer also on its own on pushes to main.
 
 ### Changed
 

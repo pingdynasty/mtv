@@ -11,9 +11,9 @@ name: image
 # fake loop, no git directory or credentials in it); the amd64 image pushed is built from
 # that build's cache, the image that passed; linux/arm64 is built from the same Dockerfile
 # and isn't smoke-tested. Releases aren't rebuilt weekly: the weekly run rebuilds main only.
-# Runs are serialised (one at a time for main, one for all tags), so an older run can't
-# push `main` or `latest` after a newer one. GitHub keeps one waiting run per group: two
-# tags pushed while a tag's run is going leave only the later waiting; re-run the other.
+# Runs of one ref are serialised (main's one at a time, so an older run can't push `main`
+# after a newer one); each tag has its own group, so no tag's run is dropped. After the push,
+# the pushed amd64 image's layers must be mtv:smoke's: the image that was tested.
 
 on:
   push:
@@ -27,7 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: image-${{ github.ref_type == 'tag' && 'releases' || github.ref }}
+  group: image-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -116,6 +116,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push
+        id: push
         # amd64 from the smoke build's cache: the image that passed the smoke test.
         uses: docker/build-push-action@v6
         with:
@@ -125,3 +126,17 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
+      - name: The pushed amd64 image is the tested one
+        # Its layers (the config's diff_ids) must be mtv:smoke's, layer for layer.
+        env:
+          PUSHED: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
+        run: |
+          tested=$(docker image inspect mtv:smoke --format '{{json .RootFS.Layers}}' | grep -o 'sha256:[0-9a-f]*')
+          pushed=$(docker buildx imagetools inspect "$PUSHED" --format '{{json (index .Image "linux/amd64").RootFS.DiffIDs}}' \
+            | grep -o 'sha256:[0-9a-f]*')
+          if [ -z "$tested" ] || [ "$tested" != "$pushed" ]; then
+            echo "image: the pushed linux/amd64 image ($PUSHED) has other layers than the smoke-tested mtv:smoke" >&2
+            echo "tested:" >&2; echo "$tested" >&2; echo "pushed:" >&2; echo "$pushed" >&2
+            exit 1
+          fi
+          echo "the pushed linux/amd64 image has the smoke-tested layers:"; echo "$tested"

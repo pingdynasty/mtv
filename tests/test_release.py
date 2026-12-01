@@ -251,10 +251,12 @@ class TestWorkflow(unittest.TestCase):
         self.assertIn('\n  test:\n    needs: release\n    uses: ./.github/workflows/test.yml\n', text)
         self.assertIn('\n  workflow_call:', read(os.path.join(WORKFLOWS, 'test.yml')))
         self.assertIn('\n  image:\n    needs: test\n', job(text, 'image'))
-        # only main and release tags publish; runs are serialised, tags in one group
+        # only main and release tags publish; runs of one ref are serialised, each tag its own
         self.assertIn("if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'", job(text, 'image'))
-        self.assertIn("group: image-${{ github.ref_type == 'tag' && 'releases' || github.ref }}", text)
-        self.assertIn('cancel-in-progress: false', text)
+        self.assertIn("concurrency:\n  group: image-${{ github.ref }}\n  cancel-in-progress: false\n", text)
+        tests = read(os.path.join(WORKFLOWS, 'test.yml'))
+        self.assertNotIn('\n  push:', tests)                       # main's tests: image.yml's test job
+        self.assertIn('\n  pull_request:\n    branches: [main]\n', tests)
 
     def test_tags(self):
         """X.Y.Z for a release, latest only by the newest step, main and sha-* for main."""
@@ -291,6 +293,33 @@ class TestWorkflow(unittest.TestCase):
         self.assertIn('-v "$PWD/tests:/opt/mtv-tests:ro" --entrypoint python3 mtv:smoke', script)
         self.assertIn('/opt/mtv-tests/image_smoke.py --version "$want" --home /opt/mtv', script)
         self.assertIn('COPY mtv /opt/mtv/mtv', read(os.path.join(REPO, 'Dockerfile')))   # what --home holds
+
+    def test_the_pushed_image_is_checked_against_the_tested_one(self):
+        """After the push, the pushed linux/amd64 image's diff_ids must be mtv:smoke's: run here
+        with a stand-in `docker` giving the layers each command would."""
+        image = job(workflow(), 'image')
+        self.assertIn('      - name: Build and push\n        id: push\n', image)
+        after = image.split('- name: Build and push')[1]
+        self.assertIn('PUSHED: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}', after)
+        script = step(after, '- name: The pushed amd64 image is the tested one')
+        tmp = tempfile.mkdtemp(prefix='mtv-wf-docker-')
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        with open(os.path.join(tmp, 'docker'), 'w') as f:
+            f.write('#!/bin/sh\ncase "$1 $2" in\n'
+                    '  "image inspect") echo "$TESTED";;\n'
+                    '  "buildx imagetools") case "$*" in *\'"linux/amd64"\'*) echo "$PUSHED_LAYERS";; *) exit 3;; esac;;\n'
+                    '  *) exit 2;;\nesac\n')
+        os.chmod(os.path.join(tmp, 'docker'), 0o755)
+        a, b = '"sha256:' + 'a' * 64 + '"', '"sha256:' + 'b' * 64 + '"'
+        env = dict(os.environ, PATH=tmp + os.pathsep + os.environ.get('PATH', ''), PUSHED='ghcr.io/alice/mtv@sha256:x')
+        run = lambda tested, pushed: subprocess.run(['bash', '-e', '-c', script], capture_output=True, text=True,
+                                                    env=dict(env, TESTED=tested, PUSHED_LAYERS=pushed),
+                                                    stdin=subprocess.DEVNULL)
+        self.assertEqual(run(f'[{a},{b}]', f'[{a},{b}]').returncode, 0)
+        p = run(f'[{a},{b}]', f'[{a}]')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('other layers than the smoke-tested mtv:smoke', p.stderr)
+        self.assertEqual(run('', '').returncode, 1)                   # nothing to compare: a failure
 
     def test_no_token_in_the_checkouts(self):
         """Every checkout in every workflow is without persisted credentials (actions/checkout
