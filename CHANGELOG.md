@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased] (0.2.0)
+## [0.2.0] - 2026-12-01
 
 Reads 10km 0.2's status report as data and shows each loop's 10km version; still works with
 loops on 10km 0.1.0, which have neither.
