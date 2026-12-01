@@ -171,13 +171,9 @@ class TestRunning(unittest.TestCase):
         self.assertIn('TENKM', out.getvalue())
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class TestStatus(unittest.TestCase):
-    """status.get (M114): golden_status/<fixture>.json equals the real answer but for the clock and
-    the 10km; golden_status/rich.json has the real answer's keys."""
+    """status.get (M114): golden_status/<fixture>.json equals the real answer but for the clock,
+    the 10km and fields 10km adds; golden_status/rich.json has no key the real answer lacks."""
 
     def load(self, name):
         import json
@@ -189,21 +185,34 @@ class TestStatus(unittest.TestCase):
         got = dict(want, generated_at='2026-12-01T10:00:00Z', version={'tenkm': '0.2.3', 'commit': 'ffff'})
         got['sessions'] = {'active': [dict(s, running_secs=1) for s in want['sessions']['active']], 'inactive': []}
         got['escalations'] = [dict(e, open_secs=2) for e in want['escalations']]
-        self.assertEqual(parity.check_status('basic', returns(got)), [])
+        self.assertEqual(parity.check_status('basic', returns(got)), ([], []))
         got['backlog_open'] = 9
-        problems = parity.check_status('basic', returns(got))
+        problems, _ = parity.check_status('basic', returns(got))
         self.assertEqual(len(problems), 1)
         self.assertIn('differs from golden_status/basic.json', problems[0])
 
-    def test_rich_has_the_real_keys(self):
+    def test_added_fields_are_notes(self):
         got = self.load('basic')
-        self.assertEqual(parity.check_status('fresh', returns(got)), [])      # no fresh.json: shape only
         got['loop'] = dict(got['loop'], new_field=1)
-        got['sessions']['active'][0].pop('pid')
-        problems = parity.check_status('fresh', returns(got))
-        self.assertEqual(len(problems), 3, problems)                         # loop; both active sessions
-        self.assertIn("status.loop: keys ['new_field']", problems[0])
-        self.assertIn("status.sessions.active[0]: keys ['pid']", problems[1])
+        got['sessions']['active'][0]['tty'] = 'pts/1'
+        problems, notes = parity.check_status('basic', returns(got))     # equal but for the new fields
+        self.assertEqual(problems, [])
+        self.assertEqual(notes, ['the real answer has status.loop.new_field, which golden_status/rich.json lacks',
+                                 'the real answer has status.sessions.active[].tty, which golden_status/rich.json lacks'])
 
-    def test_shape_skips_empty_lists_and_nulls(self):
-        self.assertEqual(parity.status_shape_problems({'a': [{'x': 1}], 'b': {'y': 1}}, {'a': [], 'b': None}), [])
+    def test_rich_keys_the_real_answer_lacks_fail(self):
+        got = self.load('basic')
+        self.assertEqual(parity.check_status('fresh', returns(got)), ([], []))      # no fresh.json: keys only
+        got['sessions']['active'][0].pop('pid')
+        del got['dispatcher']['overdue']
+        problems, notes = parity.check_status('fresh', returns(got))
+        self.assertEqual(notes, [])
+        self.assertEqual(problems, ['golden_status/rich.json has status.dispatcher.overdue, which the real answer lacks',
+                                    'golden_status/rich.json has status.sessions.active[].pid, which the real answer lacks'])
+
+    def test_keys_skip_empty_lists_and_nulls(self):
+        self.assertEqual(parity.status_keys({'a': [{'x': 1}], 'b': {'y': 1}}, {'a': [], 'b': None}), ([], []))
+
+
+if __name__ == '__main__':
+    unittest.main()
