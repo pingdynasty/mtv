@@ -256,7 +256,8 @@ def check_status(kind, call, server_version=None):
     server_version: the fresh server's serverInfo.version, which version.tenkm must equal."""
     got = call('status.get', {})
     problems = []
-    tenkm = (got.get('version') or {}).get('tenkm') if isinstance(got, dict) else None
+    v = got.get('version') if isinstance(got, dict) else None
+    tenkm = v.get('tenkm') if isinstance(v, dict) else None
     if server_version is not None and tenkm != server_version:
         problems.append(f"version.tenkm is {tenkm!r} but a fresh server's serverInfo.version is "
                         f"{server_version!r}: mtv would show every 10km 0.2 loop as stale")

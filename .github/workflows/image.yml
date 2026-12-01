@@ -15,7 +15,8 @@ name: image
 # layers are found to be mtv:smoke's (the image that was tested). Runs of one ref are
 # serialised (main's one at a time, so an older run can't push `main` after a newer one);
 # each tag has its own group, so no tag's run is dropped. `latest` is set by a last job in
-# one group shared by every run, which checks the tag is still the newest release first.
+# one group shared by every run, which tags the newest release's X.Y.Z image (whichever run
+# it is), found on the remote right before.
 
 on:
   push:
@@ -63,13 +64,15 @@ jobs:
     permissions:
       contents: read
       packages: write
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0  # tags and main, for scripts/still-newest
           persist-credentials: false  # no token in .git/config
+      - name: Image name in lower case
+        # Registry names must be lower case; the owner's name may not be.
+        shell: bash
+        run: echo "IMAGE=$(printf '%s' "$IMAGE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - name: Build for the smoke test
@@ -120,6 +123,7 @@ jobs:
           cache-from: type=gha
       - name: The pushed amd64 image is the tested one
         # Its layers (the config's diff_ids) must be mtv:smoke's, layer for layer, before any tag.
+        shell: bash  # bash --noprofile --norc -eo pipefail; GitHub's default is bash -e
         env:
           PUSHED: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
         run: |
@@ -136,6 +140,7 @@ jobs:
       - name: Tag the pushed image
         # X.Y.Z and sha-<commit> for a release, main and sha-<commit> for main; latest is the
         # next job's.
+        shell: bash
         env:
           PUSHED: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
           TAGS: ${{ steps.meta.outputs.tags }}
@@ -146,11 +151,12 @@ jobs:
           [ "${#args[@]}" -gt 0 ] || { echo "image: no tags for $PUSHED" >&2; exit 1; }
           docker buildx imagetools create "${args[@]}" "$PUSHED"
 
-  # `latest` only for the newest release, in one group for every run: checked against the
-  # remote (scripts/still-newest, on a copy of the git directory) right before it is set, so a
-  # patch to an older release, a manual run on an older tag, or a release tagged meanwhile
-  # can't move it back. GitHub keeps one waiting job per group: if two tags' jobs wait, the
-  # earlier is cancelled; when that was the newest release's, re-run its latest job.
+  # `latest` is the newest release (scripts/newest-release, on the remote now: still-newest's
+  # `newest`), whichever tag's run this is: this job tags that release's pushed X.Y.Z image
+  # `latest`, so a patch to an older release, a manual run on an older tag, or a release tagged
+  # meanwhile can't move it back, and a cancelled waiting run of this job (one group for all
+  # runs) loses nothing, as the next one tags the same. If the newest release's image isn't
+  # pushed yet, it skips with a note: that release's own run tags it.
   latest:
     needs: image
     if: github.ref_type == 'tag'
@@ -166,23 +172,31 @@ jobs:
         with:
           fetch-depth: 0  # tags and main, for scripts/still-newest
           persist-credentials: false
-      - name: Is this the newest release?
+      - name: Image name in lower case
+        shell: bash
+        run: echo "IMAGE=$(printf '%s' "$IMAGE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+      - name: The newest release
         id: newest
         run: scripts/still-newest "$GITHUB_REF_NAME"
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - uses: docker/setup-buildx-action@v3
-        if: steps.newest.outputs.latest == 'true'
+        if: steps.newest.outputs.newest != ''
       - uses: docker/login-action@v3
-        if: steps.newest.outputs.latest == 'true'
+        if: steps.newest.outputs.newest != ''
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Tag it latest
-        if: steps.newest.outputs.latest == 'true'
+        if: steps.newest.outputs.newest != ''
+        shell: bash
         env:
-          PUSHED: ${{ env.IMAGE }}@${{ needs.image.outputs.digest }}
+          NEWEST: ${{ steps.newest.outputs.newest }}
         run: |
-          [ -n "${PUSHED#*@}" ] || { echo "latest: no digest from the image job" >&2; exit 1; }
-          docker buildx imagetools create -t "$IMAGE:latest" "$PUSHED"
+          release="$IMAGE:${NEWEST#v}"
+          if ! docker buildx imagetools inspect "$release" > /dev/null 2>&1; then
+            echo "::notice::latest: $release isn't pushed yet; its own run tags it latest"
+            exit 0
+          fi
+          docker buildx imagetools create -t "$IMAGE:latest" "$release"

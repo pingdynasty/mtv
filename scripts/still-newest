@@ -2,8 +2,9 @@
 # Usage: scripts/still-newest <tag>
 #
 # Writes latest=true if <tag> is the newest release (scripts/newest-release) on the remote
-# now, else latest=false, to $GITHUB_OUTPUT (stdout without it): for the image workflow,
-# right before it pushes `latest`, so a release tagged while it ran keeps `latest`. It
+# now, else latest=false, and newest=<the newest release> (empty if none), to $GITHUB_OUTPUT
+# (stdout without it): for the image workflow's latest job, which tags that release's image
+# `latest` right before, so a release tagged while it ran keeps `latest`. It
 # fetches the remote's tags and main into a copy of the repo's git directory in a temporary
 # directory, leaving the checkout untouched. GITHUB_TOKEN, if set, reaches that one fetch
 # through git's GIT_CONFIG_* environment: never argv, never a config file. If the fetch or
@@ -33,3 +34,4 @@ else
 fi
 newest=$("$here/newest-release" "$copy/git" origin/main) || fail "newest-release failed"
 if [ "$newest" = "$tag" ]; then echo latest=true >> "$out"; else echo latest=false >> "$out"; fi
+echo "newest=$newest" >> "$out"

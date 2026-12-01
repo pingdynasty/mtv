@@ -14,7 +14,8 @@ loops on 10km 0.1.0, which have neither.
 - Each loop's 10km version: `/api/loops` and `/api/<loop>/live` give `tenkm`, `{version,
   commit}`: at once the server's serverInfo version with `commit` null (10km 0.2 reports its
   version there; a 10km 0.1.0 something else, such as a git describe), then, once status.get
-  has answered (one background call per server start, never waited for, or the status view),
+  has answered (one background call per server start, never waited for and tried again 300 s
+  after a failure, or the status view),
   its `version` with the commit; null when neither says. When the two differ, the server is
   older than the loop's 10km (upgraded since it started): `server` and `stale: true`, and the
   page says to restart mtv to reconnect. live's `version` stays mtv's.
@@ -36,8 +37,8 @@ loops on 10km 0.1.0, which have neither.
   fake loop, no git directory or credentials in the image) and that build is pushed by
   digest, with a linux/arm64 build; once the pushed amd64 image's layers are found to be the
   tested image's, the digest is tagged `:X.Y.Z` and `:sha-<commit>`, and a last job, one at a
-  time across all runs, tags it `:latest` for the newest release only (`scripts/newest-release`,
-  checked again right before by `scripts/still-newest`). Builds of main, and a weekly rebuild
+  time across all runs, tags the newest release's `:X.Y.Z` image `:latest` (`scripts/newest-release`
+  on the remote, right before, by `scripts/still-newest`), whichever tag's run it is. Builds of main, and a weekly rebuild
   of main, push `:main` and `:sha-<commit>`; main's runs are one at a time, so an older one
   can't move `:main` back, and each tag runs in its own group. README: a
   Releases section. Tested in `tests/test_release.py`.

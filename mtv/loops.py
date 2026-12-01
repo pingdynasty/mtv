@@ -200,7 +200,12 @@ class Loop:
         if fetch:
             t = threading.Thread(target=self._fetch_version, args=(c,), name=f'version {self.id}', daemon=True)
             self.version_thread = t
-            t.start()
+            try:
+                t.start()
+            except RuntimeError:                         # no thread to be had: try again later
+                with self._version_lock:
+                    if self._fetching is c:
+                        self._failed_at = self.clock()
         if got is None:
             return {'version': sv, 'commit': None} if sv else None
         if sv and sv != got['version']:

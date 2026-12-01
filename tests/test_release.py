@@ -195,9 +195,10 @@ class TestReleaseScripts(unittest.TestCase):
         shutil.copy(CHECK, os.path.join(r.path, 'scripts'))
         self.assertEqual(r.newest(), 'v0.13.0\n')   # no check-release in it: not checked
 
-    def test_latest_only_for_the_newest_release(self):
-        """The latest job's `newest` step: latest only for the tag that is the remote's newest
-        release now."""
+    def test_latest_is_the_newest_release(self):
+        """The latest job: still-newest names the remote's newest release, whichever tag's run
+        this is, and that release's X.Y.Z image is tagged latest; skipped, with a note, while
+        that image isn't pushed yet."""
         r = Repo(self)
         r.origin(self)
         for v in ('0.1.0', '0.2.0', '0.9.3', '0.10.0'):
@@ -209,7 +210,26 @@ class TestReleaseScripts(unittest.TestCase):
         for name, want in (('v0.10.0', 'true'), ('v0.9.3', 'false'), ('v0.2.0', 'false')):
             with self.subTest(name=name):
                 p, out = r.run(script, GITHUB_REF_NAME=name)
-                self.assertEqual((p.returncode, out), (0, f'latest={want}\n'), p.stderr)
+                self.assertEqual((p.returncode, out), (0, f'latest={want}\nnewest=v0.10.0\n'), p.stderr)
+        tag = step(latest, '- name: Tag it latest')
+        env = dict(TestWorkflow.stub_docker(self), IMAGE='ghcr.io/alice/mtv', NEWEST='v0.10.0')
+        p = TestWorkflow.bash(self, tag, env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(read(env['CALLS']).split('\n'), ['-t', 'ghcr.io/alice/mtv:latest', 'ghcr.io/alice/mtv:0.10.0', ''])
+        os.remove(env['CALLS'])
+        p = TestWorkflow.bash(self, tag, dict(env, INSPECT_FAILS='1'))                 # not pushed yet
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("::notice::latest: ghcr.io/alice/mtv:0.10.0 isn't pushed yet", p.stdout)
+        self.assertFalse(os.path.exists(env['CALLS']))
+
+    def test_image_name_in_lower_case(self):
+        image = job(workflow(), 'image')
+        script = re.search(r'- name: Image name in lower case\n(?:        #[^\n]*\n)*        shell: bash\n'
+                           r'        run: ([^\n]*)\n', image).group(1)
+        r = Repo(self)
+        p, _ = r.run(script, IMAGE='ghcr.io/Alice/mtv', GITHUB_ENV=os.path.join(r.temp, 'env'))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(read(os.path.join(r.temp, 'env')), 'IMAGE=ghcr.io/alice/mtv\n')
 
     def test_still_newest_leaves_the_checkout_alone(self):
         """still-newest fetches the remote's tags and main into a copy of the git directory: a
@@ -221,7 +241,7 @@ class TestReleaseScripts(unittest.TestCase):
         r.git('push', '-q', 'origin', 'main:refs/heads/main', 'v0.2.0')
         still = os.path.join(r.path, 'scripts', 'still-newest')
         p, out = r.run(f'{still} v0.2.0')
-        self.assertEqual((out, p.returncode), ('latest=true\n', 0), p.stderr)
+        self.assertEqual((out, p.returncode), ('latest=true\nnewest=v0.2.0\n', 0), p.stderr)
         r.git('switch', '-q', '-c', 'later')        # v0.3.0, released by someone else
         r.release('0.3.0')
         r.git('push', '-q', 'origin', 'later:refs/heads/main', 'v0.3.0')
@@ -231,7 +251,7 @@ class TestReleaseScripts(unittest.TestCase):
         r.git('update-ref', 'refs/remotes/origin/main', tag)
         before = (r.git('for-each-ref'), r.git('config', '--list', '--local'))
         p, out = r.run(f'{still} v0.2.0', GITHUB_TOKEN='t0ken')
-        self.assertEqual((out, p.returncode), ('latest=false\n', 0), p.stderr)
+        self.assertEqual((out, p.returncode), ('latest=false\nnewest=v0.3.0\n', 0), p.stderr)
         self.assertEqual((r.git('for-each-ref'), r.git('config', '--list', '--local')), before)
         self.assertNotIn('t0ken', read(os.path.join(r.path, '.git', 'config')))
         r.git('remote', 'set-url', 'origin', os.path.join(r.path, 'no-such-remote'))
@@ -270,13 +290,13 @@ class TestWorkflow(unittest.TestCase):
         self.assertIn('type=semver,pattern={{version}}', image)
         self.assertIn('type=sha', image)
         self.assertNotIn('value=latest', image)
-        self.assertIn('digest: ${{ steps.push.outputs.digest }}', image)    # the job's output
         latest = job(workflow(), 'latest')
         self.assertIn("needs: image\n    if: github.ref_type == 'tag'\n", latest)
         self.assertIn('concurrency:\n      group: image-latest\n      cancel-in-progress: false\n', latest)
-        self.assertIn('PUSHED: ${{ env.IMAGE }}@${{ needs.image.outputs.digest }}', latest)
-        self.assertIn('docker buildx imagetools create -t "$IMAGE:latest" "$PUSHED"', latest)
-        self.assertEqual(latest.count("if: steps.newest.outputs.latest == 'true'"), 3)
+        self.assertEqual(latest.count("if: steps.newest.outputs.newest != ''"), 3)
+        for name in ('image', 'latest'):                              # registry names in lower case
+            self.assertIn('''run: echo "IMAGE=$(printf '%s' "$IMAGE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"''',
+                          job(workflow(), name))
 
     def test_the_tested_build_is_pushed_by_digest_then_tagged(self):
         """The smoke test runs on a build whose cache the push reuses (no new pull, no
@@ -313,7 +333,8 @@ class TestWorkflow(unittest.TestCase):
         with open(os.path.join(tmp, 'docker'), 'w') as f:
             f.write('#!/bin/sh\ncase "$1 $2 $3" in\n'
                     '  "image inspect "*) echo "$TESTED";;\n'
-                    '  "buildx imagetools inspect") case "$*" in *\'"linux/amd64"\'*) echo "$PUSHED_LAYERS";; *) exit 3;; esac;;\n'
+                    '  "buildx imagetools inspect") [ -z "$INSPECT_FAILS" ] || exit 1;'
+                    ' case "$*" in *\'"linux/amd64"\'*) echo "$PUSHED_LAYERS";; *) echo inspected;; esac;;\n'
                     '  "buildx imagetools create") shift 3; printf "%s\\n" "$@" >> "$CALLS";;\n'
                     '  *) exit 2;;\nesac\n')
         os.chmod(os.path.join(tmp, 'docker'), 0o755)
@@ -321,7 +342,8 @@ class TestWorkflow(unittest.TestCase):
                     PUSHED='ghcr.io/alice/mtv@sha256:' + 'c' * 64)
 
     def bash(self, script, env):
-        """A step's script as GitHub runs a bash step: bash -eo pipefail."""
+        """A step's script as GitHub runs a step with `shell: bash`: bash -eo pipefail (its
+        default, without `shell`, is bash -e)."""
         return subprocess.run(['bash', '-eo', 'pipefail', '-c', script], capture_output=True, text=True, env=env,
                               stdin=subprocess.DEVNULL)
 
@@ -330,6 +352,9 @@ class TestWorkflow(unittest.TestCase):
         after = job(workflow(), 'image').split('- name: Build and push by digest')[1]
         self.assertIn('PUSHED: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}', after)
         script = step(after, '- name: The pushed amd64 image is the tested one')
+        for name in ('The pushed amd64 image is the tested one', 'Tag the pushed image'):
+            rest = after[after.index(name):]
+            self.assertIn('\n        shell: bash', rest[:rest.index('run: |')])
         env = self.stub_docker()
         a, b = '"sha256:' + 'a' * 64 + '"', '"sha256:' + 'b' * 64 + '"'
         run = lambda tested, pushed: self.bash(script, dict(env, TESTED=tested, PUSHED_LAYERS=pushed))

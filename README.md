@@ -108,7 +108,8 @@ answered issues, the first four of each and how many more by severity, counts, r
 and its `version` gives the loop's 10km and commit; on a 10km 0.1.0 loop, the status view is
 `status.report`'s text and the version is what the server reports in serverInfo (a 10km 0.1.0
 has no release number of its own there). mtv shows the serverInfo version at once and the
-commit once status.get has answered (one background call per server start, or the status view);
+commit once status.get has answered (one background call per server start, tried again 300 s
+after a failure, or the status view);
 if the two versions differ, the loop's 10km was upgraded after its server started, and the page
 says to restart mtv to reconnect. The sidebar shows mtv's version and the loop's 10km; the settings page shows both, and
 each loop's 10km in the list of loops.
@@ -384,13 +385,14 @@ To release `X.Y.Z`:
    Dockerfile but not smoke-tested. It checks the pushed linux/amd64 image's layers (diff_ids)
    are the smoke-tested image's, failing (with nothing tagged) if not, and only then tags the
    digest `ghcr.io/<owner>/mtv:X.Y.Z` and `:sha-<commit>`. A last job, one at a time across
-   all runs, tags it `:latest` if it is the newest release (`scripts/newest-release`: the
-   highest `vX.Y.Z` tag on `main` that passes `check-release`, so a stray tag is skipped),
-   checked against the remote right before (`scripts/still-newest`, on a copy of the git
-   directory): a patch to an older release, a manual run on an older tag, or a release tagged
-   meanwhile doesn't move `latest` back. GitHub keeps one waiting job in that group: if two
-   tags' latest jobs wait, the earlier is cancelled; re-run it if it was the newest
-   release's.
+   all runs, tags `:latest` the newest release's `:X.Y.Z` image, whichever tag's run it is:
+   the newest release (`scripts/newest-release`: the highest `vX.Y.Z` tag on `main` that
+   passes `check-release`, so a stray tag is skipped) is found on the remote right before
+   (`scripts/still-newest`, on a copy of the git directory). So a patch to an older release,
+   a manual run on an older tag, or a release tagged meanwhile doesn't move `latest` back, and
+   a waiting job GitHub cancels loses nothing: the next one tags the same image. While the
+   newest release's image isn't pushed yet, the job skips with a note; that release's own
+   run tags it. Image names are lower-cased for the registry.
 4. Start the next version: on `main`, set `__version__` to the next version and add an empty
    `## [Unreleased] (X.Y.Z)` section to `CHANGELOG.md`.
 
