@@ -199,13 +199,11 @@ class Loop:
                 self._fetching, self._failed_at = c, None   # one call at a time (single flight)
         if fetch:
             t = threading.Thread(target=self._fetch_version, args=(c,), name=f'version {self.id}', daemon=True)
-            self.version_thread = t
             try:
                 t.start()
-            except RuntimeError:                         # no thread to be had: try again later
-                with self._version_lock:
-                    if self._fetching is c:
-                        self._failed_at = self.clock()
+                self.version_thread = t
+            except RuntimeError as e:                    # no thread to be had: try again later
+                self._version_failed(c, f"can't start its thread: {e}")
         if got is None:
             return {'version': sv, 'commit': None} if sv else None
         if sv and sv != got['version']:
@@ -219,6 +217,10 @@ class Loop:
             why = 'its answer has no version'
         except Exception as e:                           # a thread of its own: never let it die silently
             why = f'{type(e).__name__}: {e}'
+        self._version_failed(c, why)
+
+    def _version_failed(self, c, why):
+        """Note, in one line, why status.get gave no version; retry it after VERSION_RETRY."""
         print(f'mtv: {self.id}: status.get for the 10km version failed ({why}); '
               f'serverInfo\'s version stands, retried in {VERSION_RETRY:.0f} s', file=sys.stderr, flush=True)
         with self._version_lock:

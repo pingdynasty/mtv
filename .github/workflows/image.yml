@@ -14,9 +14,9 @@ name: image
 # The image is pushed by digest only; its tags are added once the pushed amd64 image's
 # layers are found to be mtv:smoke's (the image that was tested). Runs of one ref are
 # serialised (main's one at a time, so an older run can't push `main` after a newer one);
-# each tag has its own group, so no tag's run is dropped. `latest` is set by a last job in
-# one group shared by every run, which tags the newest release's X.Y.Z image (whichever run
-# it is), found on the remote right before.
+# each tag has its own group, so no tag's run is dropped. `latest` is set by a last job of
+# every tag's run, one at a time across runs: it finds the newest release on the remote and
+# points `latest` at that release's X.Y.Z image, which need not be this run's.
 
 on:
   push:
@@ -151,12 +151,14 @@ jobs:
           [ "${#args[@]}" -gt 0 ] || { echo "image: no tags for $PUSHED" >&2; exit 1; }
           docker buildx imagetools create "${args[@]}" "$PUSHED"
 
-  # `latest` is the newest release (scripts/newest-release, on the remote now: still-newest's
-  # `newest`), whichever tag's run this is: this job tags that release's pushed X.Y.Z image
-  # `latest`, so a patch to an older release, a manual run on an older tag, or a release tagged
-  # meanwhile can't move it back, and a cancelled waiting run of this job (one group for all
-  # runs) loses nothing, as the next one tags the same. If the newest release's image isn't
-  # pushed yet, it skips with a note: that release's own run tags it.
+  # `latest` is the newest release (scripts/newest-release, on the remote now, by
+  # still-newest), whichever tag's run this is: this job points `latest` at that release's
+  # pushed X.Y.Z image, so a patch to an older release, a manual run on an older tag, or a
+  # release tagged meanwhile can't move it back, and a cancelled waiting run of this job (one
+  # group for all runs) loses nothing, as the next one tags the same. When the newest release
+  # is another tag whose image isn't pushed yet ("not found"), it skips with a note: that
+  # release's own run tags it. Any other failure, or a missing image of this run's own
+  # release, fails the job.
   latest:
     needs: image
     if: github.ref_type == 'tag'
@@ -177,7 +179,7 @@ jobs:
         run: echo "IMAGE=$(printf '%s' "$IMAGE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
       - name: The newest release
         id: newest
-        run: scripts/still-newest "$GITHUB_REF_NAME"
+        run: scripts/still-newest
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - uses: docker/setup-buildx-action@v3
@@ -195,8 +197,12 @@ jobs:
           NEWEST: ${{ steps.newest.outputs.newest }}
         run: |
           release="$IMAGE:${NEWEST#v}"
-          if ! docker buildx imagetools inspect "$release" > /dev/null 2>&1; then
-            echo "::notice::latest: $release isn't pushed yet; its own run tags it latest"
-            exit 0
+          if ! out=$(docker buildx imagetools inspect "$release" 2>&1); then
+            if [ "$NEWEST" != "$GITHUB_REF_NAME" ] && printf '%s\n' "$out" | grep -qi 'not found'; then
+              echo "::notice::latest: $release isn't pushed yet; its own run tags it latest"
+              exit 0
+            fi
+            echo "latest: can't inspect $release: $out" >&2
+            exit 1
           fi
           docker buildx imagetools create -t "$IMAGE:latest" "$release"

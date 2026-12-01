@@ -1,16 +1,14 @@
 #!/bin/sh
-# Usage: scripts/still-newest <tag>
+# Usage: scripts/still-newest
 #
-# Writes latest=true if <tag> is the newest release (scripts/newest-release) on the remote
-# now, else latest=false, and newest=<the newest release> (empty if none), to $GITHUB_OUTPUT
-# (stdout without it): for the image workflow's latest job, which tags that release's image
-# `latest` right before, so a release tagged while it ran keeps `latest`. It
-# fetches the remote's tags and main into a copy of the repo's git directory in a temporary
-# directory, leaving the checkout untouched. GITHUB_TOKEN, if set, reaches that one fetch
-# through git's GIT_CONFIG_* environment: never argv, never a config file. If the fetch or
-# the check fails (network, a clobbered tag), it warns (::warning::) and writes
-# latest=false: the push goes on, without `latest`.
-tag=${1:?usage: scripts/still-newest <tag>}
+# Writes newest=<the newest release on the remote now> (scripts/newest-release; empty if
+# there is none) to $GITHUB_OUTPUT (stdout without it): for the image workflow's latest job,
+# which points `latest` at that release's image right after, so a release tagged while a run
+# went on keeps `latest`. It fetches the remote's tags and main into a copy of the repo's git
+# directory in a temporary directory, leaving the checkout untouched. GITHUB_TOKEN, if set,
+# reaches that one fetch through git's GIT_CONFIG_* environment: never argv, never a config
+# file. If the fetch or the check fails (network, a clobbered tag), it warns (::warning::)
+# and writes an empty newest: `latest` is left as it is.
 out=${GITHUB_OUTPUT:-/dev/stdout}
 here=$(cd "$(dirname "$0")" && pwd -P)
 gitdir=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
@@ -18,7 +16,7 @@ copy=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/still-newest.XXXXXX") || exit 
 trap 'rm -rf "$copy"' EXIT
 fail() {
     echo "::warning::still-newest: $1; not tagging latest"
-    echo latest=false >> "$out"
+    echo newest= >> "$out"
     exit 0
 }
 cp -R "$gitdir" "$copy/git" || fail "can't copy the git directory"
@@ -33,5 +31,4 @@ else
         || fail "fetching the remote's tags and main failed"
 fi
 newest=$("$here/newest-release" "$copy/git" origin/main) || fail "newest-release failed"
-if [ "$newest" = "$tag" ]; then echo latest=true >> "$out"; else echo latest=false >> "$out"; fi
 echo "newest=$newest" >> "$out"

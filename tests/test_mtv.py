@@ -5,6 +5,7 @@ servers (tests/fake_loop_server.py, answering from tests/golden/). Standard libr
 """
 import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -931,6 +933,32 @@ class TestStatusAndVersions(Tmp):
         finally:
             lp.close()
         self.assertIsNone(Loop('none', 'none', os.path.join(self.tmp, 'none')).version())   # no server
+
+    def test_no_thread_for_status_get(self):
+        """If the background thread can't start, the failure is noted (one line on stderr) and
+        retried after VERSION_RETRY, like a failed call."""
+        class NoThread(threading.Thread):
+            def start(self):
+                raise RuntimeError("can't start new thread")
+        lp = Loop('nt', 'nt', self.loop_root('nt', 'basic', '--status', os.path.join(self.STATUS, 'rich.json'),
+                                             '--server-version', '0.2.0'))
+        try:
+            lp.call('loop.live')
+            err = io.StringIO()
+            with mock.patch.object(loops.threading, 'Thread', NoThread), mock.patch.object(loops.sys, 'stderr', err):
+                self.assertEqual(lp.version(), {'version': '0.2.0', 'commit': None})
+                self.assertEqual(lp.version(), {'version': '0.2.0', 'commit': None})   # not again yet
+            self.assertIsNone(lp.version_thread)
+            self.assertIsNotNone(lp._failed_at)
+            self.assertEqual(err.getvalue().count('\n'), 1)
+            self.assertIn("status.get for the 10km version failed (can't start its thread", err.getvalue())
+            failed = lp._failed_at
+            lp.clock = lambda: failed + loops.VERSION_RETRY                  # due: a real thread now
+            lp.version()
+            lp.version_thread.join(30)
+            self.assertEqual(lp.version(), {'version': '0.2.0', 'commit': 'a1b2c3d'})
+        finally:
+            lp.close()
 
     def test_status_view_refreshes_the_version(self):
         status = self.status_file(self.rich())

@@ -390,9 +390,10 @@ To release `X.Y.Z`:
    passes `check-release`, so a stray tag is skipped) is found on the remote right before
    (`scripts/still-newest`, on a copy of the git directory). So a patch to an older release,
    a manual run on an older tag, or a release tagged meanwhile doesn't move `latest` back, and
-   a waiting job GitHub cancels loses nothing: the next one tags the same image. While the
-   newest release's image isn't pushed yet, the job skips with a note; that release's own
-   run tags it. Image names are lower-cased for the registry.
+   a waiting job GitHub cancels loses nothing: the next one tags the same image. When the
+   newest release is another tag whose image isn't pushed yet, the job skips with a note
+   (that release's own run tags it); any other failure, or this run's own release's image
+   missing, fails it. Image names are lower-cased for the registry.
 4. Start the next version: on `main`, set `__version__` to the next version and add an empty
    `## [Unreleased] (X.Y.Z)` section to `CHANGELOG.md`.
 

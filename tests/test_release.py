@@ -206,20 +206,30 @@ class TestReleaseScripts(unittest.TestCase):
         r.git('push', '-q', 'origin', 'main:refs/heads/main', '--tags')
         latest = job(workflow(), 'latest')
         script = re.search(r'id: newest\n        run: ([^\n]*)\n', latest).group(1)
-        self.assertEqual(script, 'scripts/still-newest "$GITHUB_REF_NAME"')
-        for name, want in (('v0.10.0', 'true'), ('v0.9.3', 'false'), ('v0.2.0', 'false')):
+        self.assertEqual(script, 'scripts/still-newest')
+        for name in ('v0.10.0', 'v0.9.3', 'v0.2.0'):                    # whichever tag's run
             with self.subTest(name=name):
                 p, out = r.run(script, GITHUB_REF_NAME=name)
-                self.assertEqual((p.returncode, out), (0, f'latest={want}\nnewest=v0.10.0\n'), p.stderr)
+                self.assertEqual((p.returncode, out), (0, 'newest=v0.10.0\n'), p.stderr)
         tag = step(latest, '- name: Tag it latest')
         env = dict(TestWorkflow.stub_docker(self), IMAGE='ghcr.io/alice/mtv', NEWEST='v0.10.0')
-        p = TestWorkflow.bash(self, tag, env)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(read(env['CALLS']).split('\n'), ['-t', 'ghcr.io/alice/mtv:latest', 'ghcr.io/alice/mtv:0.10.0', ''])
-        os.remove(env['CALLS'])
-        p = TestWorkflow.bash(self, tag, dict(env, INSPECT_FAILS='1'))                 # not pushed yet
+        for ref in ('v0.10.0', 'v0.9.3'):
+            with self.subTest(ref=ref):
+                p = TestWorkflow.bash(self, tag, dict(env, GITHUB_REF_NAME=ref))
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(read(env['CALLS']).split('\n'),
+                                 ['-t', 'ghcr.io/alice/mtv:latest', 'ghcr.io/alice/mtv:0.10.0', ''])
+                os.remove(env['CALLS'])
+        missing = dict(env, INSPECT_FAILS='ERROR: ghcr.io/alice/mtv:0.10.0: not found')
+        p = TestWorkflow.bash(self, tag, dict(missing, GITHUB_REF_NAME='v0.9.3'))   # another's, not pushed yet
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("::notice::latest: ghcr.io/alice/mtv:0.10.0 isn't pushed yet", p.stdout)
+        p = TestWorkflow.bash(self, tag, dict(missing, GITHUB_REF_NAME='v0.10.0'))  # this run's own: a failure
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("can't inspect ghcr.io/alice/mtv:0.10.0", p.stderr)
+        p = TestWorkflow.bash(self, tag, dict(env, GITHUB_REF_NAME='v0.9.3', INSPECT_FAILS='denied'))  # another error
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('denied', p.stderr)
         self.assertFalse(os.path.exists(env['CALLS']))
 
     def test_image_name_in_lower_case(self):
@@ -240,8 +250,8 @@ class TestReleaseScripts(unittest.TestCase):
         tag = r.release('0.2.0')
         r.git('push', '-q', 'origin', 'main:refs/heads/main', 'v0.2.0')
         still = os.path.join(r.path, 'scripts', 'still-newest')
-        p, out = r.run(f'{still} v0.2.0')
-        self.assertEqual((out, p.returncode), ('latest=true\nnewest=v0.2.0\n', 0), p.stderr)
+        p, out = r.run(still)
+        self.assertEqual((out, p.returncode), ('newest=v0.2.0\n', 0), p.stderr)
         r.git('switch', '-q', '-c', 'later')        # v0.3.0, released by someone else
         r.release('0.3.0')
         r.git('push', '-q', 'origin', 'later:refs/heads/main', 'v0.3.0')
@@ -250,13 +260,13 @@ class TestReleaseScripts(unittest.TestCase):
         r.git('branch', '-D', 'later')
         r.git('update-ref', 'refs/remotes/origin/main', tag)
         before = (r.git('for-each-ref'), r.git('config', '--list', '--local'))
-        p, out = r.run(f'{still} v0.2.0', GITHUB_TOKEN='t0ken')
-        self.assertEqual((out, p.returncode), ('latest=false\nnewest=v0.3.0\n', 0), p.stderr)
+        p, out = r.run(still, GITHUB_TOKEN='t0ken')
+        self.assertEqual((out, p.returncode), ('newest=v0.3.0\n', 0), p.stderr)
         self.assertEqual((r.git('for-each-ref'), r.git('config', '--list', '--local')), before)
         self.assertNotIn('t0ken', read(os.path.join(r.path, '.git', 'config')))
         r.git('remote', 'set-url', 'origin', os.path.join(r.path, 'no-such-remote'))
-        p, out = r.run(f'{still} v0.2.0')
-        self.assertEqual((out, p.returncode), ('latest=false\n', 0), p.stderr)
+        p, out = r.run(still)
+        self.assertEqual((out, p.returncode), ('newest=\n', 0), p.stderr)
         self.assertIn("::warning::still-newest: fetching the remote's tags and main failed", p.stdout)
 
 
@@ -333,7 +343,7 @@ class TestWorkflow(unittest.TestCase):
         with open(os.path.join(tmp, 'docker'), 'w') as f:
             f.write('#!/bin/sh\ncase "$1 $2 $3" in\n'
                     '  "image inspect "*) echo "$TESTED";;\n'
-                    '  "buildx imagetools inspect") [ -z "$INSPECT_FAILS" ] || exit 1;'
+                    '  "buildx imagetools inspect") [ -z "$INSPECT_FAILS" ] || { echo "$INSPECT_FAILS" >&2; exit 1; };'
                     ' case "$*" in *\'"linux/amd64"\'*) echo "$PUSHED_LAYERS";; *) echo inspected;; esac;;\n'
                     '  "buildx imagetools create") shift 3; printf "%s\\n" "$@" >> "$CALLS";;\n'
                     '  *) exit 2;;\nesac\n')
