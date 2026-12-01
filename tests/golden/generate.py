@@ -6,9 +6,10 @@ Builds each fixture loop of tests/fixtures.py (kinds 'fresh', 'basic', 'mixed', 
 'full' has central/ repos and docs, so it alone gives repos.status and docs.get content) in a temporary
 directory and saves, for every read tool of the spec with an mtv 0.1 source, what that
 mtv/data.py `Loop` method returns, as JSON at `<OUT_DIR>/<fixture>/<tool>[-<arg>].json`.
-mtv/data.py must be the one of tag v0.1.0. mtv 0.2 has no data.py (PH4 deleted it), so
-regenerating needs v0.1.0's: run this file from a checkout of that tag, for example
-`git worktree add /tmp/mtv-0.1 v0.1.0`, then `python3 tests/golden/generate.py OUT_DIR` there
+mtv/data.py must be mtv 0.1's, the 10km console's (commit 72234c6, whose data.py the tag
+v0.1.0 named before it moved to the first MCP release, which has none: PH4 deleted it), so
+regenerating needs that commit's: run this file from a checkout of it, for example
+`git worktree add /tmp/mtv-0.1 72234c6`, then `python3 tests/golden/generate.py OUT_DIR` there
 (with this file and tests/fixtures.py copied in if they differ). normalise() needs no data.py.
 
 Tools and the call each file records (the tools' default parameters, spec §2):

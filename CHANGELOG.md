@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased (0.2)
+## [Unreleased] (0.2.0)
+
+## [0.1.0] - 2026-11-30
 
 mtv becomes an MCP client of each loop's own `10km mcp` (MCP revision 2026-07-28, over stdio)
 and reads no loop files itself; it gains container loops, `--read-only`, and operator sessions
@@ -144,9 +146,10 @@ shapes. Needs loops on a 10km that has `10km mcp`.
 - 0.1's launch of an operator session without an agent: the console has no session without
   one. `10km doctor` from the page answers "not available" (no tool yet).
 
-## 0.1.0 (2026-11-23)
+## Before 0.1.0: the 10km console (2026-11-23)
 
-First release as mtv (previously the 10km console).
+First version as mtv (previously the 10km console), never tagged as a release: it read each
+loop's files itself (`mtv/data.py`). The README, the tests and the golden files call it mtv 0.1.
 
 - Watches one or more loops in local folders or shared volumes, with a loop switcher.
 - Dashboard with escalations first, loop controls, current cycle, repositories and sessions.
