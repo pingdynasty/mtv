@@ -193,13 +193,15 @@ class Loop:
             self._version = (c, v)
         return v
 
-    def remember_version(self, status):
-        """Keep the version of a status.get answer the status view read."""
-        v = version_of(status)
-        c = self.reconnector.current
-        if v is not None and c is not None:
+    def status(self):
+        """status.get's answer (M114), keeping its version for the client that gave it."""
+        c = self.client()
+        data = self.call(STATUS_TOOL)
+        v = version_of(data)
+        if v is not None and self.reconnector.current is c:      # not a server started since
             with self._version_lock:
                 self._version = (c, v)
+        return data
 
     def missing_write_tools(self, tools=WRITE_TOOLS):
         """Write tools the running server lacks (all of them with --read-only); None when

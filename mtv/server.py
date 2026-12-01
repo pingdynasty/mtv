@@ -363,10 +363,9 @@ class App:
         if loop.has_tool(STATUS_TOOL):
             argv = ['10km', 'status', '--json']
             try:
-                data = loop.call(STATUS_TOOL)
+                data = loop.status()
             except ToolError as e:
                 return {'code': None, 'status': None, 'out': '', 'err': str(e), 'argv': argv}
-            loop.remember_version(data)
             if isinstance(data, dict) and data.get('format') in STATUS_FORMATS:
                 return {'code': 0, 'status': data, 'out': '', 'err': '', 'argv': argv}
             fmt = data.get('format') if isinstance(data, dict) else None

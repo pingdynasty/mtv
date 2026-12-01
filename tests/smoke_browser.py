@@ -279,6 +279,14 @@ def check_status(page, port, fails):
        and page.locator('#stesc .lrow').count() == 4, more)
     ok('status.get: sessions, active and waiting', page.locator('#stsess tr.r').count() == 3,
        page.inner_text('#stsess')[:300])
+    hostile = page.evaluate("""() => ({tags: document.querySelectorAll('#stesc b:not(.mono), main img, #stcycle i').length,
+        pwned: !!window.PWNED, text: document.querySelector('main').innerText})""")
+    ok('status.get: titles, headlines and subjects shown as text', hostile['tags'] == 0 and not hostile['pwned']
+       and '<b>"alpha\'s"</b>' in hostile['text'] and '<img src=x' in hostile['text'], hostile['tags'])
+    page.click('#stesc .lrow >> nth=0')
+    page.wait_for_function("() => location.hash === '#/issue/e1-0000'", timeout=10000)
+    page.goto(f'http://127.0.0.1:{port}/?loop=basic#/status')
+    page.wait_for_selector('#stver', timeout=10000)
     ok('status.get: the 10km version', page.inner_text('#stver') == '10km 0.2.0 (a1b2c3d)', page.inner_text('#stver'))
     ver = page.inner_text('#ver')
     ok('sidebar: mtv and 10km versions', ver.startswith('mtv ') and ver.endswith(' · 10km 0.2.0 (a1b2c3d)'), ver)
