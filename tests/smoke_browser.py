@@ -42,9 +42,16 @@ FAKE = os.path.join(HERE, 'fake_loop_server.py')
 GOLDEN = os.path.join(HERE, 'golden')
 
 
+# 'basic' is a 10km 0.2 loop, with status.get (tests/golden_status/rich.json, M114) and its version
+# in serverInfo (M12); 'mixed' a 10km 0.1.0 one: status.report's text, a git describe for its version.
+STATUS = {'basic': ['--status', os.path.join(HERE, 'golden_status', 'rich.json'), '--server-version', '0.2.0'],
+          'mixed': ['--server-version', 'v0.1.0-4-g1a2b3c4']}
+
+
 def fake_loop(fixture):
     return Loop(fixture, fixture, '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--read-only',
-                                                  '--golden', os.path.join(GOLDEN, fixture)])
+                                                  '--golden', os.path.join(GOLDEN, fixture)]
+                + STATUS.get(fixture, []))
 
 VIEWS = ['#/', '#/status', '#/goals', '#/metrics', '#/cycles', '#/issues', '#/audits', '#/settings', '#/launch',
          '#/cycle/2', '#/cycle/3', '#/task/1-1-0000-0000', '#/issue/e1-0000', '#/audit/1',
@@ -257,6 +264,38 @@ def check_terminal(page, browser, port, ok):
     page.evaluate("setLK('one')")
 
 
+def check_status(page, port, fails):
+    """The status view from status.get on a 10km 0.2 loop, the text report on a 0.1.0 one, and
+    each loop's 10km version in the sidebar and on the settings page."""
+    def ok(where, cond, detail=''):
+        print(f'  {"ok  " if cond else "FAIL"} {where}')
+        if not cond:
+            fails.append(f'{where}: {detail}')
+
+    page.goto(f'http://127.0.0.1:{port}/?loop=basic#/status')
+    page.wait_for_selector('#stver', timeout=10000)
+    more = page.inner_text('#stesc [data-more=esc]')
+    ok('status.get: escalations and "and N more"', 'and 3 more: 1 high, 2 low' in more
+       and page.locator('#stesc .lrow').count() == 4, more)
+    ok('status.get: sessions, active and waiting', page.locator('#stsess tr.r').count() == 3,
+       page.inner_text('#stsess')[:300])
+    ok('status.get: the 10km version', page.inner_text('#stver') == '10km 0.2.0 (a1b2c3d)', page.inner_text('#stver'))
+    ver = page.inner_text('#ver')
+    ok('sidebar: mtv and 10km versions', ver.startswith('mtv ') and ver.endswith(' · 10km 0.2.0 (a1b2c3d)'), ver)
+    page.goto(f'http://127.0.0.1:{port}/?loop=mixed#/status')
+    page.wait_for_function("() => (document.querySelector('#rep') || {}).textContent === 'loop: running\\n'",
+                           timeout=10000)
+    ok('status.report: the text report on a 10km 0.1.0 loop', page.locator('#stver').count() == 0)
+    page.wait_for_function("() => document.querySelector('#ver').textContent.includes('v0.1.0-4-g1a2b3c4')",
+                           timeout=10000)
+    page.goto(f'http://127.0.0.1:{port}/?loop=mixed#/settings')
+    page.wait_for_selector('#about', timeout=10000)
+    page.wait_for_function("() => document.querySelector('main').innerText.includes('10km 0.2.0 (a1b2c3d)')",
+                           timeout=10000)
+    ok('settings: every loop with its 10km version',
+       '10km v0.1.0-4-g1a2b3c4' in page.inner_text('main') and '10km version unknown' not in page.inner_text('#about'))
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix='mtv-smoke-')
     try:
@@ -321,6 +360,7 @@ def main():
                 if errors:
                     fails.append(f'metrics {by}: {errors[:]}')
                     errors.clear()
+            check_status(page, port, fails)
             for h in MIXED:
                 visit('mixed', h)
             visit('fresh', '#/')

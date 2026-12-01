@@ -102,10 +102,14 @@ and the live view is refreshed when `loop.changes` says the loop changed.
 
 mtv works with loops on 10km 0.1.0 and later, and finds out what a loop's server offers from
 its tools/list. With 10km 0.2's `status.get` (`10km status --json`'s report as data), the status
-view is built from it, and its `version` gives the loop's 10km and commit; on a 10km 0.1.0 loop,
-the status view is `status.report`'s text and the version is what the server reports in
-serverInfo (a 10km 0.1.0 has no release number of its own there). mtv asks status.get for the
-version once per server start.
+view is built from it (loop, dispatcher, budget, the current cycle and its tasks, active
+sessions and those waiting to be curated with their start and duration, your escalations and
+answered issues, the first four of each and how many more by severity, counts, repositories),
+and its `version` gives the loop's 10km and commit; on a 10km 0.1.0 loop, the status view is
+`status.report`'s text and the version is what the server reports in serverInfo (a 10km 0.1.0
+has no release number of its own there). mtv asks status.get for the version once per server
+start. The sidebar shows mtv's version and the loop's 10km; the settings page shows both, and
+each loop's 10km in the list of loops.
 
 If the server exits, mtv restarts it after 1, 2, 4 ... up to 60 seconds; meanwhile the page shows
 the loop as unavailable, with the reason. A loop whose `10km mcp` exits before answering (a 10km
@@ -154,7 +158,8 @@ figures of `10km metrics` (per session: times, agent time, turns, tokens, cost) 
 page under History and on each cycle's page, from `sessions.search`. Figures no run reports
 (turns and tokens from some harnesses, cost from one that reports neither dollars nor credits)
 are left out, and so are table columns no session on the page has. Start-time columns show
-the time, or how long ago: click a column's header to switch (kept per browser).
+the time, or how long ago: click a column's header to switch (kept per browser). Sessions and
+cycles show how long they took (a cycle from planned to curated), or "so far" while open.
 
 ### Operator sessions
 
@@ -179,7 +184,7 @@ An operator session is a session with a worktree of every repo on its own branch
   and, for an interactive one, *stop agent* until its agent's exit is recorded (an agent marks its
   session done, then reports);
   an escalated one says to answer the open issue.
-- **Dashboard**: a panel of the operator sessions still in the loop (user, kind, age, state,
+- **Dashboard**: a panel of the operator sessions still in the loop (user, kind, start, duration, state,
   commits ahead, uncommitted files), each linking to its page.
 
 - **Interactive sessions** (the launch page's *interactive* choice; same settings): you talk

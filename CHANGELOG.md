@@ -16,6 +16,23 @@ loops on 10km 0.1.0, which have neither.
   status view), else the server's serverInfo version with `commit` null (a 10km 0.1.0 reports
   something else there, such as a git describe), else null. live's `version` stays mtv's.
 - `/api/<loop>/opsessions` rows have `status` and `ended_at`, for each session's duration.
+- The status view, on a 10km 0.2 loop, is a page built from status.get: the loop, the
+  dispatcher (with OVERDUE), the budget, the current cycle with its tasks and how long it has
+  run, active sessions (start, running for, of the time-out, process) and those waiting to be
+  curated or closed (start, ran), escalations to you and answered issues (the first four of
+  each, then "and N more: 1 high, 2 low" linking to the issue list), counts, repositories and
+  the 10km version. On a 10km 0.1.0 loop it is status.report's text, as before.
+- Versions, small: the sidebar shows mtv's version and the loop's 10km (version and commit,
+  else what its server reports, else "unknown"); the settings page has a *Versions* row and
+  each loop's 10km in its list of loops.
+
+### Changed
+
+- Durations where they were missing: the dashboard's cycle shows when it was planned and how
+  long it has run (or took) instead of "planned 2h ago"; the operator sessions panel shows each
+  session's start and duration instead of its age; an operator session's page its start and
+  duration. (0.1.0 already showed start and duration in the sessions tables, and each cycle's
+  duration in the cycles list and on its page.)
 - `make parity` checks status.get when the 10km has it: on the 'basic' fixture its answer must
   equal `tests/golden_status/basic.json` (but for the clock and the version), and the hand-made
   `tests/golden_status/rich.json` must have the keys a real answer has. The fake server takes
