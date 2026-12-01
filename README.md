@@ -377,8 +377,9 @@ To release `X.Y.Z`:
    publishes nothing. Then it runs the test workflow, builds the image, smoke-tests it
    (`mtv --version` must be `mtv X.Y.Z`; `tests/image_smoke.py`, mounted into the image, starts
    mtv's server on a fake 10km 0.2 loop and checks the page, its bundled files, the API and
-   that the image holds no git directory or credentials) and pushes that tested build (from
-   its cache), for linux/amd64 and linux/arm64, as `ghcr.io/<owner>/mtv:X.Y.Z` and
+   that the image holds no git directory or credentials) and pushes, for linux/amd64, that
+   tested build (from its cache), and linux/arm64, built from the same Dockerfile but not
+   smoke-tested, as `ghcr.io/<owner>/mtv:X.Y.Z` and
    `:sha-<commit>`, and `:latest` if it is the newest release (`scripts/newest-release`: the
    highest `vX.Y.Z` tag on `main` that passes `check-release`, so a stray tag is skipped),
    checked against the remote right before pushing (`scripts/still-newest`, on a copy of the
@@ -388,7 +389,9 @@ To release `X.Y.Z`:
    `## [Unreleased] (X.Y.Z)` section to `CHANGELOG.md`.
 
 Builds of `main` (each push, a manual run, and a weekly run that rebuilds without the cache,
-for newer Debian and Python packages) publish `:main` and `:sha-<commit>`, never `:latest`.
+for newer Debian and Python packages) publish `:main` and `:sha-<commit>`, never `:latest`; a
+manual run on another branch publishes nothing. Runs are one at a time (for main, and for all
+tags), so an older run can't push `:main` or `:latest` after a newer one.
 Releases aren't rebuilt: a release's image keeps the packages it was built with until the
 next release. Every checkout in the workflows is made with `persist-credentials: false`, so no
 token is left in `.git/config`; the image copies only `mtv/` in any case. A tag that fails the

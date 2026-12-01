@@ -251,6 +251,10 @@ class TestWorkflow(unittest.TestCase):
         self.assertIn('\n  test:\n    needs: release\n    uses: ./.github/workflows/test.yml\n', text)
         self.assertIn('\n  workflow_call:', read(os.path.join(WORKFLOWS, 'test.yml')))
         self.assertIn('\n  image:\n    needs: test\n', job(text, 'image'))
+        # only main and release tags publish; runs are serialised, tags in one group
+        self.assertIn("if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'", job(text, 'image'))
+        self.assertIn("group: image-${{ github.ref_type == 'tag' && 'releases' || github.ref }}", text)
+        self.assertIn('cancel-in-progress: false', text)
 
     def test_tags(self):
         """X.Y.Z for a release, latest only by the newest step, main and sha-* for main."""

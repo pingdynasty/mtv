@@ -6,10 +6,14 @@ name: image
 # the newest release (scripts/newest-release), once scripts/check-release has found the
 # tag, __version__ and CHANGELOG.md agree and the tagged commit is on main. Each build of
 # main (pushes, the weekly rebuild, a manual run) publishes `main` and `sha-<commit>`,
-# never `latest`. Before pushing, the image is smoke-tested (tests/image_smoke.py: its
-# version, mtv's server on a fake loop, no git directory or credentials in it); what is
-# pushed is built from the smoke-tested build's cache: the image that passed. Releases
-# aren't rebuilt weekly: the weekly run rebuilds main only, on newer base packages.
+# never `latest`; a manual run on another branch publishes nothing. Before pushing, the
+# linux/amd64 image is smoke-tested (tests/image_smoke.py: its version, mtv's server on a
+# fake loop, no git directory or credentials in it); the amd64 image pushed is built from
+# that build's cache, the image that passed; linux/arm64 is built from the same Dockerfile
+# and isn't smoke-tested. Releases aren't rebuilt weekly: the weekly run rebuilds main only.
+# Runs are serialised (one at a time for main, one for all tags), so an older run can't
+# push `main` or `latest` after a newer one. GitHub keeps one waiting run per group: two
+# tags pushed while a tag's run is going leave only the later waiting; re-run the other.
 
 on:
   push:
@@ -21,6 +25,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: image-${{ github.ref_type == 'tag' && 'releases' || github.ref }}
+  cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/mtv
@@ -48,6 +56,7 @@ jobs:
 
   image:
     needs: test
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -107,7 +116,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push
-        # From the smoke build's cache: the image that passed the smoke test.
+        # amd64 from the smoke build's cache: the image that passed the smoke test.
         uses: docker/build-push-action@v6
         with:
           context: .

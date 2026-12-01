@@ -29,11 +29,13 @@ loops on 10km 0.1.0, which have neither.
 - Releases with tagged Docker images: `.github/workflows/image.yml` publishes
   `ghcr.io/<owner>/mtv`. A `vX.Y.Z` tag must match `__version__` and a `## [X.Y.Z]` section of
   CHANGELOG.md (`scripts/check-release`) and be on main; then the tests run, the image is
-  smoke-tested (`mtv --version`, and `tests/image_smoke.py`: mtv's server on a fake loop, no
-  git directory or credentials in the image) and that build is pushed as `:X.Y.Z`,
+  smoke-tested on linux/amd64 (`mtv --version`, and `tests/image_smoke.py`: mtv's server on a
+  fake loop, no git directory or credentials in the image) and that build is pushed, with a
+  linux/arm64 build, as `:X.Y.Z`,
   `:sha-<commit>` and, for the newest release only (`scripts/newest-release`, checked again
   right before pushing by `scripts/still-newest`), `:latest`. Builds of main, and a weekly
-  rebuild of main, push `:main` and `:sha-<commit>`. README: a Releases section. The test
+  rebuild of main, push `:main` and `:sha-<commit>`; runs are serialised, so an older one
+  can't move `:main` or `:latest` back. README: a Releases section. The test
   workflow can be called by it (`workflow_call`). Tested in `tests/test_release.py`.
 
 ### Changed
