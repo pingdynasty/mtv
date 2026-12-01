@@ -111,7 +111,9 @@ class Loop:
                                                                  tenkm=tenkm)
         self.env = env if env is not None else server_env(root, tenkm, exec_prefix, drop_env)
         self.reconnector = Reconnector(self._connect, backoff or Backoff())
-        self._version = (None, None)       # (the client it is for, version()'s answer)
+        self._version = (None, None)       # (the client it is for, status.get's version)
+        self._fetching = None              # the client a background status.get was started for
+        self.version_thread = None         # that call's thread (tests join it)
         self._version_lock = threading.Lock()
 
     def _connect(self):
@@ -169,38 +171,52 @@ class Loop:
         return tool in self.client().tools
 
     def version(self):
-        """The loop's 10km, {version, commit}: status.get's `version` (10km 0.2+, asked once per
-        server start, and again whenever the status view reads it), else serverInfo's version
-        with commit None (a 10km 0.1.0 reports something else there, such as a git describe);
-        None while no server runs, or when neither says."""
+        """The loop's 10km, {version, commit}, without waiting: serverInfo's version (10km 0.2
+        reports its __version__ there; a 10km 0.1.0 something else, such as a git describe)
+        with commit None, until status.get (10km 0.2+) has given its `version`, with the
+        commit. That comes from the status view (status()) or from one background call per
+        server start, which the next call here picks up. When the two versions differ, the
+        running server is older than the loop's 10km (upgraded since it started): `server`
+        names its version and `stale` is true. None while no server runs, or when neither says.
+        """
         c = self.reconnector.current
         if c is None or not c.alive:
             return None
+        info = c.server_info if isinstance(c.server_info, dict) else {}
+        sv = info.get('version') if isinstance(info.get('version'), str) and info['version'] else None
         with self._version_lock:
-            if self._version[0] is c:
-                return self._version[1]
-        v = None
-        if STATUS_TOOL in c.tools:
-            try:
-                v = version_of(c.call(STATUS_TOOL, {}, READ_TIMEOUT))
-            except (ToolError, ClientError):
-                v = None
-        if v is None:
-            info = c.server_info if isinstance(c.server_info, dict) else {}
-            if isinstance(info.get('version'), str) and info['version']:
-                v = {'version': info['version'], 'commit': None}
-        with self._version_lock:
-            self._version = (c, v)
-        return v
+            got = self._version[1] if self._version[0] is c else None
+            fetch = got is None and STATUS_TOOL in c.tools and self._fetching is not c
+            if fetch:
+                self._fetching = c                       # one call per server start (single flight)
+        if fetch:
+            t = threading.Thread(target=self._fetch_version, args=(c,), name=f'version {self.id}', daemon=True)
+            self.version_thread = t
+            t.start()
+        if got is None:
+            return {'version': sv, 'commit': None} if sv else None
+        if sv and sv != got['version']:
+            return dict(got, server=sv, stale=True)
+        return got
+
+    def _fetch_version(self, c):
+        try:
+            self._keep_version(c, c.call(STATUS_TOOL, {}, SLOW[STATUS_TOOL]))
+        except (ToolError, ClientError):
+            pass                                         # serverInfo's version stands
+
+    def _keep_version(self, c, status):
+        v = version_of(status)
+        if v is not None:
+            with self._version_lock:
+                if self.reconnector.current is c:        # not for a server started since
+                    self._version = (c, v)
 
     def status(self):
         """status.get's answer (M114), keeping its version for the client that gave it."""
         c = self.client()
         data = self.call(STATUS_TOOL)
-        v = version_of(data)
-        if v is not None and self.reconnector.current is c:      # not a server started since
-            with self._version_lock:
-                self._version = (c, v)
+        self._keep_version(c, data)
         return data
 
     def missing_write_tools(self, tools=WRITE_TOOLS):

@@ -2,7 +2,7 @@
 
     python3 tests/fake_loop_server.py --golden tests/golden/basic [--record FILE]
         [--read-only] [--die-file FILE] [--token-file FILE] [--supported V] [--drop TOOL]...
-        [--status FILE] [--server-version V]
+        [--status FILE] [--status-delay SECS] [--server-version V]
 
 Read tools (spec §2) answer with tests/golden/<fixture>/ files, mtv 0.1's output,
 wrapped as 10km wraps non-object values (M41) and with cycles' `imported` (M73):
@@ -16,7 +16,8 @@ result, M34).
 
 --status FILE makes it a 10km 0.2 server: it lists status.get (M114), which answers with
 the file (tests/golden_status/: `10km status --json` of a fixture loop), and a missing file
-is isError, as a loop without a database is. Without it the server is a 10km 0.1.0 one, with
+is isError, as a loop without a database is; --status-delay SECS makes it answer that much
+later (a slow status.get, while other calls answer at once). Without it the server is a 10km 0.1.0 one, with
 status.report only. --server-version sets serverInfo's version (M12; default 0.0-test).
 
 --record appends one JSON line per process start ({"start": argv, "env": {...}})
@@ -67,6 +68,7 @@ import os
 import re
 import sys
 import threading
+import time
 
 import fake_mcp_server as fake
 
@@ -83,6 +85,7 @@ GET = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'audits.get': 
        'sessions.get': 'name', 'sessions.log': 'name', 'docs.get': 'name'}
 OBJ = {'type': 'object'}
 _record_lock = threading.Lock()
+STATUS_DELAY = 0.0
 
 
 class Missing(Exception):
@@ -188,6 +191,8 @@ def read(golden, tool, args, token_file, status_file=None):
     if tool == 'status.report':
         return {'code': 0, 'stdout': 'loop: running\n', 'stderr': '', 'secs': 0.1}
     if tool == 'status.get':
+        if STATUS_DELAY:
+            time.sleep(STATUS_DELAY)
         if not os.path.exists(status_file):
             raise Missing('no database')
         with open(status_file, encoding='utf-8') as f:
@@ -460,7 +465,10 @@ def main():
     p.add_argument('--sessions')
     p.add_argument('--status')
     p.add_argument('--server-version')
+    p.add_argument('--status-delay', type=float, default=0.0)
     a = p.parse_args()
+    global STATUS_DELAY
+    STATUS_DELAY = a.status_delay
     if a.server_version:
         fake.SERVER_INFO = dict(fake.SERVER_INFO, version=a.server_version)
     a.sessions = Sessions(a.sessions)

@@ -847,29 +847,72 @@ class TestStatusAndVersions(Tmp):
         self.assertEqual(st['out'], 'loop: running\n')
         self.assertIn('format 2', st['note'])
 
+    def settle(self, name='new'):
+        """Wait for the loop's background status.get (one per server start), if one started."""
+        t = self.app.loops[name].version_thread
+        if t is not None:
+            t.join(30)
+
     def test_versions(self):
         self.start()
         ls = {l['id']: l for l in self.json('/api/loops')['loops']}
-        self.assertEqual(ls['new']['tenkm'], {'version': '0.2.0', 'commit': 'a1b2c3d'})   # status.get's
-        self.assertEqual(ls['old']['tenkm'], {'version': self.OLD_VERSION, 'commit': None})   # serverInfo's
+        self.assertEqual(ls['new']['tenkm'], {'version': '0.2.0', 'commit': None})        # serverInfo's, at once
+        self.assertEqual(ls['old']['tenkm'], {'version': self.OLD_VERSION, 'commit': None})
         self.assertNotIn('tenkm', ls['gone'])
+        self.settle()
         live = self.json('/api/new/live')
         self.assertEqual((live['version'], live['tenkm']), (mtv_version, {'version': '0.2.0', 'commit': 'a1b2c3d'}))
         self.assertEqual(self.json('/api/old/live')['tenkm'], {'version': self.OLD_VERSION, 'commit': None})
-        self.json('/api/new/live')
-        self.json('/api/loops')
+        self.assertEqual(self.json('/api/loops')['loops'][0]['tenkm'], {'version': '0.2.0', 'commit': 'a1b2c3d'})
         self.assertEqual(len(self.calls('status.get')), 1)                  # once per server start
+        self.assertIsNone(self.app.loops['old'].version_thread)              # no status.get: never asked
+
+    def test_a_slow_status_get_holds_nothing_up(self):
+        """status.get runs in the background: /api/loops and /live answer with serverInfo's
+        version at once, and the next /live after it answers has the commit (a new ETag)."""
+        self.loops = [Loop('new', 'new', self.loop_root('new', 'basic', '--status', os.path.join(self.STATUS, 'rich.json'),
+                                                        '--server-version', '0.2.0', '--status-delay', '5'))]
+        self.app = App({'state_dir': os.path.join(self.tmp, 'state')}, self.loops)
+        self.httpd = serve(self.app, '127.0.0.1', 0)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True).start()
+        self.assertEqual(self.json('/api/new/live')['loop']['current_cycle'], 3)   # starts the server
+        t0 = time.monotonic()
+        self.assertEqual(self.json('/api/loops')['loops'][0]['tenkm'], {'version': '0.2.0', 'commit': None})
+        code, h, body = self.req('/api/new/live')
+        self.assertLess(time.monotonic() - t0, 2.5)                          # not the 5 s of status.get
+        self.assertEqual(json.loads(body)['tenkm']['commit'], None)
+        self.settle()
+        code, h2, body = self.req('/api/new/live', headers={'If-None-Match': h['ETag']})
+        self.assertEqual(code, 200)                                          # changed: the commit
+        self.assertEqual(json.loads(body)['tenkm'], {'version': '0.2.0', 'commit': 'a1b2c3d'})
+        self.assertEqual(len(self.calls('status.get')), 1)
+
+    def test_an_upgraded_10km_marks_the_server_stale(self):
+        """status.get (the loop's 10km now) newer than serverInfo (the running server's)."""
+        self.start(status=self.status_file(dict(self.rich(), version={'tenkm': '0.3.0', 'commit': 'b0b0b0b'})))
+        self.json('/api/new/live')
+        self.settle()
+        self.assertEqual(self.json('/api/new/live')['tenkm'],
+                         {'version': '0.3.0', 'commit': 'b0b0b0b', 'server': '0.2.0', 'stale': True})
 
     def test_version_without_a_commit_or_status(self):
-        status = self.status_file(dict(self.rich(), version={'tenkm': '0.2.1', 'commit': None}))
+        status = self.status_file(dict(self.rich(), version={'tenkm': '0.2.0', 'commit': None}))
         self.start(status=status)
-        self.assertEqual(self.json('/api/new/live')['tenkm'], {'version': '0.2.1', 'commit': None})
+        self.json('/api/new/live')
+        self.settle()
+        self.assertEqual(self.json('/api/new/live')['tenkm'], {'version': '0.2.0', 'commit': None})
         os.remove(status)                                                   # status.get fails: serverInfo's
         lp = Loop('again', 'again', self.loop_root('again', 'basic', '--status', status,
                                                    '--server-version', '0.2.2'))
         try:
             lp.call('loop.live')
             self.assertEqual(lp.version(), {'version': '0.2.2', 'commit': None})
+            lp.version_thread.join(30)
+            self.assertEqual(lp.version(), {'version': '0.2.2', 'commit': None})
+            self.assertEqual(len([c for c in self.calls('status.get')]), 2)   # one each; no retry
+            lp.version()
+            self.assertEqual(len(self.calls('status.get')), 2)
         finally:
             lp.close()
         self.assertIsNone(Loop('none', 'none', os.path.join(self.tmp, 'none')).version())   # no server
@@ -877,6 +920,8 @@ class TestStatusAndVersions(Tmp):
     def test_status_view_refreshes_the_version(self):
         status = self.status_file(self.rich())
         self.start(status=status)
+        self.json('/api/new/live')
+        self.settle()
         self.assertEqual(self.json('/api/new/live')['tenkm']['commit'], 'a1b2c3d')
         self.status_file(dict(self.rich(), version={'tenkm': '0.2.0', 'commit': 'f00d123'}))
         self.json('/api/new/status')

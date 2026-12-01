@@ -98,9 +98,11 @@ def main(argv=None):
             ok(f'GET {path}', code == 200 and body, code)
         loops = json.loads(get('/api/loops')[1])
         ok('/api/loops: mtv and the loop\'s 10km', loops.get('version') == a.version
-           and loops['loops'][0].get('tenkm') == {'version': '0.2.0', 'commit': 'a1b2c3d'}, loops)
+           and (loops['loops'][0].get('tenkm') or {}).get('version') == '0.2.0', loops)
         status = json.loads(get('/api/alpha/status')[1])
         ok('/api/alpha/status: from status.get', (status.get('status') or {}).get('format') == 1, status)
+        tenkm = json.loads(get('/api/loops')[1])['loops'][0].get('tenkm')
+        ok('/api/loops: the 10km commit, from status.get', tenkm == {'version': '0.2.0', 'commit': 'a1b2c3d'}, tenkm)
     except Exception as e:              # report, as a failure, whatever went wrong
         fails.append(f'{type(e).__name__}: {e}')
     finally:

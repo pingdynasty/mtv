@@ -142,8 +142,9 @@ function ago(x){const d=ts(x);return d?secs((Date.now()-d)/1000):'—'}
 /* How long from a to b (default now), as ago() words it. */
 const dur=(a,b)=>{const x=ts(a),y=b?ts(b):new Date();if(!x||!y)return '—';const t=secs((y-x)/1000);
  return b?t:`<span class="rt" data-k="dur" data-a="${esc(String(a))}">${t}</span>`};
-/* A loop's 10km, {version, commit} (status.get's, else the MCP server's serverInfo), as one short line. */
-const tkv=v=>v&&v.version?'10km '+v.version+(v.commit?' ('+v.commit+')':''):'10km version unknown';
+/* A loop's 10km, {version, commit} (status.get's, else the MCP server's serverInfo), as one short line; with
+   `stale`, the running server is older (10km upgraded since it started), and the line says so. */
+const tkv=v=>v&&v.version?'10km '+v.version+(v.commit?' ('+v.commit+')':'')+(v.stale?`; its MCP server still runs ${v.server}: restart mtv to reconnect`:''):'10km version unknown';
 /* A session's duration: start to end; "so far" while active; — otherwise. */
 const sDur=x=>x.ended_at?dur(x.started_at,x.ended_at):x.status==='active'?dur(x.started_at)+' so far':'—';
 /* Start-time columns show the time or how long ago, toggled by clicking their header (kept per browser). */
@@ -170,7 +171,7 @@ function md(src){const L=esc(String(src||'').replace(/\u0000/g,'')).split('\n');
  if(code)o.push('<pre class="mdc">'+code.join('\n')+'</pre>');fp();fl();return o.join('')}
 const short=id=>String(id).slice(0,8);
 function title(i){return (i.title||'').replace(/^(?:[a-z ]{1,12}:\s*)?ESC\d+:\s*/i,'')}
-function escId(i){const m=(i.title||'').match(/\b(ESC\d+)\b/);return m?m[1]:short(i.id)}
+function escId(i){const m=(i.title||'').match(/\b(ESC\d+)\b/);return m?m[1]:esc(short(i.id))}
 let LOOP=null;const A=p=>'/api/'+encodeURIComponent(LOOP)+p;
 async function api(p,body){if(p.startsWith('/api/'))p=A(p.slice(4));const r=await fetch(p,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});return r.json()}
 /* Live state: small, polled with an ETag. Detail: fetched per view, cached, refreshed when live changes. */
@@ -249,7 +250,7 @@ function runSums(us){const sum=f=>us.some(x=>x[f]!=null)?us.reduce((a,x)=>a+(x[f
   harness:[...new Set(us.map(x=>x.harness).filter(Boolean))].map(esc).join(', ')||null}}
 /* kv without the fields that have no data (a harness that doesn't report turns or tokens, say). */
 const kvs=o=>kv(Object.fromEntries(Object.entries(o).filter(([k,v])=>v!=null&&v!==''&&v!=='—')));
-const link=(v,a,t)=>a?`<a href="${hashOf(v,a)}" style="color:inherit" onclick="if(event.metaKey||event.ctrlKey)return true;go('${v}','${a}');return false">${esc(t||a)}</a>`:'—';
+const link=(v,a,t)=>a?`<a href="${esc(hashOf(v,a))}" data-v="${esc(v)}" data-a="${esc(a)}" style="color:inherit" onclick="if(event.metaKey||event.ctrlKey)return true;go(this.dataset.v,this.dataset.a);return false">${esc(t||a)}</a>`:'—';
 let IF={type:'all',status:'all',op:'all',q:'',off:0};let CF={q:'',off:0};let SF={role:'all',status:'all',closed:'all',q:'',off:0};
 function money(usd,cr){const a=[];if(usd||!cr)a.push('$'+(usd||0).toFixed(2));if(cr)a.push(Math.round(cr).toLocaleString()+' cr');return a.join(' + ')}
 function clip(t,n){t=t||'';return t.length>n?t.slice(0,n-1).trimEnd()+'…':t}
@@ -380,8 +381,8 @@ function stIssues(k){IF=k==='esc'?{type:'escalation',status:'open',op:'to',q:'',
    "ago" is generated_at minus the time. Fields may be added: read each defensively. */
 function statusPage(G){const now=ts(G.generated_at),L=G.loop||{},D=G.dispatcher||{},B=G.budget,C=G.cycle,SS=G.sessions||{},act=SS.active||[],ina=SS.inactive||[],SEV=['blocking','high','low'];
  const ago_=t=>t&&now?secs((now-ts(t))/1000)+' ago':'—',sd=v=>v==null?'—':secs(v),tag=x=>`<span class="tag ${esc(x)}">${esc(x)}</span>`,n=v=>esc(String(v??'—'));
- const cnt=m=>SEV.reduce((a,k)=>a+((m||{})[k]||0),0);
- const more=(m,k)=>cnt(m)?`<div class="dim" style="margin-top:6px;font-size:13px" data-more="${k}">and ${cnt(m)} more: ${SEV.filter(x=>m[x]).map(x=>m[x]+' '+x).join(', ')} · <a href="#/issues" style="color:inherit" onclick="stIssues('${k}');return false">list them</a></div>`:'';
+ const num_=x=>Number(x)||0,cnt=m=>SEV.reduce((a,k)=>a+num_((m||{})[k]),0);
+ const more=(m,k)=>cnt(m)?`<div class="dim" style="margin-top:6px;font-size:13px" data-more="${k}">and ${cnt(m)} more: ${SEV.filter(x=>num_(m[x])).map(x=>num_(m[x])+' '+x).join(', ')} · <a href="#/issues" style="color:inherit" onclick="stIssues('${k}');return false">list them</a></div>`:'';
  const amt=v=>B.unit==='dollars'?'$'+Number(v).toFixed(2):Math.round(Number(v)*10)/10;
  const budget=B==null?'<span class="dim">none set</span>':!B.valid?`<span class="amber">${esc(B.error||'not valid')}</span> <span class="dim">(from ${esc(B.source||'?')}; not checked)</span>`
   :`${amt(B.spent)} of ${amt(B.total)}${B.unit==='dollars'?'':' '+esc(B.unit)} spent (${n(B.percent)}%)${B.dollars_not_counted?' <span class="dim">· some runs report credits; dollars are not counted</span>':''}`;
