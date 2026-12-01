@@ -173,3 +173,37 @@ class TestRunning(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestStatus(unittest.TestCase):
+    """status.get (M114): golden_status/<fixture>.json equals the real answer but for the clock and
+    the 10km; golden_status/rich.json has the real answer's keys."""
+
+    def load(self, name):
+        import json
+        with open(os.path.join(parity.GOLDEN_STATUS, name + '.json')) as f:
+            return json.load(f)
+
+    def test_basic_matches_after_normalise(self):
+        want = self.load('basic')
+        got = dict(want, generated_at='2026-12-01T10:00:00Z', version={'tenkm': '0.2.3', 'commit': 'ffff'})
+        got['sessions'] = {'active': [dict(s, running_secs=1) for s in want['sessions']['active']], 'inactive': []}
+        got['escalations'] = [dict(e, open_secs=2) for e in want['escalations']]
+        self.assertEqual(parity.check_status('basic', returns(got)), [])
+        got['backlog_open'] = 9
+        problems = parity.check_status('basic', returns(got))
+        self.assertEqual(len(problems), 1)
+        self.assertIn('differs from golden_status/basic.json', problems[0])
+
+    def test_rich_has_the_real_keys(self):
+        got = self.load('basic')
+        self.assertEqual(parity.check_status('fresh', returns(got)), [])      # no fresh.json: shape only
+        got['loop'] = dict(got['loop'], new_field=1)
+        got['sessions']['active'][0].pop('pid')
+        problems = parity.check_status('fresh', returns(got))
+        self.assertEqual(len(problems), 3, problems)                         # loop; both active sessions
+        self.assertIn("status.loop: keys ['new_field']", problems[0])
+        self.assertIn("status.sessions.active[0]: keys ['pid']", problems[1])
+
+    def test_shape_skips_empty_lists_and_nulls(self):
+        self.assertEqual(parity.status_shape_problems({'a': [{'x': 1}], 'b': {'y': 1}}, {'a': [], 'b': None}), [])

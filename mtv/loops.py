@@ -23,6 +23,7 @@ and an old 10km, a crash and the restarts work the same through it.
 """
 import os
 import shlex
+import threading
 
 from . import client
 from .client import Client, ClientError, Reconnector, Backoff, ToolError  # noqa: F401 (re-exported)
@@ -44,9 +45,13 @@ SESSION_TOOLS = ('sessions.start_one_shot',)
 # terminal, everything else works. sessions.terminal_read is the one read tool.
 TERMINAL_TOOLS = ('sessions.start_interactive', 'sessions.restart_interactive', 'sessions.terminal_write',
                   'sessions.terminal_resize', 'sessions.terminal_read')
+# 10km 0.2's status report as data (M114), optional: mtv feature-detects it in tools/list and
+# falls back to status.report's text on a 10km 0.1.0 loop. Its `version` gives the loop's 10km.
+STATUS_TOOL = 'status.get'
 READ_TIMEOUT = 30.0
-# status.report and writes have the server's 120 s time-out (M33, M56); repos.status runs git.
-SLOW = {'status.report': 135.0, 'repos.status': 60.0}
+# status.report, status.get and writes have the server's 120 s time-out (M33, M56, M114);
+# repos.status runs git.
+SLOW = {'status.report': 135.0, 'status.get': 135.0, 'repos.status': 60.0}
 WRITE_TIMEOUT = 135.0
 
 # Never passed to a loop's server: they would point it at another loop or session,
@@ -69,6 +74,15 @@ def unwrap(tool, data):
     if tool == 'repos.status':
         return data.get('repos')
     return data
+
+
+def version_of(status):
+    """{version, commit} from status.get's `version` ({tenkm, commit}, M114), or None."""
+    v = status.get('version') if isinstance(status, dict) else None
+    if not isinstance(v, dict) or not isinstance(v.get('tenkm'), str) or not v['tenkm']:
+        return None
+    commit = v.get('commit')
+    return {'version': v['tenkm'], 'commit': commit if isinstance(commit, str) and commit else None}
 
 
 def server_env(root=None, tenkm='', exec_prefix=None, drop=(), base=None):
@@ -97,6 +111,8 @@ class Loop:
                                                                  tenkm=tenkm)
         self.env = env if env is not None else server_env(root, tenkm, exec_prefix, drop_env)
         self.reconnector = Reconnector(self._connect, backoff or Backoff())
+        self._version = (None, None)       # (the client it is for, version()'s answer)
+        self._version_lock = threading.Lock()
 
     def _connect(self):
         return Client(self.argv, required_tools=READ_TOOLS, timeout=READ_TIMEOUT, env=self.env,
@@ -147,6 +163,43 @@ class Loop:
             raise
         except ClientError as e:
             raise LoopUnavailable(f'{tool}: {self._reason(e)}')
+
+    def has_tool(self, tool):
+        """Whether the loop's server lists `tool` (starting it if due; else LoopUnavailable)."""
+        return tool in self.client().tools
+
+    def version(self):
+        """The loop's 10km, {version, commit}: status.get's `version` (10km 0.2+, asked once per
+        server start, and again whenever the status view reads it), else serverInfo's version
+        with commit None (a 10km 0.1.0 reports something else there, such as a git describe);
+        None while no server runs, or when neither says."""
+        c = self.reconnector.current
+        if c is None or not c.alive:
+            return None
+        with self._version_lock:
+            if self._version[0] is c:
+                return self._version[1]
+        v = None
+        if STATUS_TOOL in c.tools:
+            try:
+                v = version_of(c.call(STATUS_TOOL, {}, READ_TIMEOUT))
+            except (ToolError, ClientError):
+                v = None
+        if v is None:
+            info = c.server_info if isinstance(c.server_info, dict) else {}
+            if isinstance(info.get('version'), str) and info['version']:
+                v = {'version': info['version'], 'commit': None}
+        with self._version_lock:
+            self._version = (c, v)
+        return v
+
+    def remember_version(self, status):
+        """Keep the version of a status.get answer the status view read."""
+        v = version_of(status)
+        c = self.reconnector.current
+        if v is not None and c is not None:
+            with self._version_lock:
+                self._version = (c, v)
 
     def missing_write_tools(self, tools=WRITE_TOOLS):
         """Write tools the running server lacks (all of them with --read-only); None when

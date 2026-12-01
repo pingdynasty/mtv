@@ -22,7 +22,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, '..'))
 sys.path.insert(0, HERE)
 
-from mtv import client, config, loops                               # noqa: E402
+from mtv import __version__ as mtv_version, client, config, loops   # noqa: E402
 from mtv.actions import Actions, build                              # noqa: E402
 from mtv.client import Backoff                                      # noqa: E402
 from mtv.loops import Loop, LoopUnavailable, from_config, server_env, unwrap  # noqa: E402
@@ -784,6 +784,105 @@ class TestServer(Tmp):
         self.assertTrue(h.authed({}))          # --no-token: served
 
 
+class TestStatusAndVersions(Tmp):
+    """10km 0.2's status.get (M114) and the loops' 10km versions (M12), feature-detected in
+    tools/list: 'new' is a 10km 0.2 loop (tests/golden_status/rich.json), 'old' a 10km 0.1.0
+    one, without status.get and with a git describe as its serverInfo version."""
+    STATUS = os.path.join(HERE, 'golden_status')
+    OLD_VERSION = 'v0.1.0-4-g1a2b3c4'
+
+    req, json = TestServer.req, TestServer.json
+
+    def tearDown(self):
+        if getattr(self, 'httpd', None):
+            self.httpd.shutdown()
+            self.httpd.server_close()
+            self.app.close()
+        super().tearDown()
+
+    def start(self, status=os.path.join(HERE, 'golden_status', 'rich.json')):
+        self.loops = [Loop('new', 'new', self.loop_root('new', 'basic', '--status', status,
+                                                        '--server-version', '0.2.0')),
+                      Loop('old', 'old', self.loop_root('old', 'mixed', '--server-version', self.OLD_VERSION)),
+                      Loop('gone', 'gone', os.path.join(self.tmp, 'gone'))]
+        self.app = App({'state_dir': os.path.join(self.tmp, 'state')}, self.loops)
+        self.httpd = serve(self.app, '127.0.0.1', 0)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True).start()
+
+    def status_file(self, data):
+        p = os.path.join(self.tmp, 'status.json')
+        with open(p, 'w') as f:
+            json.dump(data, f)
+        return p
+
+    def rich(self):
+        with open(os.path.join(self.STATUS, 'rich.json')) as f:
+            return json.load(f)
+
+    def test_status_from_status_get(self):
+        self.start()
+        st = self.json('/api/new/status')
+        self.assertEqual(st['status'], self.rich())
+        self.assertEqual((st['code'], st['argv']), (0, ['10km', 'status', '--json']))
+        self.assertEqual(self.calls('status.report'), [])
+
+    def test_status_falls_back_to_text_on_an_old_loop(self):
+        self.start()
+        st = self.json('/api/old/status')
+        self.assertEqual((st['code'], st['out'], st['argv']), (0, 'loop: running\n', ['10km', 'status']))
+        self.assertNotIn('status', st)
+        self.assertEqual([c['tool'] for c in self.calls() if c['tool'].startswith('status.')], ['status.report'])
+
+    def test_status_get_error(self):
+        self.start(status=os.path.join(self.tmp, 'nothing.json'))       # isError: no database
+        st = self.json('/api/new/status')
+        self.assertIsNone(st['code'])
+        self.assertIsNone(st['status'])
+        self.assertIn('no database', st['err'])
+
+    def test_unknown_status_format_falls_back_to_text(self):
+        self.start(status=self.status_file(dict(self.rich(), format=2)))
+        st = self.json('/api/new/status')
+        self.assertEqual(st['out'], 'loop: running\n')
+        self.assertIn('format 2', st['note'])
+
+    def test_versions(self):
+        self.start()
+        ls = {l['id']: l for l in self.json('/api/loops')['loops']}
+        self.assertEqual(ls['new']['tenkm'], {'version': '0.2.0', 'commit': 'a1b2c3d'})   # status.get's
+        self.assertEqual(ls['old']['tenkm'], {'version': self.OLD_VERSION, 'commit': None})   # serverInfo's
+        self.assertNotIn('tenkm', ls['gone'])
+        live = self.json('/api/new/live')
+        self.assertEqual((live['version'], live['tenkm']), (mtv_version, {'version': '0.2.0', 'commit': 'a1b2c3d'}))
+        self.assertEqual(self.json('/api/old/live')['tenkm'], {'version': self.OLD_VERSION, 'commit': None})
+        self.json('/api/new/live')
+        self.json('/api/loops')
+        self.assertEqual(len(self.calls('status.get')), 1)                  # once per server start
+
+    def test_version_without_a_commit_or_status(self):
+        status = self.status_file(dict(self.rich(), version={'tenkm': '0.2.1', 'commit': None}))
+        self.start(status=status)
+        self.assertEqual(self.json('/api/new/live')['tenkm'], {'version': '0.2.1', 'commit': None})
+        os.remove(status)                                                   # status.get fails: serverInfo's
+        lp = Loop('again', 'again', self.loop_root('again', 'basic', '--status', status,
+                                                   '--server-version', '0.2.2'))
+        try:
+            lp.call('loop.live')
+            self.assertEqual(lp.version(), {'version': '0.2.2', 'commit': None})
+        finally:
+            lp.close()
+        self.assertIsNone(Loop('none', 'none', os.path.join(self.tmp, 'none')).version())   # no server
+
+    def test_status_view_refreshes_the_version(self):
+        status = self.status_file(self.rich())
+        self.start(status=status)
+        self.assertEqual(self.json('/api/new/live')['tenkm']['commit'], 'a1b2c3d')
+        self.status_file(dict(self.rich(), version={'tenkm': '0.2.0', 'commit': 'f00d123'}))
+        self.json('/api/new/status')
+        self.assertEqual(self.json('/api/new/live')['tenkm']['commit'], 'f00d123')   # rebuilt: new version
+
+
 class TestOperatorSessions(TestServer):
     """spec §4 (console): allow_sessions, the session actions (M83, M89, M66), the session
     page's state and worktrees (M84, M85) and the dashboard's panel."""
@@ -902,6 +1001,7 @@ class TestOperatorSessions(TestServer):
         r = rows[op_sessions.RUN]
         self.assertEqual((r['user'], r['kind'], r['state'], r['ahead'], r['uncommitted'], r['started_at']),
                          ('alice', 'one_shot', 'running', 2, 2, '2024-03-01T10:00:00Z'))
+        self.assertEqual((r['status'], r['ended_at']), ('active', None))       # for its duration, "so far"
         self.assertEqual((rows[op_sessions.EXIT]['ahead'], rows[op_sessions.EXIT]['uncommitted']), (1, 1))
         self.assertEqual(rows[op_sessions.ESC]['state'], 'escalated')
         self.assertEqual((rows[op_sessions.FAIL]['label'], rows[op_sessions.FAIL]['exit_code']), ('agent exited 3', 3))

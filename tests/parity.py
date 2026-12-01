@@ -20,6 +20,13 @@ JSON with the golden file.
 - Coverage (LEARNINGS: golden files are only as good as the fixtures): every read tool with
   an mtv 0.1 source must have a golden file with non-empty content on some fixture.
 
+- status.get (10km 0.2, M114; no mtv 0.1 source), when the server lists it: on a fixture with
+  tests/golden_status/<fixture>.json, its answer must equal that file but for what follows the
+  clock and the 10km (generated_at, running_secs, open_secs, version: status_normalise); on
+  every fixture, the hand-made tests/golden_status/rich.json, which the server tests and the
+  smoke test show, must have the object keys the real answer has wherever both have an object
+  (status_shape_problems). A 10km without status.get (0.1.0) skips both.
+
 Exit status: 0 when every file matches and coverage holds; 1 on any difference; 2 when there
 is no 10km with `mcp` to run. Standard library only; needs no mtv/data.py.
 """
@@ -34,6 +41,7 @@ import tempfile
 TESTS = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(TESTS)
 GOLDEN = os.path.join(TESTS, 'golden')
+GOLDEN_STATUS = os.path.join(TESTS, 'golden_status')
 for _p in (os.path.join(TESTS, 'golden'), TESTS, REPO):
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -195,6 +203,47 @@ def server_env(root, environ=None):
     return env
 
 
+def status_normalise(status):
+    """status.get's answer without what follows the clock or the 10km (M114)."""
+    out = json.loads(json.dumps(status))
+    out.pop('generated_at', None)
+    out['version'] = '<VERSION>'
+    for s in (out.get('sessions') or {}).get('active') or []:
+        s['running_secs'] = '<SECS>'
+    for e in out.get('escalations') or []:
+        e['open_secs'] = '<SECS>'
+    return out
+
+
+def status_shape_problems(want, got, path='status'):
+    """Where `want`'s object keys differ from `got`'s: compared wherever both are objects, and
+    for lists each of `want`'s items against `got`'s first."""
+    if isinstance(want, dict) and isinstance(got, dict):
+        out = [f'{path}: keys {sorted(set(want) ^ set(got))} are in only one of them'] if set(want) != set(got) else []
+        for k in sorted(set(want) & set(got)):
+            out += status_shape_problems(want[k], got[k], f'{path}.{k}')
+        return out
+    if isinstance(want, list) and isinstance(got, list) and got:
+        return [p for i, w in enumerate(want) for p in status_shape_problems(w, got[0], f'{path}[{i}]')]
+    return []
+
+
+def check_status(kind, call):
+    """status.get on one fixture (the server lists it): problems, as strings."""
+    got = call('status.get', {})
+    out = []
+    p = os.path.join(GOLDEN_STATUS, kind + '.json')
+    if os.path.exists(p):
+        with open(p, encoding='utf-8') as f:
+            want = json.load(f)
+        if status_normalise(got) != status_normalise(want):
+            out.append(f'differs from golden_status/{kind}.json\n'
+                       f'{short_diff(status_normalise(want), status_normalise(got))}')
+    with open(os.path.join(GOLDEN_STATUS, 'rich.json'), encoding='utf-8') as f:
+        out += [f'golden_status/rich.json: {x}' for x in status_shape_problems(json.load(f), got)]
+    return out
+
+
 def load_golden():
     """{(fixture, stem): parsed golden value} for every file in tests/golden/<fixture>/."""
     out = {}
@@ -235,6 +284,14 @@ def check_fixture(kind, root, argv, golden, say):
                 say(f'FAIL {where}: {problem}')
                 if not c.alive:
                     break
+        if c.alive and 'status.get' in c.tools:
+            try:
+                problems = check_status(kind, c.call)
+            except (client.ClientError, client.ToolError) as e:
+                problems = [str(e)]
+            for problem in problems:
+                failures += 1
+                say(f'FAIL {kind}: status.get: {problem}')
         live = golden.get((kind, 'loop.live'))
         if live is not None and c.alive:
             for args in SEARCHES:

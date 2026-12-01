@@ -2,6 +2,25 @@
 
 ## [Unreleased] (0.2.0)
 
+Reads 10km 0.2's status report as data and shows each loop's 10km version; still works with
+loops on 10km 0.1.0, which have neither.
+
+### Added
+
+- `/api/<loop>/status` gives 10km 0.2's `status.get` (M114), the object `10km status --json`
+  prints, as `status`, when the loop's server lists the tool (feature-detected in tools/list)
+  and its `format` is 1. Otherwise, on a 10km 0.1.0 loop or with a format mtv doesn't read
+  (then with a `note` saying so), it gives `status.report`'s text as before.
+- Each loop's 10km version: `/api/loops` and `/api/<loop>/live` give `tenkm`, `{version,
+  commit}`, from status.get's `version` (asked once per server start, and kept fresh by the
+  status view), else the server's serverInfo version with `commit` null (a 10km 0.1.0 reports
+  something else there, such as a git describe), else null. live's `version` stays mtv's.
+- `/api/<loop>/opsessions` rows have `status` and `ended_at`, for each session's duration.
+- `make parity` checks status.get when the 10km has it: on the 'basic' fixture its answer must
+  equal `tests/golden_status/basic.json` (but for the clock and the version), and the hand-made
+  `tests/golden_status/rich.json` must have the keys a real answer has. The fake server takes
+  `--status FILE` (a 10km 0.2 server, with status.get) and `--server-version V`.
+
 ## [0.1.0] - 2026-11-30
 
 mtv becomes an MCP client of each loop's own `10km mcp` (MCP revision 2026-07-28, over stdio)

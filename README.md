@@ -100,6 +100,13 @@ less `LOOP_ROOT`, `MSM_DB`, `LOOP_SESSION`, `USAGE_LOG`, `MSM_LOG` and mtv's tok
 it acts as the operator. Each page request is a tool call (`loop.live`, `cycles.list`, ...),
 and the live view is refreshed when `loop.changes` says the loop changed.
 
+mtv works with loops on 10km 0.1.0 and later, and finds out what a loop's server offers from
+its tools/list. With 10km 0.2's `status.get` (`10km status --json`'s report as data), the status
+view is built from it, and its `version` gives the loop's 10km and commit; on a 10km 0.1.0 loop,
+the status view is `status.report`'s text and the version is what the server reports in
+serverInfo (a 10km 0.1.0 has no release number of its own there). mtv asks status.get for the
+version once per server start.
+
 If the server exits, mtv restarts it after 1, 2, 4 ... up to 60 seconds; meanwhile the page shows
 the loop as unavailable, with the reason. A loop whose `10km mcp` exits before answering (a 10km
 from before `mcp`) is shown as needing a 10km update, with the commands that merge 10km's
@@ -324,7 +331,11 @@ sibling checkout `../10km`; without one that has `mcp`, the target fails with ex
 The server tests run against fake `10km mcp` servers (`tests/fake_loop_server.py`) that answer
 from the golden files, mtv 0.1's output on the synthetic loops of `tests/fixtures.py` (imported
 history, Kiro credits, malformed usage lines, sessions whose folder is missing, a loop that has
-never run). `tests/op_sessions.py` adds operator sessions in each state (`--sessions`).
+never run). `tests/op_sessions.py` adds operator sessions in each state (`--sessions`). With
+`--status FILE` a fake server is a 10km 0.2 one, whose status.get answers with a file of
+`tests/golden_status/`: `basic.json`, a real `10km status --json` of the 'basic' fixture, and
+`rich.json`, made by hand to fill every part of the report; `make parity` checks both against a
+10km that has status.get.
 
 Layout:
 

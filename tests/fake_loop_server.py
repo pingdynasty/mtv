@@ -2,6 +2,7 @@
 
     python3 tests/fake_loop_server.py --golden tests/golden/basic [--record FILE]
         [--read-only] [--die-file FILE] [--token-file FILE] [--supported V] [--drop TOOL]...
+        [--status FILE] [--server-version V]
 
 Read tools (spec §2) answer with tests/golden/<fixture>/ files, mtv 0.1's output,
 wrapped as 10km wraps non-object values (M41) and with cycles' `imported` (M73):
@@ -12,6 +13,11 @@ named by the id (`cycles.get-2.json`), an unknown or null record being isError
 --read-only, M31) return {code, stdout, stderr, secs}, stdout being the call as
 JSON; a write whose `resolution` or `title` is `FAIL` exits 1 (isError with the
 result, M34).
+
+--status FILE makes it a 10km 0.2 server: it lists status.get (M114), which answers with
+the file (tests/golden_status/: `10km status --json` of a fixture loop), and a missing file
+is isError, as a loop without a database is. Without it the server is a 10km 0.1.0 one, with
+status.report only. --server-version sets serverInfo's version (M12; default 0.0-test).
 
 --record appends one JSON line per process start ({"start": argv, "env": {...}})
 and per tools/call ({"tool", "arguments"}). --die-file: when that file exists, a
@@ -172,7 +178,7 @@ def search(rows, a, usage=()):
                        'credits': round(sum(credits), 2) if credits else None}}
 
 
-def read(golden, tool, args, token_file):
+def read(golden, tool, args, token_file, status_file=None):
     if tool == 'loop.changes':
         token = 't0'
         if token_file and os.path.exists(token_file):
@@ -181,6 +187,11 @@ def read(golden, tool, args, token_file):
         return {'token': token, 'changed': args.get('since') != token}
     if tool == 'status.report':
         return {'code': 0, 'stdout': 'loop: running\n', 'stderr': '', 'secs': 0.1}
+    if tool == 'status.get':
+        if not os.path.exists(status_file):
+            raise Missing('no database')
+        with open(status_file, encoding='utf-8') as f:
+            return json.load(f)
     if tool in GET:
         key = args.get(GET[tool])
         try:
@@ -424,7 +435,7 @@ def call(a, rid, name, arguments):
             # M43: every session, open and closed, as the fake's sessions.search counts them
             v['counts']['sessions'] = golden + len(a.sessions.entries()) + len(a.sessions.load().get('history') or [])
         elif v is None:
-            v = read(a.golden, name, arguments, a.token_file)
+            v = read(a.golden, name, arguments, a.token_file, a.status)
         fake.result(rid, fake.tool_result(v))
     except Missing as e:
         fake.result(rid, {'content': [{'type': 'text', 'text': f'{name}: no such record: {e}'}],
@@ -432,7 +443,8 @@ def call(a, rid, name, arguments):
 
 
 def tool_names(a):
-    return [t for t in READ + (() if a.read_only else WRITE) if t not in a.drop]
+    status = ('status.get',) if a.status else ()       # 10km 0.2's (M114)
+    return [t for t in READ + status + (() if a.read_only else WRITE) if t not in a.drop]
 
 
 def main():
@@ -446,7 +458,11 @@ def main():
     p.add_argument('--supported')
     p.add_argument('--drop', action='append', default=[])
     p.add_argument('--sessions')
+    p.add_argument('--status')
+    p.add_argument('--server-version')
     a = p.parse_args()
+    if a.server_version:
+        fake.SERVER_INFO = dict(fake.SERVER_INFO, version=a.server_version)
     a.sessions = Sessions(a.sessions)
     record(a.record, {'start': sys.argv[1:], 'env': {
         'keys': sorted(os.environ), 'LOOP_ROOT': os.environ.get('LOOP_ROOT')}})
