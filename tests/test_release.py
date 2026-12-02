@@ -181,14 +181,13 @@ class TestWorkflow(unittest.TestCase):
 
     def stub_docker(self):
         """A stand-in `docker` on PATH: `image inspect` prints $TESTED, `buildx imagetools inspect`
-        $PUSHED_LAYERS for linux/amd64, `buildx imagetools create` appends its argv to $CALLS."""
+        $PUSHED_LAYERS (linux/amd64's), `buildx imagetools create` appends its argv to $CALLS."""
         tmp = tempfile.mkdtemp(prefix='mtv-wf-docker-')
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         with open(os.path.join(tmp, 'docker'), 'w') as f:
             f.write('#!/bin/sh\ncase "$1 $2 $3" in\n'
                     '  "image inspect "*) echo "$TESTED";;\n'
-                    '  "buildx imagetools inspect") [ -z "$INSPECT_FAILS" ] || { echo "$INSPECT_FAILS" >&2; exit 1; };'
-                    ' case "$*" in *\'"linux/amd64"\'*) echo "$PUSHED_LAYERS";; *) echo inspected;; esac;;\n'
+                    '  "buildx imagetools inspect") echo "$PUSHED_LAYERS";;\n'
                     '  "buildx imagetools create") shift 3; printf "%s\\n" "$@" >> "$CALLS";;\n'
                     '  *) exit 2;;\nesac\n')
         os.chmod(os.path.join(tmp, 'docker'), 0o755)
@@ -223,11 +222,12 @@ class TestWorkflow(unittest.TestCase):
     def test_the_tags_are_added_to_the_pushed_digest(self):
         script = step(job(workflow(), 'image'), '- name: Tag the pushed image')
         env = self.stub_docker()
-        tags = 'ghcr.io/alice/mtv:0.2.0\nghcr.io/alice/mtv:sha-1234567\n'
+        tags = 'ghcr.io/alice/mtv:0.2.0\nghcr.io/alice/mtv:sha-1234567\nghcr.io/alice/mtv:latest\n'
         p = self.bash(script, dict(env, TAGS=tags))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(read(env['CALLS']).split('\n'), ['-t', 'ghcr.io/alice/mtv:0.2.0', '-t',
-                                                           'ghcr.io/alice/mtv:sha-1234567', env['PUSHED'], ''])
+                                                           'ghcr.io/alice/mtv:sha-1234567', '-t',
+                                                           'ghcr.io/alice/mtv:latest', env['PUSHED'], ''])
         p = self.bash(script, dict(env, TAGS=''))
         self.assertEqual(p.returncode, 1)
         self.assertIn('no tags', p.stderr)

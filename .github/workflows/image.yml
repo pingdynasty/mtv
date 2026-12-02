@@ -4,7 +4,8 @@ name: image
 #
 # Tags: a pushed release tag vX.Y.Z publishes `X.Y.Z`, `sha-<commit>` and `latest`, once
 # scripts/check-release has found the tag, __version__ and CHANGELOG.md agree and the
-# tagged commit is on main: `latest` is the release tag pushed last, newest or not. Each
+# tagged commit is on main: `latest` is the release whose run tagged last (normally the tag
+# pushed last; a re-run of an older tag's run moves it back), newest or not. Each
 # build of main (a push, a manual run) publishes `main` and `sha-<commit>`; a manual run on
 # another branch publishes nothing, and one on a tag doesn't move `latest`. Before pushing,
 # the linux/amd64 image is smoke-tested (tests/image_smoke.py: its version, mtv's server on
