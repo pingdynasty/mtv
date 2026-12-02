@@ -34,6 +34,7 @@ import mimetypes
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -520,6 +521,33 @@ class App:
         return {'sessions': rows}
 
 
+# A browser that closes a connection mid-reply (a reload, a closed tab, a poll it gave up on)
+# is not a failure: one line on stderr, at most one a minute, with how many since.
+DISCONNECTS = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
+
+class Disconnects:
+    def __init__(self, every=60.0, clock=time.monotonic, out=None):
+        self.every, self.clock, self.out = every, clock, out
+        self.lock = threading.Lock()
+        self.last = None
+        self.quiet = 0
+
+    def note(self, addr, e):
+        with self.lock:
+            now = self.clock()
+            if self.last is not None and now - self.last < self.every:
+                self.quiet += 1
+                return
+            more = f" ({self.quiet} more since the last)" if self.quiet else ""
+            self.last, self.quiet = now, 0
+        print(f"mtv: {addr[0] if addr else 'a client'} closed the connection ({type(e).__name__}){more}",
+              file=self.out or sys.stderr, flush=True)
+
+
+DISCONNECT_LOG = Disconnects()
+
+
 def make_handler(app):
     class H(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
@@ -542,9 +570,18 @@ def make_handler(app):
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
             self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            if self.command != 'HEAD':
-                self.wfile.write(body)
+            self.flush(None if self.command == 'HEAD' else body)
+
+        def flush(self, body=None):
+            """End the headers and write body; a browser that has gone away (a reload, a
+            closed tab) is one line on stderr, not an error, and the connection is closed."""
+            try:
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
+            except DISCONNECTS as e:
+                self.close_connection = True
+                DISCONNECT_LOG.note(self.client_address, e)
 
         def local(self):
             return self.client_address[0] in ('127.0.0.1', '::1', '::ffff:127.0.0.1')
@@ -625,8 +662,7 @@ def make_handler(app):
                     self.send_response(304)
                     self.send_header('ETag', etag)
                     self.send_header('Content-Length', '0')
-                    self.end_headers()
-                    return
+                    return self.flush()
                 return self.send(200, body, etag=etag)
             try:
                 r = app.route(loop, path, a)
@@ -707,7 +743,15 @@ def make_handler(app):
     return H
 
 
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        e = sys.exc_info()[1]
+        if isinstance(e, DISCONNECTS):                  # e.g. reading the next request: one line
+            return DISCONNECT_LOG.note(client_address, e)
+        super().handle_error(request, client_address)
+
+
 def serve(app, host, port):
-    httpd = ThreadingHTTPServer((host, port), make_handler(app))
+    httpd = Server((host, port), make_handler(app))
     httpd.daemon_threads = True
     return httpd

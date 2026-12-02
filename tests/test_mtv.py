@@ -1411,6 +1411,54 @@ class TestTerminal(TestServer):
             server.STATIC = old
 
 
+class TestDisconnects(unittest.TestCase):
+    """A browser closing a connection mid-reply is one line on stderr, at most one a minute."""
+
+    def test_one_line_a_minute_with_a_count(self):
+        from mtv.server import Disconnects
+        t, out = [100.0], io.StringIO()
+        d = Disconnects(every=60, clock=lambda: t[0], out=out)
+        d.note(('127.0.0.1', 1), BrokenPipeError(32, 'Broken pipe'))
+        d.note(('127.0.0.1', 2), ConnectionResetError())
+        d.note(('127.0.0.1', 3), BrokenPipeError())
+        t[0] += 61
+        d.note(('127.0.0.1', 4), BrokenPipeError())
+        self.assertEqual(out.getvalue().splitlines(), [
+            'mtv: 127.0.0.1 closed the connection (BrokenPipeError)',
+            'mtv: 127.0.0.1 closed the connection (BrokenPipeError) (2 more since the last)'])
+
+    def test_the_server_prints_no_traceback_for_a_closed_connection(self):
+        from mtv import server
+        out, err = io.StringIO(), io.StringIO()
+        srv = server.Server.__new__(server.Server)              # no socket needed
+        with mock.patch.object(server, 'DISCONNECT_LOG', server.Disconnects(out=out)), \
+                mock.patch('sys.stderr', err):
+            try:
+                raise BrokenPipeError(32, 'Broken pipe')
+            except BrokenPipeError:
+                srv.handle_error(None, ('127.0.0.1', 5))
+        self.assertEqual(out.getvalue(), 'mtv: 127.0.0.1 closed the connection (BrokenPipeError)\n')
+        self.assertEqual(err.getvalue(), '')
+
+    def test_a_reply_to_a_closed_connection_is_noted_and_the_connection_closed(self):
+        from mtv import server
+        H = server.make_handler(mock.Mock())                    # send() needs no app
+        h = H.__new__(H)                                        # no socket: a writer that has gone
+        h.client_address, h.command, h.request_version = ('127.0.0.1', 6), 'GET', 'HTTP/1.1'
+        h.requestline = 'GET /api/loops HTTP/1.1'
+        h.close_connection = False
+
+        class Gone:
+            def write(self, b):
+                raise BrokenPipeError(32, 'Broken pipe')
+        h.wfile = Gone()
+        out = io.StringIO()
+        with mock.patch.object(server, 'DISCONNECT_LOG', server.Disconnects(out=out)):
+            h.send(200, {'ok': True})
+        self.assertTrue(h.close_connection)
+        self.assertEqual(out.getvalue(), 'mtv: 127.0.0.1 closed the connection (BrokenPipeError)\n')
+
+
 class TestVendor(unittest.TestCase):
     """xterm.js 6.0.0 and @xterm/addon-fit 0.11.0, vendored in mtv/static/vendor/ as ECharts is:
     each file with its licence next to it, and XTERM-NOTICE giving packages, versions and sha256."""
