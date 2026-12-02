@@ -19,6 +19,11 @@
   status (running, agent exited, done, ...), commits ahead and uncommitted files. A row opens
   the session's page and its buttons. Closed ones stay on the Sessions page (History), and
   *+ launch session* in the sidebar starts one, as before.
+- An operator session's state comes from its own record only: there is no *escalated* state.
+  Open issues naming the session, of any type (an escalation or a backlog item), don't change
+  it; its page lists them under *Open issues naming it* with their type, each linking to the
+  issue, and a done session just shows as done, waiting for the Curator, without the "Done,
+  but the Curator couldn't merge it" text.
 
 ## [0.2.0] - 2026-12-01
 

@@ -28,7 +28,7 @@ from mtv import __version__ as mtv_version, client, config, loops   # noqa: E402
 from mtv.actions import Actions, build                              # noqa: E402
 from mtv.client import Backoff                                      # noqa: E402
 from mtv.loops import Loop, LoopUnavailable, from_config, server_env, unwrap  # noqa: E402
-from mtv.server import App, op_state, op_user, serve                # noqa: E402
+from mtv.server import STATE_LABELS, App, op_state, op_user, serve  # noqa: E402
 
 # Never the operator's own settings (~/.config/mtv/config.json): a path that can't exist.
 os.environ['MTV_CONFIG'] = os.path.join(os.devnull, 'config.json')
@@ -973,7 +973,7 @@ class TestStatusAndVersions(Tmp):
 
 class TestOperatorSessions(TestServer):
     """spec §4 (console): allow_sessions, the session actions (M83, M89, M66), the session
-    page's state and worktrees (M84, M85) and the dashboard's panel."""
+    page's state and worktrees (M84, M85) and the dashboard's operator-session rows."""
 
     def test_state_and_user(self):
         row = lambda **k: {'session': dict({'status': 'active', 'alive': True}, **k)}
@@ -981,8 +981,7 @@ class TestOperatorSessions(TestServer):
         self.assertEqual(op_state(row(alive=False)), 'exited')
         self.assertEqual(op_state(row(alive=None)), 'active')
         self.assertEqual(op_state(row(status='done', alive=None)), 'done')
-        self.assertEqual(op_state(row(status='done'), [{'id': 'e'}]), 'escalated')
-        self.assertEqual(op_state({'session': None, 'commits': [{'sha': 'a'}]}, [{'id': 'e'}]), 'merged')
+        self.assertEqual(op_state({'session': None, 'commits': [{'sha': 'a'}]}), 'merged')
         self.assertEqual(op_state({'session': None, 'commits': []}), 'removed')
         self.assertEqual(op_state({'session': None, 'commits': [{'sha': 'a'}], 'cancelled': True}), 'cancelled')  # M111
         self.assertEqual(op_state({'session': None, 'commits': [], 'cancelled': False}), 'removed')
@@ -1033,7 +1032,13 @@ class TestOperatorSessions(TestServer):
         self.assertEqual(self.json('/api/basic/opsession?name=' + op_sessions.DONE)['label'],
                          'done, waiting for the Curator')
         esc = self.json('/api/basic/opsession?name=' + op_sessions.ESC)
-        self.assertEqual([e['id'] for e in esc['escalations']], [op_sessions.ESC_ISSUE])
+        # open issues naming it, of any type, are listed; even an escalation doesn't change its state
+        self.assertEqual([(e['id'], e['type']) for e in esc['escalations']],
+                         [(op_sessions.ESC_ISSUE, 'escalation'), (op_sessions.BACKLOG_ISSUE, 'backlog')])
+        self.assertEqual((esc['state'], esc['label']), ('done', 'done, waiting for the Curator'))
+        run = self.json('/api/basic/opsession?name=' + op_sessions.RUN)
+        self.assertEqual(([e['id'] for e in run['escalations']], run['state']), ([op_sessions.BACKLOG_ISSUE], 'running'))
+        self.assertNotIn('escalated', STATE_LABELS)
         self.assertIn({'tool': 'issues.list', 'arguments': {'status': 'open', 'q': op_sessions.ESC, 'offset': 0,
                                                             'limit': 50}}, self.calls('issues.list'))
         merged = self.json('/api/basic/opsession?name=' + op_sessions.MERGED)
@@ -1091,7 +1096,7 @@ class TestOperatorSessions(TestServer):
                          ('alice', 'one_shot', 'running', 2, 2, '2024-03-01T10:00:00Z'))
         self.assertEqual((r['status'], r['ended_at']), ('active', None))       # for its duration, "so far"
         self.assertEqual((rows[op_sessions.EXIT]['ahead'], rows[op_sessions.EXIT]['uncommitted']), (1, 1))
-        self.assertEqual(rows[op_sessions.ESC]['state'], 'escalated')
+        self.assertEqual(rows[op_sessions.ESC]['state'], 'done')
         self.assertEqual((rows[op_sessions.FAIL]['label'], rows[op_sessions.FAIL]['exit_code']), ('agent exited 3', 3))
         self.assertEqual((rows[op_sessions.TERMD]['state'], rows[op_sessions.TERMD]['label']),
                          ('done', 'done, waiting for the Curator'))  # the agent marked it done

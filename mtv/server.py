@@ -59,7 +59,7 @@ SESSION_NAME = re.compile(r'[A-Za-z0-9._-]+')
 OPERATOR_NAME = re.compile(r'operator-(.+)-[^-]+')   # operator-<user>-<suffix> (10km's docs/usage.md)
 MAX_COMMITS = 50           # sessions.worktrees' limits, passed explicitly (M84)
 MAX_FILES = 200
-ISSUES_FOR_SESSION = 50    # open issues naming a session, for its `escalated` state
+ISSUES_FOR_SESSION = 50    # open issues naming a session, listed on its page
 TERM_POLL = 65536          # sessions.terminal_read's max_bytes for the page's polls (M97)
 TERM_REPLAY = 1 << 20      # opening the page replays the last 1 MB of terminal.log (spec §4 task B)
 TERM_CHUNK = 256 * 1024    # ... in chunks of this size
@@ -80,7 +80,6 @@ STATE_LABELS = {
     'exited': 'agent exited',
     'active': 'active, no agent from the console',
     'done': 'done, waiting for the Curator',
-    'escalated': 'escalated',
     'merged': 'merged',
     'removed': 'record removed, with no commits on main',
     'closed': 'closed, with no commits on main',
@@ -89,13 +88,14 @@ STATE_LABELS = {
 }
 
 
-def op_state(got, escalations=()):
-    """The state of an operator session (spec §4) from sessions.get (M50, M85, M111) and the
-    open issues naming it: cancelled (`session cancel`; never merged, even with commits on
-    main), merged (closed, or its record removed, with commits on main), closed or removed
-    (no commits on main; removed: the operator deleted its record), expired, escalated (an
-    open issue names it), done (waiting for the Curator), running or exited (its agent's
-    process, `alive`), or active (no agent run through the launcher: kind null, alive unknown)."""
+def op_state(got):
+    """The state of an operator session (spec §4), from its own record only, sessions.get's
+    (M50, M85, M111): cancelled (`session cancel`; never merged, even with commits on main),
+    merged (closed, or its record removed, with commits on main), closed or removed (no
+    commits on main; removed: the operator deleted its record), expired, done (waiting for
+    the Curator), running or exited (its agent's process, `alive`), or active (no agent run
+    through the launcher: kind null, alive unknown). Open issues naming the session, of any
+    type, escalations included, don't change its state: its page lists them."""
     s = got.get('session')
     if got.get('cancelled') is True or (s or {}).get('status') == 'cancelled':
         return 'cancelled'
@@ -105,8 +105,6 @@ def op_state(got, escalations=()):
         if got.get('commits'):
             return 'merged'
         return 'expired' if s.get('status') == 'expired' else 'closed'
-    if escalations:
-        return 'escalated'
     if s.get('status') in ('done', 'expired'):
         return s['status']
     if s.get('alive') is True:
@@ -437,7 +435,8 @@ class App:
 
     # ---------------------------------------------------------------- operator sessions (spec §4)
     def op_escalations(self, loop, name):
-        """Open issues naming the session (issues.list's q: title, description, resolution; M47)."""
+        """Open issues naming the session, of any type (issues.list's q: title, description,
+        resolution; M47), for its page's list; they don't change its state (op_state)."""
         r = self.get(loop, 'issues.list', {'status': 'open', 'q': name, 'offset': 0,
                                            'limit': ISSUES_FOR_SESSION})
         return [{k: i.get(k) for k in ('id', 'type', 'title', 'severity', 'assignee_role')}
@@ -445,7 +444,7 @@ class App:
 
     def op_session(self, loop, name, got=None):
         """An operator session's page: its state (op_state), kind (M85), commits once merged
-        (M85), the open issues naming it, and its worktrees (M84) while it has them. Its
+        (M85), the open issues naming it (`escalations`, of any type), and its worktrees (M84) while it has them. Its
         `alive` is sessions.get's; for a done interactive session false once its exit code is
         recorded, true when terminal_read says so, else null (unknown).
         `exit_code` is sessions.get's (M110), for one-shot and interactive sessions alike:
@@ -457,7 +456,7 @@ class App:
         s = got.get('session')
         cancelled = got.get('cancelled') is True
         esc = self.op_escalations(loop, name) if s is not None and not s.get('closed') else []
-        state = op_state(got, esc)
+        state = op_state(got)
         code = got.get('exit_code') if isinstance(got.get('exit_code'), int) else None
         if ('exit_code' not in got and got.get('kind') == 'interactive' and s is not None
                 and s.get('status') in ('active', 'done')):

@@ -151,7 +151,7 @@ def check_sessions(p, tmp, fails, ro_port):
             buttons = page.locator('#opbtn button').count()
             # closed ones are history (no actions); a done one waits for the Curator (cancel only)
             want = (0 if state in ('merged', 'removed', 'closed', 'cancelled') else 2 if name == op_sessions.TERMR
-                    else 1 if state in ('done', 'escalated') else 3)   # done: cancel, and stop while its agent runs
+                    else 1 if state == 'done' else 3)   # done: cancel, and stop while its agent runs
             ok(f'ops session {state:10} {name}', got == state and buttons == want,
                f'state {got}, {buttons} buttons')
         page.goto(f'http://127.0.0.1:{port}/#/session/{op_sessions.FAIL}')
@@ -285,9 +285,14 @@ def check_terminal(page, browser, port, ok):
     ok('done interactive session, agent running: typing, stop agent and cancel, no restart',
        'may still be running' in page.text_content('#opdone') and not page.is_visible('#trestart')
        and page.locator('#opbtn button').all_text_contents() == ['stop agent', 'cancel session'])
-    page.goto(url + op_sessions.ESC)
+    page.goto(url + op_sessions.ESC)              # done, with an open escalation and a backlog item naming it
     page.wait_for_selector('#opdone', timeout=10000)
-    ok('escalated session: answer the issue or cancel', 'answer the open issue' in page.text_content('#opdone'))
+    issues = page.inner_text('#opissues')
+    ok('done session with open issues naming it: just done, the issues listed',
+       page.get_attribute('#opstate', 'data-state') == 'done' and 'couldn' not in page.inner_text('main')
+       and 'Merge conflict' in issues and 'Follow up' in issues
+       and 'backlog' in issues and page.locator('#opissues .lrow').count() == 2
+       and page.locator('#opbtn button').all_text_contents() == ['cancel session'], issues)
     # ids and names reach go(), act() and opAct() through data attributes: quotes arrive intact
     page.evaluate("window.go = (v, a) => { window.WENT = [v, a] }; window.opAct = (k, n) => { window.OPPED = [k, n] }")
     page.click('.lrow:has-text("Merge conflict")')
