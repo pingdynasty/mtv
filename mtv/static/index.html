@@ -307,7 +307,7 @@ metrics(){const M=get('m:'+MB,'/api/metrics?by='+MB);const N=S.counts;
  return `<div class="crumb">${link('dash','x','DASHBOARD')} / COST AND METRICS</div><h1>${money(N.cost,N.credits)} over ${esc(N.cycles)} cycles and ${esc(N.usage_sessions)} sessions</h1>${N.credits?'<div class="dim" style="margin:-10px 0 14px;font-size:13px">Claude sessions report dollars; Kiro sessions report credits. The two are shown separately and never added together.</div>':''}
  <div class="seg" style="max-width:460px;margin-bottom:14px">${['month','day','hour','cycle'].map(v=>`<button class="b ${MB===v?'on':''}" onclick="setMB('${v}')">per ${v}</button>`).join('')}</div>
  ${M?'':LOADING}<div class="g"><div class="c s7"><h2>TASKS PER ${MB.toUpperCase()}</h2><div id="chTasks" style="height:260px"></div><div class="cap">${MB==='cycle'?'Click a column to open the cycle. ':'By when each task was curated (or finished). '}${M&&M.keys.length>120?'Drag across the chart to zoom. ':''}Source: loop.db tasks</div></div>
- <div class="c s5"><h2>COST BY ROLE${N.credits?' · bars in $':''}</h2><div id="chRole" style="height:260px"></div><div class="cap">Source: .10km/usage.jsonl</div></div></div>
+ <div class="c s5"><h2>COST BY ROLE</h2><div id="chRole" style="height:260px"></div><div class="cap">Source: .10km/usage.jsonl</div></div></div>
  <div class="g"><div class="c s12"><h2>COST PER ${MB.toUpperCase()}</h2><div id="chCost" style="height:260px"></div><div class="cap">Source: .10km/usage.jsonl</div></div></div>
  <div class="g"><div class="c s12" id="sess">${sessBlock()}</div></div>`},
 issues(){const f=IF;const qs=new URLSearchParams({type:f.type,status:f.status,q:f.q,offset:f.off,limit:50});if(f.op==='to')qs.set('assignee_role','operator');if(f.op==='from')qs.set('assigner_role','operator');const R=get('iss:'+qs,'/api/issues?'+qs);
@@ -660,11 +660,15 @@ function charts(){if(!window.echarts||!$('#chTasks'))return;const M=C[LOOP+'|m:'
    {name:'Running total ($)',type:'line',yAxisIndex:1,data:cum,symbol:'none',lineStyle:{color:o.tx,width:2},itemStyle:{color:o.tx},
     endLabel:{show:true,formatter:p=>'$'+Math.round(p.value)+' total',color:o.tx,fontSize:10,align:'right',verticalAlign:'bottom',offset:[-2,-6]}}]}));
  c.on('click',p=>{if(p.seriesType==='bar')open_(p)});
- const roles=M.roles;if(!roles.length){const el=$('#chRole');if(el)el.innerHTML='<div class="dim" style="padding:20px 0">No usage recorded yet.</div>';return timeChart(o)}const r=ec('chRole');r.setOption(Object.assign(base(o),{grid:{left:8,right:roles.some(x=>x[2])?130:70,top:8,bottom:8,containLabel:true},
+ const roles=M.roles;if(!roles.length){const el=$('#chRole');if(el)el.innerHTML='<div class="dim" style="padding:20px 0">No usage recorded yet.</div>';return timeChart(o)}// Dollars and Kiro credits are never added: a bar per unit a role reports, credits in amber on
+ // an axis of their own, so a loop on kiro-cli (credits only) still has bars.
+ const rUsd=roles.some(x=>x[1]),rCr=roles.some(x=>x[2]);const r=ec('chRole');r.setOption(Object.assign(base(o),{grid:{left:8,right:rCr?130:70,top:8,bottom:8,containLabel:true},
   tooltip:Object.assign(base(o).tooltip,{trigger:'item',formatter:p=>`<b>${esc(roles[p.dataIndex][0])}</b><br/>${money(roles[p.dataIndex][1],roles[p.dataIndex][2])}`}),
-  xAxis:{type:'value',show:false},yAxis:{type:'category',inverse:true,data:roles.map(x=>x[0]),axisLine:{show:false},axisTick:{show:false},axisLabel:{color:o.tx,fontFamily:o.sans,fontSize:12}},
-  series:[{type:'bar',data:roles.map((x,i)=>({value:x[1],itemStyle:{color:i===0?o.acc:o.bar}})),barWidth:'60%',itemStyle:{borderRadius:[0,2,2,0]},
-   label:{show:true,position:'right',formatter:p=>money(roles[p.dataIndex][1],roles[p.dataIndex][2]),color:o.tx,fontFamily:o.mono,fontSize:11}}]}));
+  xAxis:[{type:'value',show:false},{type:'value',show:false}],yAxis:{type:'category',inverse:true,data:roles.map(x=>x[0]),axisLine:{show:false},axisTick:{show:false},axisLabel:{color:o.tx,fontFamily:o.sans,fontSize:12}},
+  series:[...(rUsd||!rCr?[{name:'$',type:'bar',xAxisIndex:0,data:roles.map((x,i)=>({value:x[1],itemStyle:{color:i===0?o.acc:o.bar}})),barWidth:rCr?'30%':'60%',barGap:'10%',itemStyle:{borderRadius:[0,2,2,0]},
+    label:{show:!rCr,position:'right',formatter:p=>money(roles[p.dataIndex][1],roles[p.dataIndex][2]),color:o.tx,fontFamily:o.mono,fontSize:11}}]:[]),
+   ...(rCr?[{name:'credits',type:'bar',xAxisIndex:1,data:roles.map(x=>({value:x[2],itemStyle:{color:o.am}})),barWidth:rUsd?'30%':'60%',barGap:'10%',itemStyle:{borderRadius:[0,2,2,0]},
+    label:{show:true,position:'right',formatter:p=>money(roles[p.dataIndex][1],roles[p.dataIndex][2]),color:o.tx,fontFamily:o.mono,fontSize:11}}]:[])]}));
  timeChart(o)}
 function laneOf(r){if(r.role!=='worker')return r.role;const m=/worker(\d+)/.exec(r.n||'');return m?'worker '+m[1]:'worker'}
 function lanes(R){const order=['planner','worker','curator','auditor','operator'];const L=[...new Set(R.map(laneOf))];

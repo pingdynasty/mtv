@@ -417,6 +417,16 @@ def main():
             check_status(page, port, fails)
             for h in MIXED:
                 visit('mixed', h)
+            visit('mixed', '#/metrics')
+            role = page.evaluate("""() => { const o = echarts.getInstanceByDom(document.getElementById('chRole')).getOption();
+                return {series: o.series.map(x => [x.name, x.data.map(d => d.value)]), cats: o.yAxis[0].data,
+                        title: document.querySelector('#chRole').parentNode.querySelector('h2').textContent} }""")
+            cr = dict(role['series']).get('credits') or []
+            w = role['cats'].index('worker') if 'worker' in role['cats'] else -1
+            if not (w >= 0 and len(cr) > w and cr[w] == 35.5 and 'bars in' not in role['title']):
+                fails.append(f'mixed #/metrics: cost by role should show the worker\'s credits as a bar: {role}')
+            else:
+                print('  ok   metrics: cost by role shows credits as bars')
             visit('fresh', '#/')
             visit('fresh', '#/metrics')
             b.close()
