@@ -570,9 +570,18 @@ def make_handler(app):
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
             self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            if self.command != 'HEAD':
-                self.wfile.write(body)
+            self.flush(None if self.command == 'HEAD' else body)
+
+        def flush(self, body=None):
+            """End the headers and write body; a browser that has gone away (a reload, a
+            closed tab) is one line on stderr, not an error, and the connection is closed."""
+            try:
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
+            except DISCONNECTS as e:
+                self.close_connection = True
+                DISCONNECT_LOG.note(self.client_address, e)
 
         def local(self):
             return self.client_address[0] in ('127.0.0.1', '::1', '::ffff:127.0.0.1')
@@ -632,8 +641,6 @@ def make_handler(app):
                 self.send(404, {'error': 'not found'})
             except LoopUnavailable as e:
                 self.send(503, {'error': str(e), 'unavailable': True})
-            except DISCONNECTS as e:                    # the browser went away: nothing to answer
-                DISCONNECT_LOG.note(self.client_address, e)
             except Exception as e:                      # keep the server up; report the failure
                 self.send(500, {'error': f'{type(e).__name__}: {e}'})
 
@@ -655,8 +662,7 @@ def make_handler(app):
                     self.send_response(304)
                     self.send_header('ETag', etag)
                     self.send_header('Content-Length', '0')
-                    self.end_headers()
-                    return
+                    return self.flush()
                 return self.send(200, body, etag=etag)
             try:
                 r = app.route(loop, path, a)
@@ -707,8 +713,6 @@ def make_handler(app):
                 r = app.actions.run(loop, action, who=app.operator)
             except LoopUnavailable as e:
                 return self.send(503, {'error': str(e), 'unavailable': True, 'argv': action.argv})
-            except DISCONNECTS as e:                    # the browser went away: nothing to answer
-                return DISCONNECT_LOG.note(self.client_address, e)
             except Exception as e:                      # keep the server up; report the failure
                 return self.send(500, {'error': f'{type(e).__name__}: {e}', 'argv': action.argv})
             if action.cmd == 'terminal-write' and r.get('code') == 0:
@@ -742,7 +746,7 @@ def make_handler(app):
 class Server(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
         e = sys.exc_info()[1]
-        if isinstance(e, DISCONNECTS):                  # one line, not a traceback
+        if isinstance(e, DISCONNECTS):                  # e.g. reading the next request: one line
             return DISCONNECT_LOG.note(client_address, e)
         super().handle_error(request, client_address)
 

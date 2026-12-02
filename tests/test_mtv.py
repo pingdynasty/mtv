@@ -1440,6 +1440,24 @@ class TestDisconnects(unittest.TestCase):
         self.assertEqual(out.getvalue(), 'mtv: 127.0.0.1 closed the connection (BrokenPipeError)\n')
         self.assertEqual(err.getvalue(), '')
 
+    def test_a_reply_to_a_closed_connection_is_noted_and_the_connection_closed(self):
+        from mtv import server
+        H = server.make_handler(mock.Mock())                    # send() needs no app
+        h = H.__new__(H)                                        # no socket: a writer that has gone
+        h.client_address, h.command, h.request_version = ('127.0.0.1', 6), 'GET', 'HTTP/1.1'
+        h.requestline = 'GET /api/loops HTTP/1.1'
+        h.close_connection = False
+
+        class Gone:
+            def write(self, b):
+                raise BrokenPipeError(32, 'Broken pipe')
+        h.wfile = Gone()
+        out = io.StringIO()
+        with mock.patch.object(server, 'DISCONNECT_LOG', server.Disconnects(out=out)):
+            h.send(200, {'ok': True})
+        self.assertTrue(h.close_connection)
+        self.assertEqual(out.getvalue(), 'mtv: 127.0.0.1 closed the connection (BrokenPipeError)\n')
+
 
 class TestVendor(unittest.TestCase):
     """xterm.js 6.0.0 and @xterm/addon-fit 0.11.0, vendored in mtv/static/vendor/ as ECharts is:
