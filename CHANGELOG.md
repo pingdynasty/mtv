@@ -9,6 +9,8 @@
 
 ### Fixed
 
+- Metrics: *Cost by role* showed no bar for roles that report only Kiro credits, and said
+  "bars in $": credits now have bars of their own, in amber, beside the dollars.
 - A browser closing a connection mid-reply (a reload, a closed tab) printed two tracebacks:
   it is now one line on stderr, at most one a minute, with how many since.
 
