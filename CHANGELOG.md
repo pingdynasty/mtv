@@ -13,6 +13,7 @@
   "bars in $": credits now have bars of their own, in amber, beside the dollars.
 - A browser closing a connection mid-reply (a reload, a closed tab) printed two tracebacks:
   it is now one line on stderr, at most one a minute, with how many since.
+- Image: no release got `:latest`: the job that set it couldn't fetch the release's own tag.
 
 ### Changed
 
@@ -26,6 +27,13 @@
   it; its page lists them under *Open issues naming it* with their type, each linking to the
   issue, and a done session just shows as done, waiting for the Curator, without the "Done,
   but the Curator couldn't merge it" text.
+- Image: each pushed release tag publishes `:X.Y.Z`, `:sha-<commit>` and `:latest`, so
+  `:latest` is the release tagged last, not the highest version.
+
+### Removed
+
+- The image workflow's weekly rebuild of main, and `scripts/newest-release` and
+  `scripts/still-newest`.
 
 ## [0.2.0] - 2026-12-01
 

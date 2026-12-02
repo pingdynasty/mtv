@@ -23,7 +23,7 @@ def fail(message):
 
 def problem(tag, read):
     """Why `tag` isn't a release of the code `read` reads (read(path) -> text, or OSError),
-    or None. scripts/newest-release calls it with a reader of the tag's files."""
+    or None."""
     m = TAG.fullmatch(tag)
     if not m:
         return (f"{tag} is not a release tag: release tags are vX.Y.Z, numbers "

@@ -368,8 +368,8 @@ Layout:
     mtv/server.py    HTTP server: page, JSON API per loop (routes as tool calls), auth
     mtv/cli.py       command line
     mtv/static/      the page and its bundled libraries
-    scripts/         isolated (tests cut off from a live loop); check-release, newest-release and
-                     still-newest (releases and the image's tags, README "Releases")
+    scripts/         isolated (tests cut off from a live loop); check-release (releases,
+                     README "Releases")
 
 ## Releases
 
@@ -398,32 +398,26 @@ To release `X.Y.Z`:
    for linux/amd64 that tested build (from its cache) and linux/arm64, built from the same
    Dockerfile but not smoke-tested. It checks the pushed linux/amd64 image's layers (diff_ids)
    are the smoke-tested image's, failing (with nothing tagged) if not, and only then tags the
-   digest `ghcr.io/<owner>/mtv:X.Y.Z` and `:sha-<commit>`. A last job, one at a time across
-   all runs, tags `:latest` the newest release's `:X.Y.Z` image, whichever tag's run it is:
-   the newest release (`scripts/newest-release`: the highest `vX.Y.Z` tag on `main` that
-   passes `check-release`, so a stray tag is skipped) is found on the remote right before
-   (`scripts/still-newest`, on a copy of the git directory). So a patch to an older release,
-   a manual run on an older tag, or a release tagged meanwhile doesn't move `latest` back, and
-   a waiting job GitHub cancels loses nothing: the next one tags the same image. When the
-   newest release is another tag whose image isn't pushed yet, the job skips with a note
-   (that release's own run tags it); any other failure, or this run's own release's image
-   missing, fails it. Image names are lower-cased for the registry.
+   digest `ghcr.io/<owner>/mtv:X.Y.Z`, `:sha-<commit>` and `:latest`. `:latest` is the
+   release whose run tagged last (normally the tag pushed last), not the highest version:
+   pushing a tag for a patch to an older release moves it there, and so does re-running an
+   older tag's run; a manual run on a tag doesn't. Image names are lower-cased for the
+   registry.
 4. Start the next version: on `main`, set `__version__` to the next version and add an empty
    `## [Unreleased] (X.Y.Z)` section to `CHANGELOG.md`.
 
-Builds of `main` (each push, a manual run, and a weekly run that rebuilds without the cache,
-for newer Debian and Python packages) publish `:main` and `:sha-<commit>`, never `:latest`; a
-manual run on another branch publishes nothing. Runs of one ref are one at a time, so an older
-run of main can't push `:main` after a newer one; each tag has its own, so no tag's run is
-dropped. The test workflow doesn't run on its own for pushes to main: pull requests to main
-run it, and the image workflow's test job runs it for main and for tags.
-Releases aren't rebuilt: a release's image keeps the packages it was built with until the
-next release. Every checkout in the workflows is made with `persist-credentials: false`, so no
+Builds of `main` (each push, a manual run) publish `:main` and `:sha-<commit>`, never
+`:latest`; a manual run on another branch publishes nothing. Runs of one ref are one at a
+time, so an older run of main can't push `:main` after a newer one; each tag has its own, so
+no tag's run is dropped. The test workflow doesn't run on its own for pushes to main: pull
+requests to main run it, and the image workflow's test job runs it for main and for tags.
+Releases aren't rebuilt (unless by a manual run on the tag, which pushes `:X.Y.Z` again): a
+release's image keeps the packages it was built with until the next release. Every checkout in the workflows is made with `persist-credentials: false`, so no
 token is left in `.git/config`; the image copies only `mtv/` in any case. A tag that fails the
 checks publishes nothing: delete it (`git push origin :vX.Y.Z`, `git tag -d vX.Y.Z`), fix
-`main`, and tag again. `tests/test_release.py` (in `make test`) tests the scripts, the
-workflow steps that run them, and the image smoke test on a copy of mtv laid out as in the
-image. To check an image: `docker run --rm ghcr.io/<owner>/mtv:X.Y.Z --version`.
+`main`, and tag again. `tests/test_release.py` (in `make test`) tests `check-release`, the
+workflow's steps that can run locally, and the image smoke test on a copy of mtv laid out as
+in the image. To check an image: `docker run --rm ghcr.io/<owner>/mtv:X.Y.Z --version`.
 
 ## Roadmap
 
