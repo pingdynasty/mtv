@@ -1087,6 +1087,7 @@ class TestOperatorSessions(TestServer):
     def test_dashboard_panel(self):
         self.start()
         rows = {r['name']: r for r in self.json('/api/basic/opsessions')['sessions']}
+        self.assertEqual(self.calls('issues.list'), [])   # the dashboard doesn't list them
         self.assertEqual(sorted(rows), sorted([op_sessions.RUN, op_sessions.EXIT, op_sessions.DONE, op_sessions.ESC,
                                                op_sessions.NOAGENT, op_sessions.TERM, op_sessions.TERMX, op_sessions.TERMD,
                                                op_sessions.TERMR,

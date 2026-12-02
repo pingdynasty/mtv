@@ -442,7 +442,7 @@ class App:
         return [{k: i.get(k) for k in ('id', 'type', 'title', 'severity', 'assignee_role')}
                 for i in r.get('rows') or []]
 
-    def op_session(self, loop, name, got=None):
+    def op_session(self, loop, name, got=None, issues=True):
         """An operator session's page: its state (op_state), kind (M85), commits once merged
         (M85), the open issues naming it (`escalations`, of any type), and its worktrees (M84) while it has them. Its
         `alive` is sessions.get's; for a done interactive session false once its exit code is
@@ -455,7 +455,8 @@ class App:
         got = got or self.get(loop, 'sessions.get', {'name': name})
         s = got.get('session')
         cancelled = got.get('cancelled') is True
-        esc = self.op_escalations(loop, name) if s is not None and not s.get('closed') else []
+        esc = (self.op_escalations(loop, name)                    # the page lists them; the
+               if issues and s is not None and not s.get('closed') else [])   # dashboard doesn't
         state = op_state(got)
         code = got.get('exit_code') if isinstance(got.get('exit_code'), int) else None
         if ('exit_code' not in got and got.get('kind') == 'interactive' and s is not None
@@ -509,7 +510,7 @@ class App:
             if s.get('role') != 'operator' or s.get('status') not in ('active', 'done'):
                 continue
             try:
-                d = self.op_session(loop, s['name'])
+                d = self.op_session(loop, s['name'], issues=False)
             except NotFound:
                 continue
             w = (d['worktrees'] or {}).get('repos')
