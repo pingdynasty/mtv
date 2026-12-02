@@ -34,6 +34,7 @@ import mimetypes
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -520,6 +521,33 @@ class App:
         return {'sessions': rows}
 
 
+# A browser that closes a connection mid-reply (a reload, a closed tab, a poll it gave up on)
+# is not a failure: one line on stderr, at most one a minute, with how many since.
+DISCONNECTS = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
+
+class Disconnects:
+    def __init__(self, every=60.0, clock=time.monotonic, out=None):
+        self.every, self.clock, self.out = every, clock, out
+        self.lock = threading.Lock()
+        self.last = None
+        self.quiet = 0
+
+    def note(self, addr, e):
+        with self.lock:
+            now = self.clock()
+            if self.last is not None and now - self.last < self.every:
+                self.quiet += 1
+                return
+            more = f" ({self.quiet} more since the last)" if self.quiet else ""
+            self.last, self.quiet = now, 0
+        print(f"mtv: {addr[0] if addr else 'a client'} closed the connection ({type(e).__name__}){more}",
+              file=self.out or sys.stderr, flush=True)
+
+
+DISCONNECT_LOG = Disconnects()
+
+
 def make_handler(app):
     class H(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
@@ -604,6 +632,8 @@ def make_handler(app):
                 self.send(404, {'error': 'not found'})
             except LoopUnavailable as e:
                 self.send(503, {'error': str(e), 'unavailable': True})
+            except DISCONNECTS as e:                    # the browser went away: nothing to answer
+                DISCONNECT_LOG.note(self.client_address, e)
             except Exception as e:                      # keep the server up; report the failure
                 self.send(500, {'error': f'{type(e).__name__}: {e}'})
 
@@ -677,6 +707,8 @@ def make_handler(app):
                 r = app.actions.run(loop, action, who=app.operator)
             except LoopUnavailable as e:
                 return self.send(503, {'error': str(e), 'unavailable': True, 'argv': action.argv})
+            except DISCONNECTS as e:                    # the browser went away: nothing to answer
+                return DISCONNECT_LOG.note(self.client_address, e)
             except Exception as e:                      # keep the server up; report the failure
                 return self.send(500, {'error': f'{type(e).__name__}: {e}', 'argv': action.argv})
             if action.cmd == 'terminal-write' and r.get('code') == 0:
@@ -707,7 +739,15 @@ def make_handler(app):
     return H
 
 
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        e = sys.exc_info()[1]
+        if isinstance(e, DISCONNECTS):                  # one line, not a traceback
+            return DISCONNECT_LOG.note(client_address, e)
+        super().handle_error(request, client_address)
+
+
 def serve(app, host, port):
-    httpd = ThreadingHTTPServer((host, port), make_handler(app))
+    httpd = Server((host, port), make_handler(app))
     httpd.daemon_threads = True
     return httpd
