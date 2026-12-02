@@ -49,9 +49,10 @@ TERM, TERMX = 'operator-alice-term', 'operator-alice-tdie'      # interactive: r
 TERMD = 'operator-alice-tfin'                                   # interactive: the agent marked it done, exited 0
 TERMR = 'operator-alice-tdon'                                   # interactive: marked done, its agent still running
 ESC_ISSUE = 'e9-\'q"-0000'                                       # an issue id with quotes: the page must pass it intact
+BACKLOG_ISSUE = 'b9-0000'                                        # a backlog item naming ESC and RUN
 TERM_LOG = b'fake agent\r\n$ \x1b[1mhello\x1b[0m'                # terminal.log of TERM
 
-STATES = {RUN: 'running', EXIT: 'exited', DONE: 'done', ESC: 'escalated', MERGED: 'merged', GONE: 'closed',
+STATES = {RUN: 'running', EXIT: 'exited', DONE: 'done', ESC: 'done', MERGED: 'merged', GONE: 'closed',
           NOAGENT: 'active', TERM: 'running', TERMX: 'exited', TERMD: 'done', TERMR: 'done', FAIL: 'exited', CANC: 'cancelled'}
 EXIT_CODES = {EXIT: 0, FAIL: 3, TERMX: 1, TERMD: 0}                # M110; the others' are null (closed ones too)
 CANC_BRANCHES = [{'repo': 'loop', 'branch': CANC, 'sha': 'c' * 40, 'subject': 'PLAN.md: draft phase 3',
@@ -119,7 +120,11 @@ def state():
     issues = [{'id': ESC_ISSUE, 'type': 'escalation', 'title': f'Merge conflict in {ESC}',
                'description': f'Session {ESC} conflicts with main in config.env.', 'assigner_session': 'c-cur',
                'assigner_role': 'curator', 'assignee_role': 'operator', 'severity': 'high', 'status': 'open',
-               'created_at': '2024-03-01T12:00:00Z', 'answered_at': None, 'resolved_at': None}]
+               'created_at': '2024-03-01T12:00:00Z', 'answered_at': None, 'resolved_at': None},
+              {'id': BACKLOG_ISSUE, 'type': 'backlog', 'title': f'Follow up on {ESC}',
+               'description': f'Tidy what {ESC} and {RUN} left in config.env.', 'assigner_session': None,
+               'assigner_role': 'operator', 'assignee_role': 'planner', 'severity': 'low', 'status': 'open',
+               'created_at': '2024-03-01T12:05:00Z', 'answered_at': None, 'resolved_at': None}]
     history = [                                # closed sessions of earlier cycles (sessions.search only)
         dict(_row('cycle1-worker1-aaaa', status='done', alive=None, created='2024-02-01T10:00:00Z',
                   ended='2024-02-01T10:20:00Z'), role='worker', cycle=1, closed=True, cost_usd=0.5),

@@ -12,6 +12,19 @@
 - A browser closing a connection mid-reply (a reload, a closed tab) printed two tracebacks:
   it is now one line on stderr, at most one a minute, with how many since.
 
+### Changed
+
+- The dashboard has no separate *Operator sessions* box: operator sessions are in its sessions
+  table with the others, with their user and kind as tags, the state their page shows as the
+  status (running, agent exited, done, ...), commits ahead and uncommitted files. A row opens
+  the session's page and its buttons. Closed ones stay on the Sessions page (History), and
+  *+ launch session* in the sidebar starts one, as before.
+- An operator session's state comes from its own record only: there is no *escalated* state.
+  Open issues naming the session, of any type (an escalation or a backlog item), don't change
+  it; its page lists them under *Open issues naming it* with their type, each linking to the
+  issue, and a done session just shows as done, waiting for the Curator, without the "Done,
+  but the Curator couldn't merge it" text.
+
 ## [0.2.0] - 2026-12-01
 
 Reads 10km 0.2's status report as data and shows each loop's 10km version; still works with

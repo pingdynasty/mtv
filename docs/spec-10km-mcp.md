@@ -382,14 +382,15 @@ console has no session without one, and mtv 0.1's no-agent launch is removed.
   `sessions.get` says it was cancelled, when, and which branches keep its commits, so the
   console can tell it from one merged with no commits.
 - **Session page** (both kinds): state (`running`, `agent exited` with its exit code, `done,
-  waiting for the Curator`, `merged` with its commits, or `escalated` when an open issue names
-  the session); per repo branch, commits ahead and behind, uncommitted files and diffstat;
+  waiting for the Curator`, `merged` with its commits), from the session's own record: open
+  issues naming the session, of any type, are listed with links and don't change its state;
+  per repo branch, commits ahead and behind, uncommitted files and diffstat;
   buttons *stop agent*, *mark done* and *cancel session*. When files are uncommitted, *mark
   done*'s confirmation lists them and says they will be lost. *Cancel session*'s confirmation
   says the work won't be merged, lists the uncommitted files that will be lost, and names the
   branches that keep the commits.
-- **Dashboard**: a panel of active operator sessions: user, kind, age, state, commits ahead,
-  uncommitted files; each links to its page.
+- **Dashboard**: active operator sessions are in its sessions table with the others: user and
+  kind, age, state, commits ahead, uncommitted files; each links to its page.
 - **`allow_sessions`**, a new mtv setting (`--allow-sessions`; default `false`), separate from
   `allow_actions` and needing it. It covers starting and driving operator sessions; in 0.2 that
   is every session with an agent, and later manual sessions too. Anything that starts a
@@ -431,7 +432,7 @@ Tool: `sessions.start_one_shot(user, message)` (replaces 0.1's `session-start`).
 - *cancel session* ends it: the agent is stopped, the session leaves the dashboard, the Curator
   doesn't merge it, and its branches remain with its commits.
 - When the agent marks the session done, the page shows `done, waiting for the Curator`, then
-  `merged` with the commits on main, or `escalated`.
+  `merged` with the commits on main.
 - 10km tests, with its fake agent: `--detach` returns at once and records the handle, agent.log
   and a usage line; `--detach` without a message fails; `session stop` stops the agent and
   leaves the session active; `session cancel` stops the agent, removes the session and its
@@ -500,8 +501,8 @@ Console:
 - Closing the browser leaves the agent running; reopening the page shows what happened and
   continues the conversation.
 - *stop agent* stops it within `KILL_GRACE`; *restart agent* starts a new one in the same
-  session; *mark done* hands the work to the Curator, and the page follows it to `merged` or
-  `escalated`; *cancel session* ends it unmerged, as in task A.
+  session; *mark done* hands the work to the Curator, and the page follows it to `merged`;
+  *cancel session* ends it unmerged, as in task A.
 - A second tab sees the terminal read-only until it takes over.
 - 10km tests, with a fake interactive agent (a script that echoes input and prints a prompt):
   the host records output, takes input and resizes, survives the caller exiting, records the

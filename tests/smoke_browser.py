@@ -1,9 +1,9 @@
 """Browser smoke test (optional): opens every view against fake `10km mcp` servers for the
 fixture loops (tests/fake_loop_server.py, answering from tests/golden/) and fails on any
 script error or empty chart. Then, on a console with --allow-actions and --allow-sessions,
-the operator-session views (spec §4): the dashboard's panel, the session page in each
-state (tests/op_sessions.py: exit codes, M110; a cancelled session and its kept branches,
-M111), and a launch from the launch page; an interactive session's terminal (typing and
+the operator-session views (spec §4): their rows in the dashboard's sessions, the session
+page in each state (tests/op_sessions.py: exit codes, M110; a cancelled session and its kept
+branches, M111), and a launch from the launch page; an interactive session's terminal (typing and
 the echo with the bundled xterm.js, fitted to its box by the fit addon; else the
 plain-text terminal), take over, restart and an interactive launch; and, read-only, the
 launch page disabled with its reason.
@@ -89,11 +89,27 @@ def check_sessions(p, tmp, fails, ro_port):
 
     try:
         page.goto(f'http://127.0.0.1:{port}/#/')
-        page.wait_for_selector('#ops tr.r', timeout=10000)
+        page.wait_for_selector('#sess tr.op [data-state]', timeout=10000)
         evil = page.evaluate("""() => md('hi \\u0000' + btoa('<img src=x onerror=alert(1)>') + '\\u0000 `<b>`')""")
         ok('md(): no raw HTML through its code-span marker', '<img' not in evil and '&lt;b&gt;' in evil, evil)
-        ok('ops dashboard panel', page.locator('#ops tr.r').count() == 10)
-        ok('ops dashboard panel: exit code', 'agent exited 3' in page.inner_text('#ops'))
+        ok('dashboard: no separate operator sessions box', page.locator('#ops').count() == 0
+           and 'OPERATOR SESSIONS' not in page.locator('main h2').all_text_contents())
+        ok('dashboard sessions: operator sessions with their state',
+           page.locator('#sess tr.op').count() == 10 and page.locator('#sess tr.op [data-state]').count() == 10)
+        fail = page.locator(f'#sess tr.op[data-a="{op_sessions.FAIL}"]')
+        ok('dashboard sessions: an operator session\'s exit code, user and kind',
+           'agent exited 3' in fail.inner_text() and 'alice' in fail.inner_text() and 'one-shot' in fail.inner_text(),
+           fail.inner_text())
+        ok('dashboard sessions: commits ahead and uncommitted',
+           '↑2' in page.inner_text(f'#sess tr.op[data-a="{op_sessions.RUN}"]')
+           and '2 uncommitted' in page.inner_text(f'#sess tr.op[data-a="{op_sessions.RUN}"]'))
+        fail.click()
+        page.wait_for_selector('#opstate', timeout=10000)
+        ok('dashboard sessions: an operator session\'s row opens its page with its buttons',
+           page.evaluate('location.hash') == f'#/session/{op_sessions.FAIL}'
+           and page.locator('#opbtn button').count() == 3)
+        page.goto(f'http://127.0.0.1:{port}/#/')
+        page.wait_for_selector('#sess tr.op [data-state]', timeout=10000)
         heads = page.locator('main h2').all_text_contents()
         ok('dashboard: sessions before repositories',
            heads.index('SESSIONS') < heads.index('REPOSITORIES') if 'SESSIONS' in heads and 'REPOSITORIES' in heads
@@ -135,7 +151,7 @@ def check_sessions(p, tmp, fails, ro_port):
             buttons = page.locator('#opbtn button').count()
             # closed ones are history (no actions); a done one waits for the Curator (cancel only)
             want = (0 if state in ('merged', 'removed', 'closed', 'cancelled') else 2 if name == op_sessions.TERMR
-                    else 1 if state in ('done', 'escalated') else 3)   # done: cancel, and stop while its agent runs
+                    else 1 if state == 'done' else 3)   # done: cancel, and stop while its agent runs
             ok(f'ops session {state:10} {name}', got == state and buttons == want,
                f'state {got}, {buttons} buttons')
         page.goto(f'http://127.0.0.1:{port}/#/session/{op_sessions.FAIL}')
@@ -269,9 +285,14 @@ def check_terminal(page, browser, port, ok):
     ok('done interactive session, agent running: typing, stop agent and cancel, no restart',
        'may still be running' in page.text_content('#opdone') and not page.is_visible('#trestart')
        and page.locator('#opbtn button').all_text_contents() == ['stop agent', 'cancel session'])
-    page.goto(url + op_sessions.ESC)
+    page.goto(url + op_sessions.ESC)              # done, with an open escalation and a backlog item naming it
     page.wait_for_selector('#opdone', timeout=10000)
-    ok('escalated session: answer the issue or cancel', 'answer the open issue' in page.text_content('#opdone'))
+    issues = page.inner_text('#opissues')
+    ok('done session with open issues naming it: just done, the issues listed',
+       page.get_attribute('#opstate', 'data-state') == 'done' and 'couldn' not in page.inner_text('main')
+       and 'Merge conflict' in issues and 'Follow up' in issues
+       and 'backlog' in issues and page.locator('#opissues .lrow').count() == 2
+       and page.locator('#opbtn button').all_text_contents() == ['cancel session'], issues)
     # ids and names reach go(), act() and opAct() through data attributes: quotes arrive intact
     page.evaluate("window.go = (v, a) => { window.WENT = [v, a] }; window.opAct = (k, n) => { window.OPPED = [k, n] }")
     page.click('.lrow:has-text("Merge conflict")')
