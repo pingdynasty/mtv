@@ -109,6 +109,15 @@ def check_sessions(p, tmp, fails, ro_port):
             g.drawImage(i, 0, 0); ok(Array.from(g.getImageData(50, 14, 1, 1).data.slice(0, 3))) };
             i.src = document.getElementById('favicon').href })""")
         ok('tab: the dot is red for a blocking escalation', red == [229, 72, 77], red)
+        page.evaluate("S.escalations = S.escalations.filter(x => x.assignee_role !== 'operator'); flag()")
+        page.wait_for_function("!document.title.startsWith('(')", timeout=5000)
+        page.wait_for_function("""() => new Promise(ok => { const i = new Image(); i.onload = () => {
+            const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+            g.drawImage(i, 0, 0); const d = g.getImageData(50, 14, 1, 1).data; ok(!(d[0] === 229 && d[1] === 72)) };
+            i.src = document.getElementById('favicon').href })""", timeout=5000)
+        ok('tab: the dot goes when no escalation is left', not page.title().startswith('(')
+           and page.evaluate("document.getElementById('favicon').href.startsWith('data:image/png')"), page.title())
+        page.reload()
         page.evaluate("localStorage.removeItem('mtv-tmode')")
         page.reload()
         page.wait_for_selector('th.tog', timeout=10000)

@@ -212,15 +212,17 @@ let ICON=null,ICONSET='';
 // SVG, so the dotted icon is drawn on a canvas from the bundled SVG and set as a PNG data URL.
 function setIcon(href,type){const old=$('#favicon'),l=document.createElement('link');
  l.id='favicon';l.rel='icon';l.type=type;l.href=href;old.replaceWith(l)}
-function plainTab(name){document.title='mtv'+(name?' · '+name:'');if(ICONSET)setIcon('/static/favicon.svg','image/svg+xml');ICONSET=''}
-async function flag(){const e=openEsc(),n=e.length;document.title=(n?`(${n}) `:'')+'mtv · '+S.name;
- const want=n?(e.some(x=>x.severity==='blocking')?'#e5484d':'#f2a93b'):'';if(want===ICONSET)return;ICONSET=want;
- if(!want){setIcon('/static/favicon.svg','image/svg+xml');return}
+// ICONSET: the dot's colour on the tab's icon now, '' for none. The plain icon is drawn as a
+// PNG too once a dot has been shown, so Chrome repaints both ways.
+function plainTab(name){document.title='mtv'+(name?' · '+name:'');paint('')}
+function flag(){const e=openEsc(),n=e.length;document.title=(n?`(${n}) `:'')+'mtv · '+S.name;
+ paint(n?(e.some(x=>x.severity==='blocking')?'#e5484d':'#f2a93b'):'')}
+async function paint(want){if(want===ICONSET)return;ICONSET=want;
  try{if(ICON===null)ICON=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src='/static/favicon.svg'})}
- catch(_){if(ICONSET===want)ICONSET='';return}
+ catch(_){if(ICONSET===want)ICONSET=null;return}  // unknown: paint again next time
  if(ICONSET!==want)return;  // a later load wants another icon
  const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d');g.drawImage(ICON,0,0,64,64);
- g.beginPath();g.arc(50,14,13,0,2*Math.PI);g.fillStyle=want;g.fill();g.lineWidth=3;g.strokeStyle='#ffffff';g.stroke();
+ if(want){g.beginPath();g.arc(50,14,13,0,2*Math.PI);g.fillStyle=want;g.fill();g.lineWidth=3;g.strokeStyle='#ffffff';g.stroke()}
  setIcon(c.toDataURL('image/png'),'image/png')}
 function it(label,v,a,led,cls=''){const on=view===v&&String(arg)===String(a)?' on':'';return `<div class="it ${cls}${on}" role="link" tabindex="0" title="${esc(label)}" ${a===null?'':`data-a="${esc(a)}" `}onclick="go('${v}',${a===null?'null':'this.dataset.a'})">${led?`<i class="led ${esc(led)}"></i>`:''}${esc(label)}</div>`}
 function sec(k,t,cnt,body,ac,sel){if(sel&&SELK!==k+':'+arg){open[k]=true;SELK=k+':'+arg}return `<details class="sec" ${open[k]?'open':''} data-k="${k}"><summary><b>${t}</b><span class="cnt ${ac?'a':''}">${esc(cnt)}</span></summary>${body}</details>`}
