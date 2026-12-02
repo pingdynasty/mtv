@@ -12,6 +12,14 @@
 - A browser closing a connection mid-reply (a reload, a closed tab) printed two tracebacks:
   it is now one line on stderr, at most one a minute, with how many since.
 
+### Changed
+
+- The dashboard has no separate *Operator sessions* box: operator sessions are in its sessions
+  table with the others, with their user and kind as tags, the state their page shows as the
+  status (running, agent exited, done, ...), commits ahead and uncommitted files. A row opens
+  the session's page and its buttons. Closed ones stay on the Sessions page (History), and
+  *+ launch session* in the sidebar starts one, as before.
+
 ## [0.2.0] - 2026-12-01
 
 Reads 10km 0.2's status report as data and shows each loop's 10km version; still works with

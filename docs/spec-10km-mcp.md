@@ -388,8 +388,8 @@ console has no session without one, and mtv 0.1's no-agent launch is removed.
   done*'s confirmation lists them and says they will be lost. *Cancel session*'s confirmation
   says the work won't be merged, lists the uncommitted files that will be lost, and names the
   branches that keep the commits.
-- **Dashboard**: a panel of active operator sessions: user, kind, age, state, commits ahead,
-  uncommitted files; each links to its page.
+- **Dashboard**: active operator sessions are in its sessions table with the others: user and
+  kind, age, state, commits ahead, uncommitted files; each links to its page.
 - **`allow_sessions`**, a new mtv setting (`--allow-sessions`; default `false`), separate from
   `allow_actions` and needing it. It covers starting and driving operator sessions; in 0.2 that
   is every session with an agent, and later manual sessions too. Anything that starts a

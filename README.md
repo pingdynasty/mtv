@@ -197,8 +197,10 @@ An operator session is a session with a worktree of every repo on its own branch
   and, for an interactive one, *stop agent* until its agent's exit is recorded (an agent marks its
   session done, then reports);
   an escalated one says to answer the open issue.
-- **Dashboard**: a panel of the operator sessions still in the loop (user, kind, start, duration, state,
-  commits ahead, uncommitted files), each linking to its page.
+- **Dashboard**: operator sessions are in the sessions table with the others: role `operator`
+  with the user and kind as tags, and as status the state the session page shows, with commits
+  ahead and uncommitted files. A row opens the session's page. Closed operator sessions are on
+  the Sessions page (History; role *operator*); *+ launch session* in the sidebar starts one.
 
 - **Interactive sessions** (the launch page's *interactive* choice; same settings): you talk
   with your agent in a terminal on the session's page. *Start* runs

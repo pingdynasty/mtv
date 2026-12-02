@@ -1,9 +1,9 @@
 """Browser smoke test (optional): opens every view against fake `10km mcp` servers for the
 fixture loops (tests/fake_loop_server.py, answering from tests/golden/) and fails on any
 script error or empty chart. Then, on a console with --allow-actions and --allow-sessions,
-the operator-session views (spec §4): the dashboard's panel, the session page in each
-state (tests/op_sessions.py: exit codes, M110; a cancelled session and its kept branches,
-M111), and a launch from the launch page; an interactive session's terminal (typing and
+the operator-session views (spec §4): their rows in the dashboard's sessions, the session
+page in each state (tests/op_sessions.py: exit codes, M110; a cancelled session and its kept
+branches, M111), and a launch from the launch page; an interactive session's terminal (typing and
 the echo with the bundled xterm.js, fitted to its box by the fit addon; else the
 plain-text terminal), take over, restart and an interactive launch; and, read-only, the
 launch page disabled with its reason.
@@ -89,11 +89,27 @@ def check_sessions(p, tmp, fails, ro_port):
 
     try:
         page.goto(f'http://127.0.0.1:{port}/#/')
-        page.wait_for_selector('#ops tr.r', timeout=10000)
+        page.wait_for_selector('#sess tr.op [data-state]', timeout=10000)
         evil = page.evaluate("""() => md('hi \\u0000' + btoa('<img src=x onerror=alert(1)>') + '\\u0000 `<b>`')""")
         ok('md(): no raw HTML through its code-span marker', '<img' not in evil and '&lt;b&gt;' in evil, evil)
-        ok('ops dashboard panel', page.locator('#ops tr.r').count() == 10)
-        ok('ops dashboard panel: exit code', 'agent exited 3' in page.inner_text('#ops'))
+        ok('dashboard: no separate operator sessions box', page.locator('#ops').count() == 0
+           and 'OPERATOR SESSIONS' not in page.locator('main h2').all_text_contents())
+        ok('dashboard sessions: operator sessions with their state',
+           page.locator('#sess tr.op').count() == 10 and page.locator('#sess tr.op [data-state]').count() == 10)
+        fail = page.locator(f'#sess tr.op[data-a="{op_sessions.FAIL}"]')
+        ok('dashboard sessions: an operator session\'s exit code, user and kind',
+           'agent exited 3' in fail.inner_text() and 'alice' in fail.inner_text() and 'one-shot' in fail.inner_text(),
+           fail.inner_text())
+        ok('dashboard sessions: commits ahead and uncommitted',
+           '↑2' in page.inner_text(f'#sess tr.op[data-a="{op_sessions.RUN}"]')
+           and '2 uncommitted' in page.inner_text(f'#sess tr.op[data-a="{op_sessions.RUN}"]'))
+        fail.click()
+        page.wait_for_selector('#opstate', timeout=10000)
+        ok('dashboard sessions: an operator session\'s row opens its page with its buttons',
+           page.evaluate('location.hash') == f'#/session/{op_sessions.FAIL}'
+           and page.locator('#opbtn button').count() == 3)
+        page.goto(f'http://127.0.0.1:{port}/#/')
+        page.wait_for_selector('#sess tr.op [data-state]', timeout=10000)
         heads = page.locator('main h2').all_text_contents()
         ok('dashboard: sessions before repositories',
            heads.index('SESSIONS') < heads.index('REPOSITORIES') if 'SESSIONS' in heads and 'REPOSITORIES' in heads

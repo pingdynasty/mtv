@@ -8,7 +8,7 @@
     GET  /api/<loop>/status         status.get's object as `status` (10km 0.2), else status.report's text
     GET  /api/<loop>/worktrees?name=<session>    sessions.worktrees, with explicit limits (M84)
     GET  /api/<loop>/opsession?name=<session>    an operator session's page: state and worktrees
-    GET  /api/<loop>/opsessions                  the dashboard's panel of operator sessions
+    GET  /api/<loop>/opsessions                  operator sessions' states, for the dashboard's sessions
     GET  /api/<loop>/terminal?name=&offset=&max_bytes=   sessions.terminal_read (M97), 64 KB by default,
                                     at most 1 MB; with replay=1 instead, from the last 1 MB of the log
     POST /api/<loop>/action/<name>  run an allowed action, a write tool (when actions are on;
@@ -501,9 +501,10 @@ class App:
         return out
 
     def op_sessions(self, loop):
-        """The dashboard's panel: each operator session still in loop.db (active, or done and
-        waiting for the Curator) with its user, kind, status, start and end (for its duration),
-        state, commits ahead and uncommitted files, summed over its repos."""
+        """For the operator sessions' rows of the dashboard's sessions table: each operator
+        session still in loop.db (active, or done and waiting for the Curator) with its user,
+        kind, status, start and end (for its duration), state, commits ahead and uncommitted
+        files, summed over its repos."""
         rows = []
         for s in loop.call('loop.live').get('sessions') or []:
             if s.get('role') != 'operator' or s.get('status') not in ('active', 'done'):
