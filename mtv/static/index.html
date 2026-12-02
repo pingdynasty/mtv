@@ -208,14 +208,20 @@ const curC=()=>S.cycle||{};const openEsc=()=>S.escalations.filter(x=>x.assignee_
 // The tab shows escalations waiting for you: a count in the title and a dot on the icon,
 // red for a blocking one, amber otherwise.
 let ICON=null,ICONSET='';
-function plainTab(name){document.title='mtv'+(name?' · '+name:'');ICONSET='';$('#favicon').href='/static/favicon.svg'}
+// Chrome repaints a tab's icon when the <link> is replaced with a PNG, but not reliably for an
+// SVG, so the dotted icon is drawn on a canvas from the bundled SVG and set as a PNG data URL.
+function setIcon(href,type){const old=$('#favicon'),l=document.createElement('link');
+ l.id='favicon';l.rel='icon';l.type=type;l.href=href;old.replaceWith(l)}
+function plainTab(name){document.title='mtv'+(name?' · '+name:'');if(ICONSET)setIcon('/static/favicon.svg','image/svg+xml');ICONSET=''}
 async function flag(){const e=openEsc(),n=e.length;document.title=(n?`(${n}) `:'')+'mtv · '+S.name;
  const want=n?(e.some(x=>x.severity==='blocking')?'#e5484d':'#f2a93b'):'';if(want===ICONSET)return;ICONSET=want;
- const l=$('#favicon');if(!want){l.href='/static/favicon.svg';return}
- try{if(ICON===null){const r=await fetch('/static/favicon.svg');if(!r.ok)throw 0;ICON=await r.text()}}catch(_){if(ICONSET===want)ICONSET='';return}
+ if(!want){setIcon('/static/favicon.svg','image/svg+xml');return}
+ try{if(ICON===null)ICON=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src='/static/favicon.svg'})}
+ catch(_){if(ICONSET===want)ICONSET='';return}
  if(ICONSET!==want)return;  // a later load wants another icon
- const dot=`<circle cx="50" cy="14" r="13" fill="${want}" stroke="#ffffff" stroke-width="3"/>`;
- l.href='data:image/svg+xml,'+encodeURIComponent(ICON.replace('</svg>',dot+'</svg>'))}
+ const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d');g.drawImage(ICON,0,0,64,64);
+ g.beginPath();g.arc(50,14,13,0,2*Math.PI);g.fillStyle=want;g.fill();g.lineWidth=3;g.strokeStyle='#ffffff';g.stroke();
+ setIcon(c.toDataURL('image/png'),'image/png')}
 function it(label,v,a,led,cls=''){const on=view===v&&String(arg)===String(a)?' on':'';return `<div class="it ${cls}${on}" role="link" tabindex="0" title="${esc(label)}" ${a===null?'':`data-a="${esc(a)}" `}onclick="go('${v}',${a===null?'null':'this.dataset.a'})">${led?`<i class="led ${esc(led)}"></i>`:''}${esc(label)}</div>`}
 function sec(k,t,cnt,body,ac,sel){if(sel&&SELK!==k+':'+arg){open[k]=true;SELK=k+':'+arg}return `<details class="sec" ${open[k]?'open':''} data-k="${k}"><summary><b>${t}</b><span class="cnt ${ac?'a':''}">${esc(cnt)}</span></summary>${body}</details>`}
 function tree(){const c=curC(),L=S.loop,e=openEsc(),N=S.counts;const ss=[...S.sessions].sort((a,b)=>(a.status!=='active')-(b.status!=='active')||(b.started_at>a.started_at?1:-1));
