@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-02
+
 ### Added
 
 - The tab shows escalations waiting for you: their count in the title, `(2) mtv · alpha`, and a
