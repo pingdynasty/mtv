@@ -26,6 +26,10 @@
   it; its page lists them under *Open issues naming it* with their type, each linking to the
   issue, and a done session just shows as done, waiting for the Curator, without the "Done,
   but the Curator couldn't merge it" text.
+- The image workflow is simpler: each pushed release tag publishes `:X.Y.Z`, `:sha-<commit>`
+  and `:latest`, so `:latest` is the release tagged last; there is no weekly rebuild of main,
+  and `scripts/newest-release` and `scripts/still-newest` are gone. This also fixes `:latest`,
+  which no release had got: the job that set it couldn't fetch the release's own tag.
 
 ## [0.2.0] - 2026-12-01
 
