@@ -186,7 +186,7 @@ An operator session is a session with a worktree of every repo on its own branch
   and opens the new session's page. The agent runs unattended in the background, with its
   harness's permission checks off, as the loop's agents do; closing the browser doesn't stop it.
 - **Session page**: its state (running; agent exited, with its exit code; done, waiting for the
-  Curator; merged, with its commits on main; cancelled, with when, by whom and each kept branch
+  Curator; merged, with its commits on the curated branch; cancelled, with when, by whom and each kept branch
   with its last commit, and no buttons), from the session's own record; the open issues naming
   it, of any type, each linking to its page (they don't change its state); and per repo its branch,
   commits ahead and behind, uncommitted files and diffstat (`sessions.worktrees`); agent.log,

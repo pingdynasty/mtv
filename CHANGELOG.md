@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- An operator session's curated branch, the branch the loop merges into, is read from
+  `sessions.worktrees`' `curated_branch`, as 10km 0.3.0 calls it, or `main_branch` from a loop
+  on 10km 0.2.x. The pages say "curated branch" where they said "main": *commits on the curated
+  branch* for a merged session, *commits not on the curated branch*, and the branch's own name
+  in *cancel session*'s confirmation, where mtv 0.2.1 shows `undefined` for a loop on 10km 0.3.0.
+
 ## [0.2.1] - 2026-12-02
 
 ### Added

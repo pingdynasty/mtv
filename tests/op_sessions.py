@@ -20,12 +20,14 @@ def _row(name, status='active', alive=True, created='2024-03-01T10:00:00Z', ende
             'alive': alive}     # the agent's process; sessions.get gives it for active sessions only
 
 
-def _repo(name, repo, ahead=0, behind=0, files=(), diff=()):
+def _repo(name, repo, ahead=0, behind=0, files=(), diff=(), curated='main', old=False):
+    """A repo of sessions.worktrees; `old`: as 10km 0.2.x sends it, the curated branch as
+    main_branch, which mtv still reads (curated_branch since)."""
     commits = [{'sha': f'{repo[0]}{i:039d}', 'subject': f'{repo}: change {i}', 'time': 1709287200 + i}
                for i in range(ahead, 0, -1)]
     rows = [{'path': p, 'insertions': a, 'deletions': d} for p, a, d in diff]
     return {'repo': repo, 'path': f'{ROOT}/{name}/{repo}', 'branch': name, 'head': f'{repo[0]}{"1" * 39}',
-            'main_branch': 'main', 'main_commit': f'{repo[0]}{"0" * 39}', 'commits': commits, 'ahead': ahead,
+            'main_branch' if old else 'curated_branch': curated, 'main_commit': f'{repo[0]}{"0" * 39}', 'commits': commits, 'ahead': ahead,
             'commits_truncated': False, 'behind': behind, 'files': list(files), 'files_total': len(files),
             'files_truncated': False,
             'diffstat': {'files': len(rows), 'insertions': sum(r['insertions'] for r in rows),
@@ -69,12 +71,13 @@ def state():
     s = {
         RUN: {'kind': 'one_shot', 'row': _row(RUN),
               'worktrees': _worktrees(RUN, _repo(RUN, 'loop', ahead=2, behind=1, files=[' M PLAN.md', '?? notes.txt'],
-                                                 diff=[('GOALS.md', 3, 1)]),
+                                                 diff=[('GOALS.md', 3, 1)], curated='trunk'),
                                       _repo(RUN, 'project')),
               'log': _log('Reading the brief', 'Committing GOALS.md')},
         EXIT: {'kind': 'one_shot', 'row': _row(EXIT, alive=False), 'exit_code': 0,
-               'worktrees': _worktrees(EXIT, _repo(EXIT, 'loop', ahead=1, diff=[('PLAN.md', 5, 0)]),
-                                       _repo(EXIT, 'project', files=[' M src/app.py'])),
+               'worktrees': _worktrees(EXIT, _repo(EXIT, 'loop', ahead=1, diff=[('PLAN.md', 5, 0)],  # 10km 0.2.x
+                                                   curated='release', old=True),
+                                       _repo(EXIT, 'project', files=[' M src/app.py'], curated='release', old=True)),
                'log': _log('Done: committed PLAN.md')},
         DONE: {'kind': 'one_shot', 'row': _row(DONE, status='done'),
                'worktrees': _worktrees(DONE, _repo(DONE, 'loop', ahead=1, diff=[('PLAN.md', 2, 2)])),
