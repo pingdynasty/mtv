@@ -374,9 +374,8 @@ Layout:
 ## Releases
 
 mtv's version is `__version__` in `mtv/__init__.py`, `X.Y.Z` in [semantic
-versioning](https://semver.org/): a new major for changes users or scripts must adapt to
-(settings, the JSON API, the loops' 10km it needs), a minor for new features, a patch for
-fixes. Between releases it is the next release's version, and `CHANGELOG.md` collects the
+versioning](https://semver.org/). Its major and minor follow the 10km release whose MCP
+interface it reads (mtv 0.3.x reads 10km 0.3's); the patch is mtv's own fixes and features. Between releases it is the next release's version, and `CHANGELOG.md` collects the
 changes under `## [Unreleased] (X.Y.Z)`. The page shows it in the sidebar and on the settings
 page; `mtv --version` prints it.
 
