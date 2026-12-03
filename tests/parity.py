@@ -11,7 +11,8 @@ mtv 0.1's value (to_mtv01) and normalised with generate.normalise(), then compar
 JSON with the golden file.
 
 - The 10km: `$TENKM` if set, else the sibling checkout `../10km` of this repo. Without a 10km
-  that has `mcp`, exits 2 saying so.
+  that has `mcp`, exits 2 saying so. The fixture loops are schema 4 (fixtures.to_v4: issues
+  numbered, R409), so it must be a 10km after 0.3; 0.3.x refuses them.
 - The server runs with LOOP_ROOT=<fixture root> and TZ=generate.FROZEN_TZ, and without the
   caller's loop variables (LOOP_*, MSM_*, TENKM_*, USAGE_LOG, PYTHONPATH, SESSION).
 - A real server can't freeze time, so metrics.buckets by=hour passes from=0: the golden file
@@ -25,7 +26,7 @@ JSON with the golden file.
   clock and the 10km (generated_at, running_secs, open_secs, version: status_normalise); on
   every fixture, the hand-made tests/golden_status/rich.json, which the server tests and the
   smoke test show, must have no object key the real answer lacks (status_keys); keys only the
-  real answer has are fields 10km added within format 1: reported as notes, not failures, and
+  real answer has are fields 10km added within a format: reported as notes, not failures, and
   ignored in the comparison with <fixture>.json (status_like). A 10km without status.get
   (0.1.0) skips both. Its version.tenkm must equal the fresh server's serverInfo.version, or mtv
   would mark every such loop's server stale.
@@ -50,6 +51,9 @@ for _p in (os.path.join(TESTS, 'golden'), TESTS, REPO):
         sys.path.insert(0, _p)
 
 import generate  # noqa: E402  (tests/golden/generate.py: normalise, FROZEN_TZ; data.py only inside functions)
+from fixtures import MTV01_ISSUE_IDS  # noqa: E402
+
+ISSUE_NUMBERS = {v: k for k, v in MTV01_ISSUE_IDS.items()}
 
 # Read tools with an mtv 0.1 source (generate.py's docstring; spec §2 Tools).
 READ_TOOLS = ('loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list',
@@ -60,6 +64,7 @@ ARG_KEYS = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'audits.g
             'sessions.get': 'name', 'sessions.log': 'name', 'metrics.buckets': 'by',
             'docs.get': 'name'}
 INT_IDS = ('cycles.get', 'audits.get')
+MISSING_ISSUE = 999999     # the number issues.get-missing.json stands for (M46: an unknown id)
 # The parameters generate.py's calls stand for (its docstring).
 RECORDED = {'cycles.list': {'offset': 0, 'limit': 20}, 'issues.list': {'offset': 0, 'limit': 20},
             'audits.list': {'limit': 20}, 'sessions.log': {'tail_bytes': 65536}}
@@ -84,11 +89,20 @@ def golden_call(stem):
             arg = stem[len(tool) + 1:]
             if tool in INT_IDS:
                 arg = int(arg)
+            if tool == 'issues.get':      # M41, R409: 0.1's id to the issue's number
+                arg = ISSUE_NUMBERS.get(arg, MISSING_ISSUE)
             args = dict(RECORDED.get(tool, {}), **{ARG_KEYS[tool]: arg})
             if tool == 'metrics.buckets' and arg == 'hour':
                 args['from'] = 0
             return tool, args
     raise ValueError(f'no read tool for golden file {stem}.json')
+
+
+def _issue_to_mtv01(r):
+    """M41, R409: an issue's integer id back to the fixture's 0.1 id (fixtures.MTV01_ISSUE_IDS)."""
+    if not isinstance(r, dict) or type(r.get('id')) is not int or r['id'] not in MTV01_ISSUE_IDS:
+        raise AssertionError(f'issue id {(r or {}).get("id")!r} is not one of the fixtures\' numbers (M41, R409)')
+    return dict(r, id=MTV01_ISSUE_IDS[r['id']])
 
 
 def mtv01_imported(cycle):
@@ -137,7 +151,10 @@ def to_mtv01(tool, out):
       (AssertionError if wrong or missing) and removed;
     - M85's `kind` and `commits` on sessions.get (operator sessions) are removed when present;
     - 10km's session fields (R96: started_at, ended_at, kind, closed, cost_usd, credits) go back to
-      0.1's, and loop.schema's version 3 is 0.1's 2 with closed sessions (R359).
+      0.1's, and loop.schema's version 3 is 0.1's 2 with closed sessions (R359), 4 with issues
+      numbered (R409);
+    - issue ids, integers (M41, R409), go back to the fixtures' 0.1 ids (fixtures.MTV01_ISSUE_IDS;
+      AssertionError for one that isn't an integer), and issues.get's argument the other way.
     """
     try:
         if tool == 'cycles.list':
@@ -146,14 +163,20 @@ def to_mtv01(tool, out):
             return _drop_imported(tool, out)
         if tool == 'loop.live' and 'sessions' in out:
             counts = {k: v for k, v in (out.get('counts') or {}).items() if k != 'sessions'}  # M43's new count
-            return dict(out, counts=counts, sessions=[_session_to_mtv01(r) for r in out['sessions']])
+            return dict(out, counts=counts, sessions=[_session_to_mtv01(r) for r in out['sessions']],
+                        escalations=[_issue_to_mtv01(r) for r in out['escalations']],
+                        backlog=[_issue_to_mtv01(r) for r in out['backlog']])
+        if tool == 'issues.list':
+            return dict(out, rows=[_issue_to_mtv01(r) for r in out['rows']])
+        if tool == 'issues.get':
+            return _issue_to_mtv01(out)
         if tool == 'sessions.get':
             if 'session' in out:
                 out = dict(out, session=_session_to_mtv01(out['session']))
             return {k: v for k, v in out.items()
                     if k not in ('kind', 'commits', 'exit_code', 'cancelled', 'cancelled_at', 'user', 'branches')}
         if tool == 'loop.schema':
-            return [2 if out['user_version'] == 3 else out['user_version'], out['supported'], out['missing']]
+            return [2 if out['user_version'] in (3, 4) else out['user_version'], out['supported'], out['missing']]
         if tool == 'audits.list':
             return out['rows']
         if tool == 'docs.get':
@@ -252,7 +275,7 @@ def check_status(kind, call, server_version=None):
     """status.get on one fixture (the server lists it): (problems, notes), as strings. A
     problem: the answer differs from golden_status/<kind>.json in a field that file has, or
     lacks a key golden_status/rich.json has; a note: a key the real answer has and rich.json
-    lacks (10km adds fields within format 1: add them to rich.json when the page shows them).
+    lacks (10km adds fields within a format: add them to rich.json when the page shows them).
     server_version: the fresh server's serverInfo.version, which version.tenkm must equal."""
     got = call('status.get', {})
     problems = []

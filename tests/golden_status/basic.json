@@ -1,5 +1,5 @@
 {
- "format": 1,
+ "format": 2,
  "project": "basic",
  "generated_at": "2026-11-23T00:00:00Z",
  "version": {
@@ -64,7 +64,8 @@
  },
  "escalations": [
   {
-   "id": "e1-0000",
+   "id": 2,
+   "type": "escalation",
    "severity": "blocking",
    "title": "ESC1: Pick a license",
    "created_at": "2026-11-19T12:00:00Z",
@@ -76,8 +77,18 @@
   "high": 0,
   "low": 0
  },
- "other_escalations": 1,
- "backlog_open": 1,
+ "other_issues": [
+  {
+   "assignee_role": "planner",
+   "type": "backlog",
+   "count": 1
+  },
+  {
+   "assignee_role": "planner",
+   "type": "escalation",
+   "count": 1
+  }
+ ],
  "answered": [],
  "answered_more": {
   "blocking": 0,

@@ -161,7 +161,7 @@ def generate(out_dir):
     try:
         with mock.patch('time.time', return_value=FROZEN_NOW):
             for kind in FIXTURES:
-                root = make_loop(os.path.join(tmp, kind), kind)
+                root = make_loop(os.path.join(tmp, kind), kind, schema=3)   # 0.1's text issue ids
                 loop = Loop(root)
                 d = os.path.join(out_dir, kind)
                 if os.path.isdir(d):

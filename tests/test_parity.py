@@ -50,7 +50,8 @@ class TestGoldenCall(unittest.TestCase):
         self.assertEqual(parity.golden_call('cycles.get-999'), ('cycles.get', {'id': 999}))
         self.assertEqual(parity.golden_call('audits.get-1'), ('audits.get', {'id': 1}))
         self.assertEqual(parity.golden_call('tasks.get-1-2-0000-0000'), ('tasks.get', {'id': '1-2-0000-0000'}))
-        self.assertEqual(parity.golden_call('issues.get-b1-0000'), ('issues.get', {'id': 'b1-0000'}))
+        self.assertEqual(parity.golden_call('issues.get-b1-0000'), ('issues.get', {'id': 3}))    # R409: numbered
+        self.assertEqual(parity.golden_call('issues.get-missing'), ('issues.get', {'id': 999999}))
         self.assertEqual(parity.golden_call('docs.get-PLAN'), ('docs.get', {'name': 'PLAN'}))
 
     def test_metrics_hour_passes_from_zero(self):
@@ -74,6 +75,21 @@ class TestToMtv01(unittest.TestCase):
         self.assertEqual(parity.to_mtv01('docs.get', {'name': 'GOALS', 'text': '# G\n'}), '# G\n')
         self.assertEqual(parity.to_mtv01('repos.status', {'repos': [{'name': 'loop'}]}), [{'name': 'loop'}])
         self.assertEqual(parity.to_mtv01('loop.live', {'a': 1}), {'a': 1})
+
+    def test_issue_ids(self):
+        """M41, R409: integer issue ids back to the fixtures' 0.1 ids; anything else fails."""
+        self.assertEqual(parity.to_mtv01('issues.get', {'id': 2, 'type': 'escalation'}),
+                         {'id': 'e1-0000', 'type': 'escalation'})
+        self.assertEqual(parity.to_mtv01('issues.list', {'total': 1, 'rows': [{'id': 3}]}),
+                         {'total': 1, 'rows': [{'id': 'b1-0000'}]})
+        live = parity.to_mtv01('loop.live', {'sessions': [], 'counts': {'sessions': 0}, 'escalations': [{'id': 4}],
+                                             'backlog': [{'id': 1}]})
+        self.assertEqual((live['escalations'], live['backlog']), ([{'id': 'e2-0000'}], [{'id': 'b2-0000'}]))
+        for bad in ('e1-0000', '2', True, 99):
+            with self.subTest(id=bad), self.assertRaises(AssertionError):
+                parity.to_mtv01('issues.get', {'id': bad})
+        self.assertEqual(parity.to_mtv01('loop.schema', {'user_version': 4, 'supported': True, 'missing': {}}),
+                         [2, True, {}])
 
     def test_m41_wrong_shape(self):
         with self.assertRaises(AssertionError):
@@ -186,7 +202,7 @@ class TestStatus(unittest.TestCase):
         got['sessions'] = {'active': [dict(s, running_secs=1) for s in want['sessions']['active']], 'inactive': []}
         got['escalations'] = [dict(e, open_secs=2) for e in want['escalations']]
         self.assertEqual(parity.check_status('basic', returns(got)), ([], []))
-        got['backlog_open'] = 9
+        got['other_issues'] = []
         problems, _ = parity.check_status('basic', returns(got))
         self.assertEqual(len(problems), 1)
         self.assertIn('differs from golden_status/basic.json', problems[0])

@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.join(HERE, '..'))
 sys.path.insert(0, HERE)
 
 from mtv import __version__ as mtv_version, client, config, loops   # noqa: E402
-from mtv.actions import Actions, build                              # noqa: E402
+from mtv.actions import Actions, build, issue_id                    # noqa: E402
 from mtv.client import Backoff                                      # noqa: E402
 from mtv.loops import Loop, LoopUnavailable, from_config, server_env, unwrap  # noqa: E402
 from mtv.server import STATE_LABELS, App, op_state, op_user, serve  # noqa: E402
@@ -187,6 +187,18 @@ class TestActions(unittest.TestCase):
         self.assertEqual(json.loads(a.argv[4]), {'status': 'answered', 'resolution': 'Yes'})
         r = build('resolve', {'id': 'e1', 'resolution': 'Done'})
         self.assertEqual((r.tool, r.arguments), ('issues.resolve', {'id': 'e1', 'resolution': 'Done'}))
+
+    def test_issue_ids(self):
+        """R409: an integer, from a number, digits or issue<digits>; 10km 0.3.x's uuids as they are."""
+        for v, want in ((12, 12), ('12', 12), (' 7 ', 7), ('issue12', 12), (3.0, 3), ('e1-0000', 'e1-0000'),
+                        ('5d6c-uuid', '5d6c-uuid'), (0, None), ('0', None), (-1, None), ('-1', '-1'), (True, None),
+                        (None, None), ('', None), (1.5, None), ('\uff11', '\uff11'), ('issue\uff11', 'issue\uff11')):
+            with self.subTest(v=v):
+                self.assertEqual(issue_id(v), want)
+        a = build('answer', {'id': '12', 'resolution': 'Yes'})
+        self.assertEqual((a.arguments['id'], a.argv[3]), (12, '12'))
+        self.assertIsNone(build('resolve', {'id': 0, 'resolution': 'Yes'}))
+        self.assertIsNone(build('resolve', {'id': True, 'resolution': 'Yes'}))
 
     def test_backlog(self):
         b = build('backlog', {'title': 't', 'severity': 'weird'})
@@ -540,13 +552,15 @@ class TestServer(Tmp):
         self.assertEqual(self.req('/static/../server.py')[0], 404)
         ls = self.json('/api/loops')['loops']
         self.assertEqual([l['id'] for l in ls], ['basic', 'mixed', 'gone'])
-        self.assertEqual(ls[0]['escalations'], 1)                           # open, to the operator
-        self.assertEqual(ls[0]['schema'], {'version': 2, 'supported': True, 'missing': {}})   # M41 unwrapped
+        self.assertEqual(ls[0]['escalations'], 3)              # open, to the operator, any type (R411)
+        self.assertEqual(ls[0]['schema'], {'version': 4, 'supported': True, 'missing': {}})   # M41 unwrapped
         self.assertEqual((ls[0]['current_cycle'], ls[0]['phase']), (3, 'execute'))
         self.assertIn('error', ls[2])
         self.assertEqual(self.req('/api/basic/cycle?id=999')[0], 404)        # isError: unknown id (M46)
         self.assertEqual(self.req('/api/basic/cycle?id=abc')[0], 404)
         self.assertEqual(self.req('/api/basic/task?id=nope')[0], 404)
+        for bad in ('e1-0000', '0', '-2', '999', ''):                       # R409: ids are integers from 1
+            self.assertEqual(self.req('/api/basic/issue?id=' + bad)[0], 404, bad)
         self.assertEqual(self.req('/api/basic/session')[0], 404)
         self.assertEqual(self.req('/api/nope/live')[0], 404)
         self.assertEqual(self.req('/api/basic/nope')[0], 404)
@@ -558,7 +572,9 @@ class TestServer(Tmp):
         self.assertEqual(self.json('/api/mixed/cycle?id=2'),
                          dict(self.golden('mixed', 'cycles.get-2'), imported=True))   # M73
         self.assertEqual(self.json('/api/basic/task?id=1-1-0000-0000'), self.golden('basic', 'tasks.get-1-1-0000-0000'))
-        self.assertEqual(self.json('/api/basic/issue?id=e1-0000')['severity'], 'blocking')
+        self.assertEqual(self.json('/api/basic/issue?id=2'),                 # R409: numbered, ESC1 is 2
+                         dict(self.golden('basic', 'issues.get-e1-0000'), id=2))
+        self.assertEqual(self.json('/api/basic/issue?id=issue2')['id'], 2)   # as 10km names it in text
         self.assertIn('GREEN', self.json('/api/basic/audit?id=1')['summary'])
         self.assertIsNone(self.json('/api/basic/session?name=cycle1-worker1-cccc')['session'])   # usage only
         log = self.json('/api/basic/log?session=cycle3-worker1-cccc')
@@ -575,6 +591,23 @@ class TestServer(Tmp):
         live = self.json('/api/basic/live')
         self.assertEqual(live['loop'], self.golden('basic', 'loop.live')['loop'])
         self.assertEqual(live['repos'], self.golden('basic', 'loop.live')['repos'])
+
+    def test_live_escalations_are_the_open_issues_to_the_operator(self):
+        """10km R411: an escalation to the operator is any open issue assigned to the operator.
+        The live view has loop.live's escalations (type escalation, M43) and the operator's open
+        issues of other types, those with their description (issues.get), in loop.live's order."""
+        self.start()
+        before = len(self.calls())
+        live = self.json('/api/basic/live')
+        self.assertEqual([(e['id'], e['type'], e['assignee_role'], e['severity']) for e in live['escalations']],
+                         [(2, 'escalation', 'operator', 'blocking'), (op_sessions.ESC_ISSUE, 'escalation', 'operator', 'high'),
+                          (4, 'escalation', 'planner', 'high'), (op_sessions.QUESTION_ISSUE, 'question', 'operator', 'low')])
+        self.assertEqual(live['escalations'][-1]['description'], 'The code is MIT; the docs have none yet.')
+        calls = [(c['tool'], c['arguments']) for c in self.calls()[before:] if c['tool'].startswith('issues.')]
+        self.assertEqual(calls, [('issues.list', {'status': 'open', 'assignee_role': 'operator', 'offset': 0,
+                                                  'limit': 500}),
+                                 ('issues.get', {'id': op_sessions.QUESTION_ISSUE})])
+        self.assertEqual(self.json('/api/mixed/live')['escalations'], [])        # none: no issues.get
 
     def test_routes_call_tools_with_limits(self):
         """Each route's tool and the explicit limits of 0.1 (10km's tests/mcpcalls.py MTV_LIMITS)."""
@@ -593,7 +626,8 @@ class TestServer(Tmp):
             ('audits', 'audits.list', {'limit': 500}),
             ('cycle?id=2', 'cycles.get', {'id': 2}),
             ('task?id=1-1-0000-0000', 'tasks.get', {'id': '1-1-0000-0000'}),
-            ('issue?id=e1-0000', 'issues.get', {'id': 'e1-0000'}),
+            ('issue?id=2', 'issues.get', {'id': 2}),                              # R409: an integer
+            ('issue?id=issue2', 'issues.get', {'id': 2}),
             ('audit?id=1', 'audits.get', {'id': 1}),
             ('session?name=cycle3-worker1-cccc', 'sessions.get', {'name': 'cycle3-worker1-cccc'}),
             ('log?session=cycle3-worker1-cccc', 'sessions.log', {'name': 'cycle3-worker1-cccc', 'tail_bytes': 2000000}),
@@ -708,13 +742,14 @@ class TestServer(Tmp):
         self.start(allow=True)
         self.assertTrue(self.json('/api/basic/live')['actions']['enabled'])
         self.assertNotIn('--read-only', self.starts()[0]['start'])
-        code, r = self.post('answer', {'id': 'e1-0000', 'resolution': 'MIT'})
+        code, r = self.post('answer', {'id': 2, 'resolution': 'MIT'})
         self.assertEqual(code, 200)
         self.assertEqual(r['code'], 0)
-        self.assertEqual(r['argv'][:4], ['msm', 'issue', 'update', 'e1-0000'])
+        self.assertEqual(r['argv'][:4], ['msm', 'issue', 'update', '2'])
         self.assertEqual(self.calls('issues.answer')[-1]['arguments'],
-                         {'id': 'e1-0000', 'resolution': 'MIT', 'operator': 'tester'})   # M60: 10km appends
-        self.post('resolve', {'id': 'e2-0000', 'resolution': 'ok'})
+                         {'id': 2, 'resolution': 'MIT', 'operator': 'tester'})   # M60: 10km appends; R409
+        self.post('resolve', {'id': '4', 'resolution': 'ok'})                    # a string of digits: an integer
+        self.assertEqual(self.calls('issues.resolve')[-1]['arguments']['id'], 4)
         self.assertEqual(self.calls('issues.resolve')[-1]['arguments']['operator'], 'tester')
         self.post('pause', {'reason': 'operator', 'now': 1})
         self.assertEqual(self.calls('loop.kill')[-1]['arguments'], {'reason': 'operator'})
@@ -728,7 +763,7 @@ class TestServer(Tmp):
         self.post('backlog', {'title': 'T', 'description': 'D', 'severity': 'high'})
         self.assertEqual(self.calls('issues.create_backlog')[-1]['arguments'],
                          {'title': 'T', 'description': 'D', 'severity': 'high'})
-        code, r = self.post('answer', {'id': 'e1-0000', 'resolution': 'FAIL'})   # the command fails (M34)
+        code, r = self.post('answer', {'id': 2, 'resolution': 'FAIL'})   # the command fails (M34)
         self.assertEqual(code, 200)
         self.assertEqual((r['code'], r['err']), (1, 'msm: refused'))
         code, r = self.post('session-start', {'user': 'alice', 'message': 'm'})   # no allow_sessions
@@ -743,7 +778,7 @@ class TestServer(Tmp):
         self.assertEqual((first['loop'], first['operator'], first['code'], first['err']),
                          ('basic', 'tester', 0, None))
         self.assertEqual(json.loads(first['argv'][4]), {'status': 'answered', 'resolution': 'MIT'})
-        self.assertEqual(log[1]['argv'][:4], ['msm', 'issue', 'update', 'e2-0000'])
+        self.assertEqual(log[1]['argv'][:4], ['msm', 'issue', 'update', '4'])
         self.assertEqual(log[2]['argv'], ['10km', 'pause', '--now', 'operator'])
         self.assertEqual((log[-1]['code'], log[-1]['err']), (1, 'msm: refused'))
 
@@ -784,6 +819,47 @@ class TestServer(Tmp):
         self.assertFalse(h.authed({}))         # no token and not local: refused
         self.app.open_access = True
         self.assertTrue(h.authed({}))          # --no-token: served
+
+
+class TestTenkm03(Tmp):
+    """A loop on 10km 0.3.x (the fake's --v03): issue ids are strings (uuids), passed as they are,
+    and `10km status --json` is format 1 (tests/golden_status/rich-v1.json)."""
+    req, json, post = TestServer.req, TestServer.json, TestServer.post
+
+    def setUp(self):
+        super().setUp()
+        self.loops = [Loop('old', 'old', self.loop_root('old', 'basic', '--v03', '--status',
+                                                        os.path.join(HERE, 'golden_status', 'rich-v1.json'),
+                                                        '--server-version', '0.3.0'))]
+        self.app = App({'state_dir': os.path.join(self.tmp, 'state'), 'allow_actions': True, 'operator': 'tester'},
+                       self.loops)
+        self.httpd = serve(self.app, '127.0.0.1', 0)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True).start()
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.app.close()
+        super().tearDown()
+
+    def test_string_ids(self):
+        ls = self.json('/api/loops')['loops']
+        self.assertEqual((ls[0]['escalations'], ls[0]['schema']['version']), (1, 3))
+        live = self.json('/api/old/live')
+        self.assertEqual([e['id'] for e in live['escalations']], ['e1-0000', 'e2-0000'])
+        self.assertEqual(self.calls('issues.get'), [])                         # nothing beyond loop.live's
+        self.assertEqual(self.json('/api/old/issue?id=e1-0000')['title'], 'ESC1: Pick a license')
+        self.assertEqual(self.calls('issues.get')[-1]['arguments'], {'id': 'e1-0000'})
+        code, r = self.post('answer', {'id': 'e1-0000', 'resolution': 'MIT'}, loop='old')
+        self.assertEqual((code, r['argv'][:4]), (200, ['msm', 'issue', 'update', 'e1-0000']))
+        self.assertEqual(self.calls('issues.answer')[-1]['arguments'],
+                         {'id': 'e1-0000', 'resolution': 'MIT', 'operator': 'tester'})
+
+    def test_status_format_1(self):
+        st = self.json('/api/old/status')
+        self.assertEqual((st['status']['format'], st['status']['other_escalations']), (1, 1))
+        self.assertNotIn('note', st)
 
 
 class TestStatusAndVersions(Tmp):
@@ -844,10 +920,10 @@ class TestStatusAndVersions(Tmp):
         self.assertIn('no database', st['err'])
 
     def test_unknown_status_format_falls_back_to_text(self):
-        self.start(status=self.status_file(dict(self.rich(), format=2)))
+        self.start(status=self.status_file(dict(self.rich(), format=3)))
         st = self.json('/api/new/status')
         self.assertEqual(st['out'], 'loop: running\n')
-        self.assertIn('format 2', st['note'])
+        self.assertIn('format 3', st['note'])
 
     def settle(self, name='new'):
         """Wait for the loop's background status.get (one per server start), if one started."""
@@ -1034,7 +1110,7 @@ class TestOperatorSessions(TestServer):
         esc = self.json('/api/basic/opsession?name=' + op_sessions.ESC)
         # open issues naming it, of any type, are listed; even an escalation doesn't change its state
         self.assertEqual([(e['id'], e['type']) for e in esc['escalations']],
-                         [(op_sessions.ESC_ISSUE, 'escalation'), (op_sessions.BACKLOG_ISSUE, 'backlog')])
+                         [(op_sessions.BACKLOG_ISSUE, 'backlog'), (op_sessions.ESC_ISSUE, 'escalation')])   # newest first
         self.assertEqual((esc['state'], esc['label']), ('done', 'done, waiting for the Curator'))
         run = self.json('/api/basic/opsession?name=' + op_sessions.RUN)
         self.assertEqual(([e['id'] for e in run['escalations']], run['state']), ([op_sessions.BACKLOG_ISSUE], 'running'))

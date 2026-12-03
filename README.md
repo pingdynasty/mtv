@@ -115,6 +115,15 @@ if the two versions differ, the loop's 10km was upgraded after its server starte
 says to restart mtv to reconnect. The sidebar shows mtv's version and the loop's 10km; the settings page shows both, and
 each loop's 10km in the list of loops.
 
+Issues: from the 10km release after 0.3, an issue's id is a number and its type any label.
+mtv names an issue `issue<id>` (`issue12`, its page `#/issue/12`), shows a type other than
+`escalation` as a label, and the issues page filters by `all`, `escalation`, `backlog` and each
+other type the loop has. Your escalations, in the sidebar's *Needs you*, the tab, the
+dashboard's boxes and the list of loops, are every open issue assigned to the operator,
+whatever its type; the status view reads `10km status --json` format 2, which lists them so and
+counts the other open issues by role and type. On a 10km 0.3.x loop or older, issue ids are uuids,
+an escalation is named by the `ESCn` in its title, and the status view reads format 1, as before.
+
 If the server exits, mtv restarts it after 1, 2, 4 ... up to 60 seconds; meanwhile the page shows
 the loop as unavailable, with the reason. A loop whose `10km mcp` exits before answering (a 10km
 from before `mcp`) is shown as needing a 10km update, with the commands that merge 10km's
