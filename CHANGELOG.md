@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-03
+
 ### Changed
 
 - An operator session's curated branch, the branch the loop merges into, is read from
@@ -9,8 +11,8 @@
   on 10km 0.2.x. The pages say "curated branch" where they said "main": *commits on the curated
   branch* for a merged session, *commits not on the curated branch*, the states *closed, with no
   commits on the curated branch* and *record removed, ...*, and the branch's own name in *cancel
-  session*'s confirmation and the note after it, where mtv 0.2.1 says "not on undefined" for a
-  loop on 10km 0.3.0 (or "the curated branch" when the repo has none set).
+  session*'s confirmation and the note after it ("the curated branch" when the repo has none
+  set), where mtv 0.2.1 says "not on undefined" for a loop on 10km 0.3.0.
 
 ## [0.2.1] - 2026-12-02
 
