@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
+mtv's version now follows the 10km version whose MCP interface it reads: 0.3.0 reads
+10km 0.3.0's (`curated_branch`), and still reads 0.2.x loops. No other change from 0.2.2.
+
 ## [0.2.2] - 2026-12-03
 
 ### Changed
