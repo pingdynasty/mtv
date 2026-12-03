@@ -154,6 +154,20 @@ def check_sessions(p, tmp, fails, ro_port):
                     else 1 if state == 'done' else 3)   # done: cancel, and stop while its agent runs
             ok(f'ops session {state:10} {name}', got == state and buttons == want,
                f'state {got}, {buttons} buttons')
+        kept = {}
+        for name in (op_sessions.RUN, op_sessions.EXIT):    # what cancel's confirmation lists
+            page.goto(f'http://127.0.0.1:{port}/#/session/{name}')
+            page.wait_for_selector('#opstate', timeout=10000)
+            kept[name] = page.evaluate(f'opBranches(OPS[{name!r}])')
+        ok('ops cancel names the curated branch (curated_branch; main_branch from 10km 0.2.x)',
+           kept == {op_sessions.RUN: [f'loop: {op_sessions.RUN} (2 commits not on trunk)', f'project: {op_sessions.RUN}'],
+                    op_sessions.EXIT: [f'loop: {op_sessions.EXIT} (1 commit not on release)',
+                                       f'project: {op_sessions.EXIT}']}, kept)
+        unset = page.evaluate("opBranches({worktrees: {repos: [{repo: 'loop', branch: 'b', ahead: 1, curated_branch: ''},"
+                              " {repo: 'project', branch: 'b', ahead: 2}]}})")   # unset (''); neither field
+        ok('ops cancel, curated branch unset or not sent: says so',
+           unset == ['loop: b (1 commit not on the curated branch)', 'project: b (2 commits not on the curated branch)'],
+           unset)
         page.goto(f'http://127.0.0.1:{port}/#/session/{op_sessions.FAIL}')
         page.wait_for_selector('#opstate', timeout=10000)
         ok('ops one-shot exit code', page.text_content('#opstate') == 'agent exited 3', page.text_content('#opstate'))
@@ -161,7 +175,7 @@ def check_sessions(p, tmp, fails, ro_port):
         page.wait_for_selector('#opcancel', timeout=10000)
         main = page.inner_text('main')
         ok('ops cancelled: kept branches, not merged',
-           page.locator('#opbranches tr').count() == 3 and 'COMMITS ON MAIN' not in main and 'merged' not in
+           page.locator('#opbranches tr').count() == 3 and 'COMMITS ON THE CURATED BRANCH' not in main and 'merged' not in
            page.text_content('#opstate') and page.locator('#opbtn').count() == 0, main[:300])
         page.goto(f'http://127.0.0.1:{port}/#/launch')
         page.wait_for_selector('#lb', timeout=10000)
