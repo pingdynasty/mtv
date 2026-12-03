@@ -163,6 +163,11 @@ def check_sessions(p, tmp, fails, ro_port):
            kept == {op_sessions.RUN: [f'loop: {op_sessions.RUN} (2 commits not on trunk)', f'project: {op_sessions.RUN}'],
                     op_sessions.EXIT: [f'loop: {op_sessions.EXIT} (1 commit not on release)',
                                        f'project: {op_sessions.EXIT}']}, kept)
+        unset = page.evaluate("opBranches({worktrees: {repos: [{repo: 'loop', branch: 'b', ahead: 1, curated_branch: ''},"
+                              " {repo: 'project', branch: 'b', ahead: 2}]}})")   # unset (''); neither field
+        ok('ops cancel, curated branch unset or not sent: says so',
+           unset == ['loop: b (1 commit not on the curated branch)', 'project: b (2 commits not on the curated branch)'],
+           unset)
         page.goto(f'http://127.0.0.1:{port}/#/session/{op_sessions.FAIL}')
         page.wait_for_selector('#opstate', timeout=10000)
         ok('ops one-shot exit code', page.text_content('#opstate') == 'agent exited 3', page.text_content('#opstate'))

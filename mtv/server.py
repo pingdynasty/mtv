@@ -81,8 +81,8 @@ STATE_LABELS = {
     'active': 'active, no agent from the console',
     'done': 'done, waiting for the Curator',
     'merged': 'merged',
-    'removed': 'record removed, with no commits on main',
-    'closed': 'closed, with no commits on main',
+    'removed': 'record removed, with no commits on the curated branch',
+    'closed': 'closed, with no commits on the curated branch',
     'cancelled': 'cancelled',
     'expired': 'expired',
 }
@@ -90,9 +90,9 @@ STATE_LABELS = {
 
 def op_state(got):
     """The state of an operator session (spec §4), from its own record only, sessions.get's
-    (M50, M85, M111): cancelled (`session cancel`; never merged, even with commits on main),
-    merged (closed, or its record removed, with commits on main), closed or removed (no
-    commits on main; removed: the operator deleted its record), expired, done (waiting for
+    (M50, M85, M111): cancelled (`session cancel`; never merged, even with commits on a curated
+    branch), merged (closed, or its record removed, with commits on a curated branch), closed
+    or removed (no such commits; removed: the operator deleted its record), expired, done (waiting for
     the Curator), running or exited (its agent's process, `alive`), or active (no agent run
     through the launcher: kind null, alive unknown). Open issues naming the session, of any
     type, escalations included, don't change its state: its page lists them."""
