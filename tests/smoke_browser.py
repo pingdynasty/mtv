@@ -21,6 +21,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
@@ -57,6 +58,9 @@ def fake_loop(fixture):
 VIEWS = ['#/', '#/status', '#/goals', '#/metrics', '#/cycles', '#/issues', '#/audits', '#/settings', '#/launch',
          '#/cycle/2', '#/cycle/3', '#/task/1-1-0000-0000', '#/issue/2', '#/audit/1',
          '#/session/cycle3-worker1-cccc', '#/session/cycle1-worker1-cccc']
+QUOTED = {'id': 'e9-\'q"<b>-0000', 'type': 'escalation', 'title': 'Quoted id', 'assigner_session': 'c-cur',
+          'assigner_role': 'curator', 'assignee_role': 'operator', 'severity': 'high', 'status': 'open',
+          'created_at': '2026-11-20T12:00:00Z', 'answered_at': None, 'resolved_at': None}
 MIXED = ['#/', '#/metrics', '#/cycles', '#/cycle/1', '#/cycle/11', '#/session/cycle12-worker1-k']
 
 
@@ -342,7 +346,7 @@ def check_terminal(page, browser, port, ok):
     page.click('.lrow:has-text("Merge conflict")')
     page.click('#opbtn button:has-text("cancel session")')
     went = page.evaluate('[window.WENT, window.OPPED]')
-    ok('an issue id with quotes, and a session name, reach the handlers intact',
+    ok('an issue id and a session name reach the handlers intact',
        went == [['issue', str(op_sessions.ESC_ISSUE)], ['cancel', op_sessions.ESC]], went)
     page.goto(f'http://127.0.0.1:{port}/#/launch')
     page.click('#lk-term')
@@ -414,8 +418,12 @@ def main():
     tmp = tempfile.mkdtemp(prefix='mtv-smoke-')
     try:
         # 'v03': 'basic' on 10km 0.3.x (uuid issue ids, ESCn in titles; the fake's --v03)
+        # and an escalation whose (string) id has quotes and markup: the page must pass it intact
+        v03_issues = os.path.join(tmp, 'v03.json')
+        with open(v03_issues, 'w', encoding='utf-8') as f:
+            json.dump({'sessions': {}, 'issues': [dict(QUOTED, description='Quoted.')]}, f)
         v03 = Loop('v03', 'v03', '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--read-only', '--v03',
-                                                 '--golden', os.path.join(GOLDEN, 'basic')])
+                                                 '--golden', os.path.join(GOLDEN, 'basic'), '--sessions', v03_issues])
         loops = [fake_loop('basic'), fake_loop('mixed'), fake_loop('fresh'), v03]
         app = App({'allow_actions': False, 'state_dir': os.path.join(tmp, 'state')}, loops)
         httpd = serve(app, '127.0.0.1', 0)
@@ -487,6 +495,18 @@ def main():
             print(f'  {"ok  " if ok_03 else "FAIL"} 10km 0.3.x: uuid issue ids, named ESCn')
             if not ok_03:
                 fails.append(f'10km 0.3.x issues: {crumb!r} {side!r}')
+            page.evaluate("window.go0 = go; window.go = (v, a) => { window.WENT = [v, a] }")
+            page.click('.escside .esci:has-text("Quoted id")')
+            went = page.evaluate('window.WENT')
+            page.evaluate('window.go = window.go0')
+            page.goto(f'http://127.0.0.1:{port}/?loop=v03#/issue/' + urllib.parse.quote(QUOTED['id'], safe=''))
+            page.wait_for_selector('main textarea', timeout=10000)
+            found = page.evaluate('id => !!document.getElementById("ans-" + id) && document.querySelector("main h1").textContent',
+                                  QUOTED['id'])
+            ok_q = went == ['issue', QUOTED['id']] and found == 'Quoted id'
+            print(f'  {"ok  " if ok_q else "FAIL"} 10km 0.3.x: an issue id with quotes reaches the handlers and its page intact')
+            if not ok_q:
+                fails.append(f'quoted issue id: {went!r} {found!r}')
             for h in MIXED:
                 visit('mixed', h)
             visit('mixed', '#/metrics')

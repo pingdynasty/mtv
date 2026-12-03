@@ -191,7 +191,7 @@ class TestActions(unittest.TestCase):
     def test_issue_ids(self):
         """R409: an integer, from a number, digits or issue<digits>; 10km 0.3.x's uuids as they are."""
         for v, want in ((12, 12), ('12', 12), (' 7 ', 7), ('issue12', 12), (3.0, 3), ('e1-0000', 'e1-0000'),
-                        ('5d6c-uuid', '5d6c-uuid'), (0, None), ('0', None), (-1, None), ('-1', '-1'), (True, None),
+                        ('5d6c-uuid', '5d6c-uuid'), (0, None), ('0', None), (-1, None), ('-1', None), (True, None),
                         (None, None), ('', None), (1.5, None), ('\uff11', '\uff11'), ('issue\uff11', 'issue\uff11')):
             with self.subTest(v=v):
                 self.assertEqual(issue_id(v), want)
@@ -864,7 +864,8 @@ class TestTenkm03(Tmp):
 
 class TestStatusAndVersions(Tmp):
     """10km 0.2's status.get (M114) and the loops' 10km versions (M12), feature-detected in
-    tools/list: 'new' is a 10km 0.2 loop (tests/golden_status/rich.json), 'old' a 10km 0.1.0
+    tools/list: 'new' is a loop with status.get (tests/golden_status/rich.json, format 2, as 10km
+    after 0.3 gives it; its serverInfo version is the fake's 0.2.0), 'old' a 10km 0.1.0
     one, without status.get and with a git describe as its serverInfo version."""
     STATUS = os.path.join(HERE, 'golden_status')
     OLD_VERSION = 'v0.1.0-4-g1a2b3c4'

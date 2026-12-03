@@ -15,7 +15,8 @@ This release reads the MCP interface of 10km's next release (the one after 0.3: 
   and the list of loops, are every open issue assigned to the operator, whatever its type, as
   10km now counts them. Issues of types other than `escalation` show their type as a label. The
   live view adds those that `loop.live` doesn't list (it lists type `escalation` only) from
-  `issues.list`, with their description from `issues.get`.
+  `issues.list` (up to 500), with their description from `issues.get` (for the first 50); if
+  `issues.list` fails, the live view still shows `loop.live`'s.
 - The issues page's type filter offers the loop's other types besides `all`, `escalation` and
   `backlog`.
 - The status view reads `10km status --json` format 2: your escalations of any type, with their

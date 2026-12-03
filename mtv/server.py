@@ -247,12 +247,16 @@ class App:
     def operator_issues(self, loop, escalations):
         """loop.live's escalations (its open issues of type `escalation`, M43), plus the other
         open issues assigned to the operator, of any type: each an escalation to the operator
-        (10km R411; 10km 0.3.x listed only type escalation). Those come from issues.list (M47)
-        with their description from issues.get, as loop.live's carry theirs, for the first
-        DESCRIBED; in loop.live's order (severity, created_at, id)."""
+        (10km R411), though loop.live lists type escalation only. Those come from issues.list
+        (M47, the first OPERATOR_ISSUES) with their description from issues.get, as loop.live's
+        carry theirs, for the first DESCRIBED; in loop.live's order (severity, created_at, id).
+        If issues.list fails, loop.live's alone."""
         seen = {x.get('id') for x in escalations}
-        r = loop.call('issues.list', {'status': 'open', 'assignee_role': 'operator', 'offset': 0,
-                                      'limit': OPERATOR_ISSUES})
+        try:
+            r = loop.call('issues.list', {'status': 'open', 'assignee_role': 'operator', 'offset': 0,
+                                          'limit': OPERATOR_ISSUES})
+        except ToolError:
+            return escalations
         extra = [i for i in r.get('rows') or [] if i.get('id') not in seen and i.get('status') == 'open'
                  and i.get('assignee_role') == 'operator']
         if not extra:

@@ -89,6 +89,8 @@ def issue_id(v):
         s = s[5:]
     if s.isdigit() and s.isascii():
         return int(s) if int(s) >= 1 else None
+    if s.startswith('-') and s[1:].isdigit() and s.isascii():
+        return None
     return s or None
 
 

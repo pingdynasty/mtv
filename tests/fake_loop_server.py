@@ -301,6 +301,7 @@ def read(golden, tool, args, token_file, status_file=None, issues=()):
                                              description=(i.get('description') or '')[:600] or None))
             if i['type'] == 'backlog' and i['status'] == 'open':
                 c['backlog_open'] += 1
+                v['backlog'].insert(0, {k: i.get(k) for k in ISSUE_SHORT})
     return v
 
 
