@@ -127,6 +127,12 @@ operator (only escalations go to the operator, by the loop's convention). The st
 the other open issues by role and type. On a 10km 0.3.x loop or older, issue ids are uuids, an
 escalation is named by the `ESCn` in its title, and the status view reads format 1, as before.
 
+A stopped loop is shown in the theme's accent colour when its reason is `done`, and in red for
+any other reason or none (the dashboard's LOOP box, the status view's state, the sidebar's
+cycle); a running one in the accent colour. The done escalation, the blocking one to you whose
+title starts with `done`, is in the accent colour on the dashboard and in *Needs you*; other
+blocking escalations stay red.
+
 If the server exits, mtv restarts it after 1, 2, 4 ... up to 60 seconds; meanwhile the page shows
 the loop as unavailable, with the reason. A loop whose `10km mcp` exits before answering (a 10km
 from before `mcp`) is shown as needing a 10km update, with the commands that merge 10km's

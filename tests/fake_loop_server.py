@@ -99,6 +99,7 @@ ISSUE_SHORT = ('id', 'type', 'title', 'assigner_session', 'assigner_role', 'assi
                'status', 'created_at', 'answered_at', 'resolved_at')       # an issues.list row (10km's)
 ISSUE_FILTERS = ('type', 'status', 'severity', 'assignee_role', 'assigner_role')
 V03 = False
+STOPPED = None        # --stopped REASON: loop.live's loop is stopped, with that reason ('' for none)
 _record_lock = threading.Lock()
 STATUS_GATE = None
 GATE_TIMEOUT = 60.0
@@ -288,6 +289,8 @@ def read(golden, tool, args, token_file, status_file=None, issues=()):
         for c in v['rows']:
             c['imported'] = imported(c)
     if tool == 'loop.live':
+        if STOPPED is not None:
+            v['loop'].update(stopped=1, reason=STOPPED or None)
         v['sessions'] = [v3_session(r) for r in v['sessions']]
         v['escalations'] = [numbered(r) for r in v['escalations']]
         v['backlog'] = [numbered(r) for r in v['backlog']]
@@ -541,9 +544,11 @@ def main():
     p.add_argument('--server-version')
     p.add_argument('--status-gate')
     p.add_argument('--v03', action='store_true')
+    p.add_argument('--stopped')
     a = p.parse_args()
-    global STATUS_GATE, V03
+    global STATUS_GATE, V03, STOPPED
     STATUS_GATE = a.status_gate
+    STOPPED = a.stopped
     V03 = a.v03
     if a.server_version:
         fake.SERVER_INFO = dict(fake.SERVER_INFO, version=a.server_version)

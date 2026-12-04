@@ -434,6 +434,61 @@ def check_status(page, port, fails):
     ok('settings: labels and values, no explanations', prose == [], prose)
 
 
+DONE_ESC = {'id': 50, 'type': 'escalation', 'title': 'done: the goals are met', 'assigner_session': 'c-cur',
+            'assigner_role': 'curator', 'assignee_role': 'operator', 'severity': 'blocking', 'status': 'open',
+            'created_at': '2026-11-20T12:00:00Z', 'answered_at': None, 'resolved_at': None,
+            'description': 'The loop is done.'}
+
+
+def stopped_loops(tmp):
+    """'sdone': 'basic' stopped because it is done, with the Curator's done escalation, a blocking one;
+    'sblk': 'basic' stopped with reason blocked. Each with status.get's loop stopped likewise."""
+    out = []
+    for lid, reason in (('sdone', 'done'), ('sblk', 'blocked')):
+        with open(os.path.join(HERE, 'golden_status', 'rich.json'), encoding='utf-8') as f:
+            st = json.load(f)
+        st['loop'].update(stopped=True, reason=reason)
+        sp, ip = os.path.join(tmp, lid + '-status.json'), os.path.join(tmp, lid + '-issues.json')
+        with open(sp, 'w', encoding='utf-8') as f:
+            json.dump(st, f)
+        with open(ip, 'w', encoding='utf-8') as f:
+            json.dump({'sessions': {}, 'issues': [DONE_ESC] if reason == 'done' else []}, f)
+        out.append(Loop(lid, lid, '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--read-only', '--stopped', reason,
+                                                  '--status', sp, '--sessions', ip,
+                                                  '--golden', os.path.join(GOLDEN, 'basic')]))
+    return out
+
+
+def check_stopped(page, port, fails):
+    """A stopped loop is green when its reason is done, red otherwise; running stays lime. The done
+    escalation (blocking, to the operator, titled done…) is green; other blocking ones stay red."""
+    def ok(where, cond, detail=''):
+        print(f'  {"ok  " if cond else "FAIL"} {where}')
+        if not cond:
+            fails.append(f'{where}: {detail}')
+
+    cls = lambda sel: page.get_attribute(sel, 'class') or ''
+    cyc = '#tree .it:has-text("loop stopped") .led, #tree .it:has-text("cycle 3") .led'
+    for lid, want, led in (('sdone', 'lime', 'active'), ('sblk', 'red', 'blocking'), ('basic', 'lime', 'active')):
+        page.goto(f'http://127.0.0.1:{port}/?loop={lid}#/')
+        page.wait_for_selector('#loopst', timeout=10000)
+        big, dot = cls('#loopst'), page.locator(cyc).first.get_attribute('class') or ''
+        ok(f'{lid}: the LOOP box and the sidebar\'s cycle are {want}',
+           want in big.split() and 'amber' not in big and led in dot.split(), (big, dot))
+        if lid == 'sdone':
+            box = cls('.escb:has(textarea#ans-50)')
+            side = page.locator('.escside .esci:has-text("Issue 50")').first.get_attribute('class') or ''
+            dot = page.locator('.escside .esci:has-text("Issue 50") .led').get_attribute('class') or ''
+            red = cls('.escb:has(textarea#ans-2)')
+            ok('the done escalation is green in its box and in Needs you; other blocking ones stay red',
+               'isdone' in box.split() and 'blocking' not in box.split() and 'isdone' in side.split()
+               and 'isdone' in dot.split() and 'blocking' in red.split(), (box, side, dot, red))
+        if lid != 'basic':
+            page.goto(f'http://127.0.0.1:{port}/?loop={lid}#/status')
+            page.wait_for_selector('#ststate', timeout=10000)
+            ok(f'{lid}: the status view\'s state is {want}', want in cls('#ststate').split(), cls('#ststate'))
+
+
 def check_sidebar(page, port, fails):
     """The sidebar collapses to a strip and expands again, kept per browser (localStorage), and the
     page stays usable at a narrow width."""
@@ -479,7 +534,7 @@ def main():
             json.dump({'sessions': {}, 'issues': [dict(QUOTED, description='Quoted.')]}, f)
         v03 = Loop('v03', 'v03', '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--read-only', '--v03',
                                                  '--golden', os.path.join(GOLDEN, 'basic'), '--sessions', v03_issues])
-        loops = [fake_loop('basic'), fake_loop('mixed'), fake_loop('fresh'), v03]
+        loops = [fake_loop('basic'), fake_loop('mixed'), fake_loop('fresh'), v03] + stopped_loops(tmp)
         app = App({'allow_actions': False, 'state_dir': os.path.join(tmp, 'state')}, loops)
         httpd = serve(app, '127.0.0.1', 0)
         port = httpd.server_address[1]
@@ -546,6 +601,7 @@ def main():
                     errors.clear()
             check_status(page, port, fails)
             check_sidebar(page, port, fails)
+            check_stopped(page, port, fails)
             for h in ('#/', '#/issues', '#/issue/e1-0000'):
                 visit('v03', h)
             page.goto(f'http://127.0.0.1:{port}/?loop=v03#/issue/e1-0000')
