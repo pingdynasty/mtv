@@ -36,7 +36,7 @@ READ_TOOLS = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles
               'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.log',
               'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
               'status.report')
-# The write tools mtv's actions call (M58-M60, M63-M65, M83); absent with --read-only (M31).
+# The write tools mtv's actions call (M58-M60, M62-M65, M83); absent with --read-only (M31).
 # mtv doesn't call issues.create_backlog or sessions.done: a loop's agents add backlog items and
 # mark their sessions done.
 WRITE_TOOLS = ('issues.answer', 'issues.resolve', 'loop.stop', 'loop.kill', 'loop.resume', 'loop.start',

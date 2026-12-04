@@ -160,7 +160,7 @@ class TestConfig(Tmp):
 
 
 class TestActions(unittest.TestCase):
-    """Actions become write-tool calls (M58-M66), with 0.1's checks and argv."""
+    """Actions become write-tool calls (M58-M60, M62-M65, M83), with 0.1's checks and argv."""
 
     def test_allow_list(self):
         a = build('resume', {})
@@ -704,6 +704,11 @@ class TestServer(Tmp):
         self.assertIn('loop.kill', st['reason'])
         self.assertEqual(self.post('resume', {})[0], 403)
 
+    def test_tools_mtv_no_longer_calls(self):
+        """A server without sessions.done or issues.create_backlog keeps its actions: mtv calls neither."""
+        self.start(allow=True, extra=('--drop', 'sessions.done', '--drop', 'issues.create_backlog'))
+        self.assertTrue(self.json('/api/basic/live')['actions']['enabled'])
+
     def test_actions_off_and_allow_list(self):
         self.start()
         post = lambda name, body, h=None: self.req(f'/api/basic/action/{name}', json.dumps(body).encode(),
@@ -1025,7 +1030,7 @@ class TestStatusAndVersions(Tmp):
 
 
 class TestOperatorSessions(TestServer):
-    """spec §4 (console): allow_sessions, the session actions (M83, M89, M66), the session
+    """spec §4 (console): allow_sessions, the session actions (M83, M89), the session
     page's state and worktrees (M84, M85) and the dashboard's operator-session rows."""
 
     def test_state_and_user(self):
