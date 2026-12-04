@@ -129,7 +129,7 @@ button.b.kill:not([disabled]){color:var(--page-red);border-color:color-mix(in sr
 .app.coll{grid-template-columns:38px minmax(0,1fr)}.app.coll .side{padding:10px 0;overflow:hidden}.app.coll .side>:not(.sidetog){display:none}.app.coll .sidetog{float:none;display:block;margin:0 auto}
 @media(max-width:860px){.app.coll{grid-template-columns:1fr}.app.coll .side{padding:6px 10px}.app.coll .sidetog{margin:0}}
 </style></head><body>
-<div class="app"><aside class="side"><button class="sidetog" id="sidetog" onclick="sideTog()"></button><div class="brand">mtv<span id="lname"></span></div><div id="loopsw"></div>
+<div class="app"><aside class="side" id="side"><button class="sidetog" id="sidetog" aria-controls="side" onclick="sideTog()"></button><div class="brand">mtv<span id="lname"></span></div><div id="loopsw"></div>
 <button class="launch" onclick="go('launch')">+ launch session</button><div id="tree"></div><div class="live" id="live">connecting…</div><div class="ver" id="ver"></div></aside>
 <main id="main"><h1>Loading the loop…</h1></main></div><div class="toast" id="toast"></div>
 <script>

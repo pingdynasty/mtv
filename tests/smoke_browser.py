@@ -127,6 +127,15 @@ def check_sessions(p, tmp, fails, ro_port):
            and f'issue{op_sessions.ESC_ISSUE}' in side and f'issue{op_sessions.QUESTION_ISSUE}' not in side, side)
         ok('dashboard: an escalation box is headed Issue <id>',
            page.locator('.escb:has(textarea#ans-2) .m b').first.inner_text() == 'Issue 2')
+        asked = page.evaluate("""async () => { const c = window.confirm, f = window.fetch, seen = [], posts = [];
+            window.confirm = m => { seen.push(m); return false };
+            window.fetch = (u, o) => { if (o && o.method === 'POST') posts.push(u); return f(u, o) };
+            document.getElementById('ans-2').value = 'Closed';
+            try { await answerI('2', 1) } finally { window.confirm = c; window.fetch = f;
+                document.getElementById('ans-2').value = '' }
+            return {seen, posts} }""")
+        ok('resolve asks first, and declining posts nothing',
+           len(asked['seen']) == 1 and asked['seen'][0].startswith('Resolve issue2?') and asked['posts'] == [], asked)
         n = page.evaluate("openEsc().length")
         page.wait_for_function("document.getElementById('favicon').href.startsWith('data:image/png')", timeout=5000)
         ok('tab: escalations to you in the title and as a dot on the icon',
