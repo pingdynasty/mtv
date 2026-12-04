@@ -112,7 +112,7 @@ def check_sessions(p, tmp, fails, ro_port):
         page.wait_for_selector('#opstate', timeout=10000)
         ok('dashboard sessions: an operator session\'s row opens its page with its buttons',
            page.evaluate('location.hash') == f'#/session/{op_sessions.FAIL}'
-           and page.locator('#opbtn button').count() == 3)
+           and page.locator('#opbtn button').all_text_contents() == ['stop agent', 'cancel session'])
         page.goto(f'http://127.0.0.1:{port}/#/')
         page.wait_for_selector('#sess tr.op [data-state]', timeout=10000)
         heads = page.locator('main h2').all_text_contents()
@@ -184,9 +184,10 @@ def check_sessions(p, tmp, fails, ro_port):
             page.wait_for_selector('#opstate', timeout=10000)
             got = page.get_attribute('#opstate', 'data-state')
             buttons = page.locator('#opbtn button').count()
-            # closed ones are history (no actions); a done one waits for the Curator (cancel only)
+            # closed ones are history (no actions); a done one waits for the Curator (cancel only); no
+            # mark done: the agent marks its session done
             want = (0 if state in ('merged', 'removed', 'closed', 'cancelled') else 2 if name == op_sessions.TERMR
-                    else 1 if state == 'done' else 3)   # done: cancel, and stop while its agent runs
+                    else 1 if state == 'done' else 2)   # done: cancel, and stop while its agent runs
             ok(f'ops session {state:10} {name}', got == state and buttons == want,
                f'state {got}, {buttons} buttons')
         kept = {}
@@ -411,8 +412,50 @@ def check_status(page, port, fails):
     page.wait_for_selector('#about', timeout=10000)
     page.wait_for_function("() => document.querySelector('main').innerText.includes('10km 0.2.0 (a1b2c3d)')",
                            timeout=10000)
-    ok('settings: every loop with its 10km version',
-       '10km v0.1.0-4-g1a2b3c4' in page.inner_text('main') and '10km version unknown' not in page.inner_text('#about'))
+    rows = page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.sloop')].map(
+        r => [r.dataset.id, (r.querySelector('.tkv') || {}).textContent || null]))""")
+    ok('settings: each loop with its 10km version, under Loops',
+       rows.get('mixed') == '10km v0.1.0-4-g1a2b3c4' and rows.get('basic') == '10km 0.2.0 (a1b2c3d)', rows)
+    about = page.inner_text('#about')
+    ok('settings: Versions shows only mtv\'s', about.startswith('mtv') and '10km' not in about, about)
+    prose = page.evaluate("() => [...document.querySelectorAll('main .setrow:not(.sloop) small, main div.dim, main p')]"
+                          ".map(e => e.textContent)")
+    ok('settings: labels and values, no explanations', prose == [], prose)
+
+
+def check_sidebar(page, port, fails):
+    """The sidebar collapses to a strip and expands again, kept per browser (localStorage), and the
+    page stays usable at a narrow width."""
+    def ok(where, cond, detail=''):
+        print(f'  {"ok  " if cond else "FAIL"} {where}')
+        if not cond:
+            fails.append(f'{where}: {detail}')
+
+    page.goto(f'http://127.0.0.1:{port}/?loop=basic#/')
+    page.wait_for_selector('#tree .it', timeout=10000)
+    ok('sidebar: expanded by default', page.get_attribute('#sidetog', 'aria-expanded') == 'true'
+       and page.is_visible('#tree'))
+    page.click('#sidetog')
+    page.wait_for_function("() => document.querySelector('.app').classList.contains('coll')", timeout=10000)
+    w = page.evaluate("document.querySelector('.side').getBoundingClientRect().width")
+    ok('sidebar: collapses to a strip with only its toggle', w < 60 and not page.is_visible('#tree')
+       and not page.is_visible('.launch') and page.is_visible('#sidetog')
+       and page.evaluate("localStorage.getItem('mtv-side')") == 'collapsed', w)
+    page.reload()
+    page.wait_for_selector('main h1', timeout=10000)
+    ok('sidebar: collapsed after a reload', page.evaluate("document.querySelector('.app').classList.contains('coll')")
+       and page.get_attribute('#sidetog', 'aria-expanded') == 'false')
+    page.set_viewport_size({'width': 480, 'height': 900})
+    fit = page.evaluate("() => ({over: document.documentElement.scrollWidth - innerWidth, "
+                        "main: document.querySelector('main').getBoundingClientRect().width})")
+    ok('sidebar: collapsed at a narrow width, the page fits', fit['over'] <= 0 and fit['main'] > 400, fit)
+    page.click('#sidetog')
+    page.wait_for_function("() => !document.querySelector('.app').classList.contains('coll')", timeout=10000)
+    ok('sidebar: expands again, at a narrow width above the page', page.is_visible('#tree')
+       and page.evaluate("localStorage.getItem('mtv-side')") == 'open'
+       and page.evaluate("document.querySelector('main').getBoundingClientRect().top >= "
+                         "document.querySelector('.side').getBoundingClientRect().bottom"))
+    page.set_viewport_size({'width': 1280, 'height': 720})
 
 
 def main():
@@ -487,6 +530,7 @@ def main():
                     fails.append(f'metrics {by}: {errors[:]}')
                     errors.clear()
             check_status(page, port, fails)
+            check_sidebar(page, port, fails)
             for h in ('#/', '#/issues', '#/issue/e1-0000'):
                 visit('v03', h)
             page.goto(f'http://127.0.0.1:{port}/?loop=v03#/issue/e1-0000')

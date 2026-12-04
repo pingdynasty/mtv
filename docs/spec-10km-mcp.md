@@ -385,8 +385,8 @@ console has no session without one, and mtv 0.1's no-agent launch is removed.
   waiting for the Curator`, `merged` with its commits), from the session's own record: open
   issues naming the session, of any type, are listed with links and don't change its state;
   per repo branch, commits ahead and behind, uncommitted files and diffstat;
-  buttons *stop agent*, *mark done* and *cancel session*. When files are uncommitted, *mark
-  done*'s confirmation lists them and says they will be lost. *Cancel session*'s confirmation
+  buttons *stop agent* and *cancel session* (*mark done* was removed: the agent marks its
+  session done). *Cancel session*'s confirmation
   says the work won't be merged, lists the uncommitted files that will be lost, and names the
   branches that keep the commits.
 - **Dashboard**: active operator sessions are in its sessions table with the others: user and
@@ -396,7 +396,7 @@ console has no session without one, and mtv 0.1's no-agent launch is removed.
   is every session with an agent, and later manual sessions too. Anything that starts a
   session or an agent, or types into one (*launch*,
   *restart agent*, the terminal's input and resize) needs both. With `allow_actions` only, the
-  console can stop, cancel and mark done, but not start agents or type into them; the launch
+  console can stop and cancel, but not start agents or type into them; the launch
   page and terminal input are disabled with the reason, as 0.1 does for actions. The server
   refuses those requests too (403), not only the page. The README's Settings and Security
   sections describe it.
@@ -501,7 +501,7 @@ Console:
 - Closing the browser leaves the agent running; reopening the page shows what happened and
   continues the conversation.
 - *stop agent* stops it within `KILL_GRACE`; *restart agent* starts a new one in the same
-  session; *mark done* hands the work to the Curator, and the page follows it to `merged`;
+  session; once the agent marks the session done, the page follows it to `merged`;
   *cancel session* ends it unmerged, as in task A.
 - A second tab sees the terminal read-only until it takes over.
 - 10km tests, with a fake interactive agent (a script that echoes input and prints a prompt):

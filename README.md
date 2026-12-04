@@ -112,8 +112,8 @@ has no release number of its own there). mtv shows the serverInfo version at onc
 commit once status.get has answered (one background call per server start, tried again 300 s
 after a failure, or the status view);
 if the two versions differ, the loop's 10km was upgraded after its server started, and the page
-says to restart mtv to reconnect. The sidebar shows mtv's version and the loop's 10km; the settings page shows both, and
-each loop's 10km in the list of loops.
+says to restart mtv to reconnect. The sidebar shows mtv's version and the loop's 10km; the settings page shows mtv's under
+*Versions*, and each loop's 10km with that loop under *Loops*.
 
 Issues: from the 10km release after 0.3, an issue's id is a number and its type any label.
 mtv refers to an issue as `issue<id>` (`issue12`, in the sidebar, the status view and a session's
@@ -165,7 +165,7 @@ as the prefix's last word. The settings page and mtv's startup lines show the pr
 ## Actions
 
 With `--allow-actions`, the page can answer or resolve escalations, add backlog items, stop, kill,
-start, resume, dispatch and mark a session done. Each is a call of one of the loop server's write
+start, resume, dispatch and mark a loop agent's session done. Each is a call of one of the loop server's write
 tools (`issues.answer`, `loop.kill`, `sessions.done`, ...), which runs the loop's own `msm` or
 `10km` command, so the commands' own checks apply (for example, resume is refused while a blocking
 escalation is open). Answers and resolutions pass
@@ -182,7 +182,9 @@ figures of `10km metrics` (per session: times, agent time, turns, tokens, cost) 
 page under History and on each cycle's page, from `sessions.search`. Figures no run reports
 (turns and tokens from some harnesses, cost from one that reports neither dollars nor credits)
 are left out, and so are table columns no session on the page has. Start-time columns show
-the time, or how long ago: click a column's header to switch (kept per browser). Sessions and
+the time, or how long ago: click a column's header to switch (kept per browser). The
+sidebar's « button collapses it to a narrow strip, and » expands it again (kept per browser,
+like the theme). Sessions and
 cycles show how long they took (a cycle from planned to curated), or "so far" while open.
 
 ### Operator sessions
@@ -201,11 +203,11 @@ An operator session is a session with a worktree of every repo on its own branch
   with its last commit, and no buttons), from the session's own record; the open issues naming
   it, of any type, each linking to its page (they don't change its state); and per repo its branch,
   commits ahead and behind, uncommitted files and diffstat (`sessions.worktrees`); agent.log,
-  refreshed while the agent runs. With actions on: *stop agent* (`10km session stop`),
-  *mark done* (`10km session done`) and *cancel session* (`10km session cancel`: the work
-  isn't merged, uncommitted changes are lost, the branches keep the commits). Their
-  confirmations list the uncommitted files that would be lost. These three need
-  `allow_actions` only. A done session, waiting for the Curator, offers only *cancel session*,
+  refreshed while the agent runs. With actions on: *stop agent* (`10km session stop`) and
+  *cancel session* (`10km session cancel`: the work isn't merged, uncommitted changes are
+  lost, the branches keep the commits; its confirmation lists the uncommitted files that would
+  be lost). These two need `allow_actions` only. There is no *mark done*: your agent marks its
+  session done (`10km session done`) when its instructions say so. A done session, waiting for the Curator, offers only *cancel session*,
   and, for an interactive one, *stop agent* until its agent's exit is recorded (an agent marks its
   session done, then reports).
 - **Dashboard**: operator sessions are in the sessions table with the others: role `operator`
@@ -227,7 +229,7 @@ An operator session is a session with a worktree of every repo on its own branch
   Only one browser tab types at a time: it holds a writer lease from mtv's server, renewed
   every 5 s and lost after 15 s without renewal; other tabs show the terminal read-only, with
   *take over*. A tab keeps its lease across reloads (in sessionStorage, claimed at load, so a
-  duplicated tab doesn't share it). The shared buttons (*stop agent*, *mark done*, *cancel session*) work as for
+  duplicated tab doesn't share it). The shared buttons (*stop agent*, *cancel session*) work as for
   one-shot sessions.
 - **The terminal emulator** is [xterm.js](https://xtermjs.org/) 6.0.0 with its fit addon
   (`@xterm/addon-fit` 0.11.0), both MIT, bundled unmodified like ECharts and loaded from mtv's
@@ -242,8 +244,8 @@ output only: no launch, no buttons and no typing. A session's exit code, one-sho
 interactive, comes from `sessions.get`'s `exit_code` (10km's M110; a 10km older than that gives
 an interactive session's from `sessions.terminal_read` and a one-shot's not at all).
 
-What is logged for sessions: launches, interactive starts, restarts, *stop agent*, *mark done*
-and *cancel session*, like other actions; for a terminal, that it was opened for typing (at the
+What is logged for sessions: launches, interactive starts, restarts, *stop agent* and
+*cancel session*, like other actions; for a terminal, that it was opened for typing (at the
 first keystroke under a lease, or at a take-over), by whom, never the keystrokes.
 
 mtv trusts a watched loop as much as it trusts itself: the loop's code runs with mtv's user and

@@ -123,8 +123,13 @@ button.b.kill:not([disabled]){color:var(--page-red);border-color:color-mix(in sr
 .term{height:60vh;min-height:240px;background:#12161c;border:1px solid var(--page-line);border-radius:3px;padding:6px;overflow:hidden}
 .term pre.tplain{margin:0;height:100%;overflow:auto;color:#e6e6e6;font-family:var(--page-mono);font-size:13px;line-height:1.3;white-space:pre-wrap;word-break:break-all}
 #tnote{font-size:12px;margin-top:4px}
+/* The sidebar collapses to a strip with only its toggle (kept per browser). */
+.sidetog{float:right;margin:2px 10px 0 0;background:transparent;border:1px solid var(--page-line);color:var(--page-dim);font-family:var(--page-mono);font-size:12px;line-height:1;padding:4px 7px;cursor:pointer;border-radius:3px}
+.sidetog:hover{color:var(--page-bone);border-color:var(--page-bone)}.sidetog:focus-visible{outline:2px solid var(--page-lime);outline-offset:1px}
+.app.coll{grid-template-columns:38px minmax(0,1fr)}.app.coll .side{padding:10px 0;overflow:hidden}.app.coll .side>:not(.sidetog){display:none}.app.coll .sidetog{float:none;display:block;margin:0 auto}
+@media(max-width:860px){.app.coll{grid-template-columns:1fr}.app.coll .side{padding:6px 10px}.app.coll .sidetog{margin:0}}
 </style></head><body>
-<div class="app"><aside class="side"><div class="brand">mtv<span id="lname"></span></div><div id="loopsw"></div>
+<div class="app"><aside class="side"><button class="sidetog" id="sidetog" onclick="sideTog()"></button><div class="brand">mtv<span id="lname"></span></div><div id="loopsw"></div>
 <button class="launch" onclick="go('launch')">+ launch session</button><div id="tree"></div><div class="live" id="live">connecting…</div><div class="ver" id="ver"></div></aside>
 <main id="main"><h1>Loading the loop…</h1></main></div><div class="toast" id="toast"></div>
 <script>
@@ -288,7 +293,8 @@ function planningCycle(c){const p=S.sessions.find(x=>x.role==='planner'&&x.statu
 /* A cycle's duration: planned to curated; so far while open; — for a closed cycle never curated (an imported one). */
 const cycDur=c=>!c.planned_at?'—':c.curated_at?dur(c.planned_at,c.curated_at):c.status==='open'?dur(c.planned_at)+' so far':'—';
 function escCard(x){const op=x.assignee_role==='operator';const ro=!S.actions.enabled;return `<div class="escb ${esc(x.severity)}"><div class="m"><span class="tag ${esc(x.severity)}">${esc(x.severity)}</span> ${typeTag(x)}<b>${escHead(x)}</b> · ${esc(x.assigner_role)} → ${esc(x.assignee_role)} · ${ago(x.created_at)} ago</div><div class="t">${link('issue',x.id,title(x))}</div><div class="d" style="cursor:pointer" data-a="${esc(x.id)}" onclick="if(!event.target.closest('a')&&!event.metaKey&&!event.ctrlKey&&!String(getSelection()))go('issue',this.dataset.a)">${esc((x.description||'').slice(0,420))}${(x.description||'').length>420?'… ':' '}${link('issue',x.id,'read in full')}</div>${op?`${ro?`<div class="ro">${ROmsg()}</div>`:''}<textarea id="ans-${esc(x.id)}" ${ro?'disabled':''} placeholder="Your decision, as an instruction for the loop"></textarea><button class="b p" ${ro?'disabled':''} data-id="${esc(x.id)}" onclick="answerI(this.dataset.id)">answer</button>${!x.assigner_session?`<button class="b" data-id="${esc(x.id)}" onclick="answerI(this.dataset.id,1)">resolve</button>`:''}`:`<div class="dim" style="font-size:12px">Assigned to the ${esc(x.assignee_role)}; shown for information.</div>`}</div>`}
-async function answerI(id,res){const v=document.getElementById('ans-'+id).value.trim();if(!v){toast('Write your decision first');return}await act(res?'resolve':'answer',{id:issueArg(id),resolution:v},res?'resolved':'answered; the assigner will act on it')}
+async function answerI(id,res){const v=document.getElementById('ans-'+id).value.trim();if(!v){toast('Write your decision first');return}
+ if(res&&!confirm(`Resolve ${/^\d+$/.test(id)?'issue'+id:id}?\n\nIt is closed, with your text as its resolution.`))return;await act(res?'resolve':'answer',{id:issueArg(id),resolution:v},res?'resolved':'answered; the assigner will act on it')}
 async function loopCtl(k){const ph=S.loop.phase,act_=S.sessions.filter(x=>x.status==='active'&&x.role!=='operator').length;const m={
  stop:['pause',{reason:'operator'},`Stop the loop?\n\nNo new agents are launched. ${act_?act_+' running agent'+(act_>1?'s':'')+' will finish '+(act_>1?'their':'its')+' work.':'No agents are running.'}\n\nRuns: 10km pause operator`],
  kill:['pause',{reason:'operator',now:1},`Kill the loop now?\n\n${act_?act_+' running agent'+(act_>1?'s':'')+' and '+(act_>1?'their':'its')+' gate runs will be stopped and '+(act_>1?'their sessions':'its session')+' expired. Unfinished work in '+(act_>1?'them':'it')+' is not merged.':'No agents are running; the loop is stopped.'}\n\nRuns: 10km pause --now operator`],
@@ -357,7 +363,7 @@ session(n){const D=get('s:'+n,'/api/session?name='+encodeURIComponent(n));if(!D)
  <h2 style="margin-top:14px">USAGE</h2>${us.length?kvs(runSums(us)):s&&s.closed&&(s.cost_usd!=null||s.credits!=null)?kv({cost:money(s.cost_usd,s.credits)}):'<div class="dim">Not recorded yet.</div>'}
  <h2 style="margin-top:14px">WORKING DIRECTORY</h2><div class="mono" style="word-break:break-all">${esc(s&&s.working_directory||'—')}</div></div>
  ${D.kind==='interactive'?'<div class="c s8"><h2>AGENT OUTPUT</h2><div class="dim">This agent runs on a terminal: its output is in the terminal above (terminal.log), not in agent.log.</div></div></div>':`<div class="c s8"><h2>AGENT.LOG ${s&&s.status==='active'?'· live':''}</h2><div class="log ev" id="alog">loading…</div></div></div>`}
- ${s&&s.status==='active'&&!op?`<button class="b"${S.actions.enabled?'':' disabled'} data-n="${esc(n)}" onclick="if(confirm('Mark '+this.dataset.n+' done?'))act('session-done',{name:this.dataset.n})">10km session done</button>`:''}`},
+ ${s&&s.status==='active'&&!op?`<button class="b"${S.actions.enabled?'':' disabled'} data-n="${esc(n)}" onclick="if(confirm('Mark '+this.dataset.n+' done?\\n\\nIts agent normally does this when it finishes. The session cannot be made active again.\\n\\nRuns: 10km session done '+this.dataset.n))act('session-done',{name:this.dataset.n})">10km session done</button>`:''}`},
 issue(id){id=String(id).replace(/^issue(?=\d+$)/,'');const i=get('i:'+id,'/api/issue?id='+encodeURIComponent(id));if(!i)return LOADING;if(i.error)return '<h1>No such issue</h1>';
  return `<div class="crumb">${esc(String(i.type||'').toUpperCase())} ${escHead(i)} · ${esc(i.assigner_role)} → ${esc(i.assignee_role)}</div><h1>${esc(title(i))}</h1>${fsm(['open','answered','resolved'],i.status)}
  <div class="g"><div class="c s8"><h2>DESCRIPTION</h2><div class="md">${md(i.description)}</div>${i.resolution?`<h2 style="margin-top:16px">RESOLUTION</h2><div class="md">${md(i.resolution)}</div>`:''}</div>
@@ -375,15 +381,15 @@ launch(){const it=LK==='term',se=it?TT():sessSt();return `<div class="crumb">LAU
  <div style="max-width:620px">${se.enabled?'':`<div class="ro" id="lro">${esc(se.reason)}</div>`}<label>USERNAME</label><input id="u" value="${esc(LS.get('mtv-user')||'')}" placeholder="your username" oninput="lc()"${se.enabled?'':' disabled'}>
  ${it?'':`<label>INSTRUCTIONS (required)</label><textarea id="msg" oninput="lc()" placeholder="e.g. Merge origin/main into the loop branch, commit, then mark the session done"${se.enabled?'':' disabled'}></textarea>`}
  <div class="cmd" id="lcmd"></div><button class="b p" id="lb" onclick="doLaunch()"${se.enabled?'':` disabled title="${esc(se.reason)}"`}>${it?'start':'launch'}</button><button class="b" onclick="go('dash')">cancel</button>
- <p class="dim" style="font-size:13px" id="lnote">${it?"Creates the session (a worktree of every repo on its own branch) and runs your agent (OPERATOR_AGENT) interactively, with its permission checks off, on a terminal held in the background. You talk with it in the terminal on the session's page; closing the browser doesn't stop it, and its page replays what happened when you come back.":"Creates the session (a worktree of every repo on its own branch) and runs your agent (OPERATOR_AGENT) on these instructions, unattended and with its permission checks off, in the background: closing the browser doesn't stop it. Watch it on the session's page; stop it, mark it done or cancel it there."}</p></div>`},
+ <p class="dim" style="font-size:13px" id="lnote">${it?"Creates the session (a worktree of every repo on its own branch) and runs your agent (OPERATOR_AGENT) interactively, with its permission checks off, on a terminal held in the background. You talk with it in the terminal on the session's page; closing the browser doesn't stop it, and its page replays what happened when you come back.":"Creates the session (a worktree of every repo on its own branch) and runs your agent (OPERATOR_AGENT) on these instructions, unattended and with its permission checks off, in the background: closing the browser doesn't stop it. Watch it on the session's page; stop it or cancel it there."}</p></div>`},
 settings(){return `<div class="crumb">SETTINGS</div><h1>Appearance</h1><h2>LIGHT THEMES</h2><div class="tgrid">${Object.entries(TH.light).map(([k,p])=>tcard(k,p)).join('')}</div>
  <h2>DARK THEMES</h2><div class="tgrid">${Object.entries(TH.dark).map(([k,p])=>tcard(k,p)).join('')}</div>
- <h2>GENERAL</h2><div class="setrow"><div>Follow system appearance<small>Ledger in light mode, Midnight in dark mode</small></div><button class="b" onclick="autoTheme()">use system</button></div>
- <div class="setrow" id="about"><div>Versions<small>mtv's, and the shown loop's 10km: from its status (10km 0.2 and later, with the commit), else what its MCP server reports.</small></div><span class="mono">mtv ${esc(S.version)} · ${esc(tkv(S.tenkm))}</span></div>
- ${loopRows()}
- <div class="setrow"><div>Actions<small>Start mtv with --allow-actions. Actions are tool calls of the loop's own 10km mcp (central/loop/bin).</small></div><span class="mono">${S.actions.enabled?'enabled':esc(S.actions.reason)}</span></div>
- <div class="setrow"><div>Sessions<small>Start mtv with --allow-sessions (and --allow-actions) to launch operator sessions and their agents. Stopping, cancelling and marking done need actions only.</small></div><span class="mono">${sessSt().enabled?'enabled':esc(sessSt().reason)}</span></div>
- <div class="setrow"><div>Refresh interval</div><select style="width:120px" onchange="setRefresh(+this.value)">${[5,10,30,60].map(v=>`<option value="${v}" ${v===REF?'selected':''}>${v} s</option>`).join('')}</select></div>`}};
+ <h2>GENERAL</h2><div class="setrow"><div>Follow system appearance</div><button class="b" onclick="autoTheme()">use system</button></div>
+ <div class="setrow"><div>Refresh interval</div><select style="width:120px" onchange="setRefresh(+this.value)">${[5,10,30,60].map(v=>`<option value="${v}" ${v===REF?'selected':''}>${v} s</option>`).join('')}</select></div>
+ <div class="setrow"><div>Actions</div><span class="mono">${S.actions.enabled?'enabled':esc(S.actions.reason)}</span></div>
+ <div class="setrow"><div>Sessions</div><span class="mono">${sessSt().enabled?'enabled':esc(sessSt().reason)}</span></div>
+ <h2 style="margin-top:18px">VERSIONS</h2><div class="setrow" id="about"><div>mtv</div><span class="mono">${esc(S.version)}</span></div>
+ ${loopRows()}`}};
 function sessTable(rows){const span=sDur,has=f=>rows.some(x=>(x.usage||{})[f]!=null);
  const C=[['agent','duration_ms'],['turns','num_turns'],['in tok','input_tokens'],['out tok','output_tokens']].filter(([,f])=>has(f));
  const n=v=>v==null?'<span class="dim">—</span>':Math.round(v).toLocaleString(),agent=u=>u&&u.duration_ms!=null?secs(u.duration_ms/1000):'<span class="dim">—</span>';
@@ -393,10 +399,10 @@ let LOOPS_AT=0;
 async function refreshLoops(){if(Date.now()-LOOPS_AT<REF*1000)return;LOOPS_AT=Date.now();   /* at most once a refresh interval */
  try{const r=await fetch('/api/loops',{cache:'no-store'});if(!r.ok)return;const L=(await r.json()).loops;
   if(JSON.stringify(L)!==JSON.stringify(LOOPS)){LOOPS=L;switcher();if(view==='settings')render()}}catch(e){}}
-function loopRows(){refreshLoops();const L=LOOPS&&LOOPS.length?LOOPS:[{id:LOOP,name:S.name,root:S.root,exec:S.exec}];
- return `<h2 style="margin-top:18px">LOOPS · ${L.length}</h2><div class="dim" style="font-size:13px;margin-bottom:6px">From mtv's settings file or command line. A loop with an exec prefix is reached through that command, and its root is the loop as that command sees it.</div>`+
- L.map(l=>{const cur=l.id===LOOP,st=l.error?'unavailable':l.phase?`${l.stopped?'stopped'+(l.reason?' ('+l.reason+')':''):'running'}, ${l.phase}, cycle ${l.current_cycle} · ${tkv(l.tenkm)}`:'';
-  return `<div class="setrow"><div>${cur?'<b>'+esc(l.name)+'</b> <span class="tag">shown</span>':`<a href="${esc(loopURL(l.id,'#/settings'))}">${esc(l.name)}</a>`}<small>${esc(st)}${l.error?': '+esc(l.error):''}</small></div>
+function loopRows(){refreshLoops();const L=LOOPS&&LOOPS.length?LOOPS:[{id:LOOP,name:S.name,root:S.root,exec:S.exec,tenkm:S.tenkm}];
+ return `<h2 style="margin-top:18px">LOOPS · ${L.length}</h2>`+
+ L.map(l=>{const cur=l.id===LOOP,st=l.error?'unavailable: '+l.error:l.phase?`${l.stopped?'stopped'+(l.reason?' ('+l.reason+')':''):'running'}, ${l.phase}, cycle ${l.current_cycle}`:'';
+  return `<div class="setrow sloop" data-id="${esc(l.id)}"><div>${cur?'<b>'+esc(l.name)+'</b> <span class="tag">shown</span>':`<a href="${esc(loopURL(l.id,'#/settings'))}">${esc(l.name)}</a>`}<small>${esc(st)}</small>${l.error?'':`<small class="tkv">${esc(tkv(cur&&S.tenkm?S.tenkm:l.tenkm))}</small>`}</div>
    <span class="mono" style="text-align:right">${esc(l.root||'')}${l.exec?`<br><span class="dim">${esc(l.exec.join(' '))}</span>`:''}</span></div>`}).join('')}
 function showOut(t,o){$('#main').insertAdjacentHTML('beforeend',`<h2 style="margin-top:18px">${esc(t)}</h2><pre class="rep">${esc(o)}</pre>`)}
 /* The status view: status.get's object (10km 0.2) as a page, else status.report's text. */
@@ -460,9 +466,8 @@ const curated=r=>r.curated_branch||r.main_branch||'the curated branch';
 const opBranches=O=>((O.worktrees||{}).repos||[]).map(r=>`${r.repo}: ${r.branch||'(detached)'}${r.ahead?` (${r.ahead} commit${r.ahead>1?'s':''} not on ${curated(r)})`:''}`);
 async function opAct(k,n){const O=OPS[n];if(!O)return;const files=opFiles(O),lost=files.length?`\n\nThese uncommitted files will be lost:\n${files.join('\n')}`:'';
  const msg={stop:`Stop the agent of ${n}?\n\nIt is stopped within KILL_GRACE. The session stays active with its commits; uncommitted changes stay in its worktrees, and the stopped run can't be resumed.`,
-  done:`Mark ${n} done?\n\nThe Curator merges its committed work; the session can't be made active again.${lost}`,
   cancel:`Cancel ${n}?\n\nIts work won't be merged: the agent is stopped and the session's worktrees, folder and record are removed. This can't be undone.${lost}\n\nThe commits stay on these branches:\n${opBranches(O).join('\n')||'(none)'}`}[k];
- if(!confirm(msg))return;const r=await act('session-'+k,{name:n},{stop:'agent stopped',done:'marked done',cancel:'session cancelled'}[k]);
+ if(!confirm(msg))return;const r=await act('session-'+k,{name:n},{stop:'agent stopped',cancel:'session cancelled'}[k]);
  if(!r.error&&k==='cancel'&&r.code===0){NOTE={t:`${n} cancelled. Its branches keep the commits:`,x:(r.out||'').trim()||opBranches(O).join('\n')};go('dash')}
  else if(!r.error&&r.code!==0)showOut('output',(r.out||'')+(r.err||''))}
 function opBlock(n){const O=get('os:'+n,'/api/opsession?name='+encodeURIComponent(n));if(!O)return LOADING;if(O.error)return `<div class="warn">${esc(O.error)}</div>`;OPS[n]=O;
@@ -475,7 +480,7 @@ function opBlock(n){const O=get('os:'+n,'/api/opsession?name='+encodeURIComponen
  const live=!O.closed&&(O.status==='active'||O.status==='done');   /* a closed session is history: no actions */const en=S.actions.enabled;
  const cancelB=`<button class="b kill" data-n="${esc(n)}" onclick="opAct('cancel',this.dataset.n)">cancel session</button>`;
  const btn=!live?'':!en?`<div class="ro">${ROmsg()}</div>`:O.status==='done'?`<div style="margin-top:12px" id="opbtn"><p class="dim" id="opdone" style="font-size:13px">Done: the Curator merges its commits and closes the session at its next pass.${O.alive===true?' Its agent is still running: stop it when you have finished with it (closing the session stops it too).':O.kind==='interactive'&&O.alive==null?' Its agent may still be running: stop it when you have finished with it (closing the session stops it too).':''}</p>${O.alive===true||O.kind==='interactive'&&O.alive==null?`<button class="b" data-n="${esc(n)}" onclick="opAct('stop',this.dataset.n)">stop agent</button>`:''}${cancelB}</div>`
-  :`<div style="margin-top:12px" id="opbtn"><button class="b"${O.alive===true?'':' disabled title="No agent of this session is running"'} data-n="${esc(n)}" onclick="opAct('stop',this.dataset.n)">stop agent</button><button class="b" data-n="${esc(n)}" onclick="opAct('done',this.dataset.n)">mark done</button>${cancelB}</div>`;
+  :`<div style="margin-top:12px" id="opbtn"><button class="b"${O.alive===true?'':' disabled title="No agent of this session is running"'} data-n="${esc(n)}" onclick="opAct('stop',this.dataset.n)">stop agent</button>${cancelB}</div>`;
  const term=O.kind==='interactive'&&live?'<h2>TERMINAL</h2><div id="termslot"><div class="dim">loading the terminal…</div></div>':'';
  return `<div class="g"><div class="c s12"><h2>OPERATOR SESSION</h2>${st}${cn}${term}${esc_}${cm}${wt}${btn}</div></div>`}
 /* The dashboard's sessions, operator sessions among them: an operator session's row has its user and
@@ -592,6 +597,9 @@ function recent(){const lim=Date.now()-3*3600e3;const m={};
  S.sessions.forEach(s=>{const st=+ts(s.started_at),en=s.status==='active'?Date.now():+ts(s.ended_at);if(en<lim)return;m[s.name]={n:s.name,role:s.role,s:m[s.name]?.s||st,e:s.status==='active'?Date.now():(m[s.name]?.e||en),active:s.status==='active'}});
  return Object.values(m).sort((a,b)=>a.s-b.s)}
 let ANIM=true;
+function sideSet(c){const a=$('.app'),b=$('#sidetog');a.classList.toggle('coll',c);b.textContent=c?'»':'«';b.title=c?'Expand the sidebar':'Collapse the sidebar';
+ b.setAttribute('aria-label',b.title);b.setAttribute('aria-expanded',String(!c))}
+function sideTog(){const c=!$('.app').classList.contains('coll');LS.set('mtv-side',c?'collapsed':'open');sideSet(c);dispatchEvent(new Event('resize'))}   /* charts and the terminal refit to the new width */
 function hc(){const cs=getComputedStyle(document.body),c=v=>cs.getPropertyValue(v).trim();return {acc:c('--page-lime'),am:c('--page-amber'),tx:c('--page-bone'),dm:c('--page-dim'),ln:c('--page-line'),l3:c('--page-ink3'),bg:c('--page-ink'),bar:c('--page-bar')||c('--page-line'),mono:c('--page-mono'),sans:c('--page-sans')}}
 /* ECharts helpers: one instance per container, disposed on re-render; resize with the window. */
 const EC={};function ec(id){const el=document.getElementById(id);if(!el||!window.echarts)return null;const old=echarts.getInstanceByDom(el);if(old)old.dispose();const ch=echarts.init(el,null,{renderer:'canvas'});EC[id]=ch;return ch}
@@ -711,7 +719,7 @@ function cycleChart(id){const c=C[LOOP+'|c:'+id]&&C[LOOP+'|c:'+id].data;if(!wind
   series:[{type:'bar',barWidth:'60%',data:us.map((u,i)=>({value:+(u.total_cost_usd||u.credits||0).toFixed(2),itemStyle:{color:u.credits?o.am:i===0?o.acc:o.bar,borderRadius:[0,2,2,0]}})),
    label:{show:true,position:'right',formatter:p=>money(us[p.dataIndex].total_cost_usd,us[p.dataIndex].credits),color:o.tx,fontFamily:o.mono,fontSize:11}}]}));
  ch.on('click',p=>go('session',us[p.dataIndex].session))}
-document.body.dataset.theme=(t=>TH.light[t]||TH.dark[t]?t:'Ledger')(LS.get('mtv-theme'));
+document.body.dataset.theme=(t=>TH.light[t]||TH.dark[t]?t:'Ledger')(LS.get('mtv-theme'));sideSet(LS.get('mtv-side')==='collapsed');
 const _r=render;render=function(){_r();if(view==='status'&&STATUS_R==null&&!STATUS_BUSY)refreshStatus()};
 load('init');setRefresh(REF);
 </script></body></html>
