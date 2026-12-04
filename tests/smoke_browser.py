@@ -491,6 +491,23 @@ def check_stopped(page, port, fails):
                'isdone' in box.split() and 'blocking' not in box.split() and 'isdone' in side.split()
                and 'isdone' in tag.split()
                and 'isdone' in dot.split() and 'blocking' in red.split(), (box, side, dot, red))
+        if lid == 'sdone':
+            dots = page.evaluate("""() => { const all = S.escalations, done = all.find(x => x.id === 50),
+                    blk = all.find(x => x.id === 2), high = Object.assign({}, blk, {id: 7, severity: 'high'}),
+                    v03 = Object.assign({}, done, {id: 'd9-0000', title: 'done: ESC9: the goals are met'});
+                const dot = es => { S.escalations = es; flag(); return ICONSET };
+                const green = getComputedStyle(document.body).getPropertyValue('--page-green').trim();
+                const r = {both: dot([blk, done]), done: dot([done]), doneHigh: dot([done, high]), v03: dot([v03]),
+                           high: dot([high]), green, title: document.title};
+                S.escalations = all; flag(); return r }""")
+            ok('tab: the dot is green for the done escalation; red wins over green, green over amber',
+               dots['green'] != '' and dots['both'] == '#e5484d' and dots['done'] == dots['green']
+               and dots['doneHigh'] == dots['green'] and dots['v03'] == dots['green'] and dots['high'] == '#f2a93b'
+               and dots['title'].startswith('(1) '), dots)
+            page.wait_for_function("""() => new Promise(ok => { const i = new Image(); i.onload = () => {
+                const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+                g.drawImage(i, 0, 0); const d = g.getImageData(50, 14, 1, 1).data; ok(d[0] === 229 && d[1] === 72) };
+                i.src = document.getElementById('favicon').href })""", timeout=5000)   # back to red: both are open
         if lid != 'basic':
             page.goto(f'http://127.0.0.1:{port}/?loop={lid}#/status')
             page.wait_for_selector('#ststate', timeout=10000)

@@ -29,7 +29,8 @@ This release reads the MCP interface of 10km's next release (the one after 0.3: 
 - A stopped loop is coloured by its reason: green when it is `done`, red otherwise, no longer
   amber; on the dashboard, the status view and the sidebar's cycle. The done escalation
   (blocking, to you, its title starting with `done`) is green on the dashboard and in *Needs
-  you*, not red. Each theme has a green of its own, used only for the done state.
+  you*, not red, and so is the tab icon's dot when it is the only blocking one (red still wins
+  over green, green over amber). Each theme has a green of its own, used only for the done state.
 - The sidebar collapses to a narrow strip (its « button) and expands again (»), kept per browser.
 - Settings: *Versions* shows mtv's version, and each loop's 10km is shown with that loop under
   *Loops*; the explanatory text is gone, leaving the labels and values.
