@@ -190,8 +190,9 @@ const sameId=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
 const issueArg=id=>/^\d+$/.test(String(id))?Number(id):id;  /* a route's or data attribute's id, as the API takes it */
 /* A stopped loop's colour: green when it stopped because it is done, red for any other reason. */
 const stopCls=L=>L.reason==='done'?'lime':'red',stopLed=L=>L.reason==='done'?'active':'blocking';
-/* An issue's colour class: its severity, or isdone (green) for the done escalation to the operator. */
-const isDoneEsc=x=>x.severity==='blocking'&&x.assignee_role==='operator'&&/^done\b/i.test(title(x));
+/* An issue's colour class: its severity, or isdone (green) for the done escalation to the operator:
+   its title starts with done, or on 10km 0.3.x with ESCn: done (title() would strip a "done: ESCn:"). */
+const isDoneEsc=x=>x.severity==='blocking'&&x.assignee_role==='operator'&&/^(?:ESC\d+:\s*)?done\b/i.test(x.title||'');
 const sevCls=x=>isDoneEsc(x)?'isdone':x.severity;
 const typeTag=x=>x.type&&x.type!=='escalation'?`<span class="tag">${esc(x.type)}</span> `:'';
 let LOOP=null;const A=p=>'/api/'+encodeURIComponent(LOOP)+p;

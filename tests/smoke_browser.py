@@ -442,9 +442,9 @@ DONE_ESC = {'id': 50, 'type': 'escalation', 'title': 'done: the goals are met', 
 
 def stopped_loops(tmp):
     """'sdone': 'basic' stopped because it is done, with the Curator's done escalation, a blocking one;
-    'sblk': 'basic' stopped with reason blocked. Each with status.get's loop stopped likewise."""
+    'sblk': 'basic' stopped with reason blocked; 'snone' stopped with no reason. Each with status.get's loop stopped likewise."""
     out = []
-    for lid, reason in (('sdone', 'done'), ('sblk', 'blocked')):
+    for lid, reason in (('sdone', 'done'), ('sblk', 'blocked'), ('snone', '')):
         with open(os.path.join(HERE, 'golden_status', 'rich.json'), encoding='utf-8') as f:
             st = json.load(f)
         st['loop'].update(stopped=True, reason=reason)
@@ -469,7 +469,8 @@ def check_stopped(page, port, fails):
 
     cls = lambda sel: page.get_attribute(sel, 'class') or ''
     cyc = '#tree .it:has-text("loop stopped") .led, #tree .it:has-text("cycle 3") .led'
-    for lid, want, led in (('sdone', 'lime', 'active'), ('sblk', 'red', 'blocking'), ('basic', 'lime', 'active')):
+    for lid, want, led in (('sdone', 'lime', 'active'), ('sblk', 'red', 'blocking'), ('snone', 'red', 'blocking'),
+                           ('basic', 'lime', 'active')):
         page.goto(f'http://127.0.0.1:{port}/?loop={lid}#/')
         page.wait_for_selector('#loopst', timeout=10000)
         big, dot = cls('#loopst'), page.locator(cyc).first.get_attribute('class') or ''
@@ -480,8 +481,10 @@ def check_stopped(page, port, fails):
             side = page.locator('.escside .esci:has-text("Issue 50")').first.get_attribute('class') or ''
             dot = page.locator('.escside .esci:has-text("Issue 50") .led').get_attribute('class') or ''
             red = cls('.escb:has(textarea#ans-2)')
+            tag = cls('.escb:has(textarea#ans-50) .m .tag')
             ok('the done escalation is green in its box and in Needs you; other blocking ones stay red',
                'isdone' in box.split() and 'blocking' not in box.split() and 'isdone' in side.split()
+               and 'isdone' in tag.split()
                and 'isdone' in dot.split() and 'blocking' in red.split(), (box, side, dot, red))
         if lid != 'basic':
             page.goto(f'http://127.0.0.1:{port}/?loop={lid}#/status')
@@ -531,7 +534,8 @@ def main():
         # and an escalation whose (string) id has quotes and markup: the page must pass it intact
         v03_issues = os.path.join(tmp, 'v03.json')
         with open(v03_issues, 'w', encoding='utf-8') as f:
-            json.dump({'sessions': {}, 'issues': [dict(QUOTED, description='Quoted.')]}, f)
+            json.dump({'sessions': {}, 'issues': [dict(QUOTED, description='Quoted.'),
+                                                  dict(DONE_ESC, id='d9-0000', title='done: ESC9: the goals are met')]}, f)
         v03 = Loop('v03', 'v03', '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--read-only', '--v03',
                                                  '--golden', os.path.join(GOLDEN, 'basic'), '--sessions', v03_issues])
         loops = [fake_loop('basic'), fake_loop('mixed'), fake_loop('fresh'), v03] + stopped_loops(tmp)
@@ -609,6 +613,10 @@ def main():
             crumb, side = page.inner_text('main .crumb'), page.inner_text('.escside')
             ok_03 = 'ESCALATION ESC1' in crumb and 'ESC1' in side and page.locator('.escside .esci.on').count() == 1
             print(f'  {"ok  " if ok_03 else "FAIL"} 10km 0.3.x: uuid issue ids, named ESCn')
+            done03 = page.locator('.escside .esci:has-text("the goals are met") .led').get_attribute('class') or ''
+            print(f'  {"ok  " if "isdone" in done03.split() else "FAIL"} 10km 0.3.x: a "done: ESCn:" escalation is green')
+            if 'isdone' not in done03.split():
+                fails.append(f'10km 0.3.x done escalation: {done03!r}')
             if not ok_03:
                 fails.append(f'10km 0.3.x issues: {crumb!r} {side!r}')
             page.evaluate("window.go0 = go; window.go = (v, a) => { window.WENT = [v, a] }")
