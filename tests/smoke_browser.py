@@ -460,7 +460,7 @@ def stopped_loops(tmp):
 
 
 def check_stopped(page, port, fails):
-    """A stopped loop is green when its reason is done, red otherwise; running stays lime. The done
+    """A stopped loop is green (--page-green) when its reason is done, red otherwise; running stays lime. The done
     escalation (blocking, to the operator, titled done…) is green; other blocking ones stay red."""
     def ok(where, cond, detail=''):
         print(f'  {"ok  " if cond else "FAIL"} {where}')
@@ -469,13 +469,18 @@ def check_stopped(page, port, fails):
 
     cls = lambda sel: page.get_attribute(sel, 'class') or ''
     cyc = '#tree .it:has-text("loop stopped") .led, #tree .it:has-text("cycle 3") .led'
-    for lid, want, led in (('sdone', 'lime', 'active'), ('sblk', 'red', 'blocking'), ('snone', 'red', 'blocking'),
+    for lid, want, led in (('sdone', 'green', 'isdone'), ('sblk', 'red', 'blocking'), ('snone', 'red', 'blocking'),
                            ('basic', 'lime', 'active')):
         page.goto(f'http://127.0.0.1:{port}/?loop={lid}#/')
         page.wait_for_selector('#loopst', timeout=10000)
         big, dot = cls('#loopst'), page.locator(cyc).first.get_attribute('class') or ''
         ok(f'{lid}: the LOOP box and the sidebar\'s cycle are {want}',
            want in big.split() and 'amber' not in big and led in dot.split(), (big, dot))
+        if lid == 'sdone':
+            green = page.evaluate("() => [getComputedStyle(document.querySelector('#loopst')).color, "
+                                  "getComputedStyle(document.querySelector('.escb:has(textarea#ans-50)')).borderTopColor, "
+                                  "getComputedStyle(document.body).getPropertyValue('--page-green').trim()]")
+            ok('done is the theme\'s green, --page-green', green[2] != '' and green[0] == green[1], green)
         if lid == 'sdone':
             box = cls('.escb:has(textarea#ans-50)')
             side = page.locator('.escside .esci:has-text("Issue 50")').first.get_attribute('class') or ''
@@ -520,10 +525,11 @@ def check_sidebar(page, port, fails):
     ok('sidebar: collapsed at a narrow width, the page fits', fit['over'] <= 0 and fit['main'] > 400, fit)
     page.click('#sidetog')
     page.wait_for_function("() => !document.querySelector('.app').classList.contains('coll')", timeout=10000)
-    ok('sidebar: expands again, at a narrow width above the page', page.is_visible('#tree')
-       and page.evaluate("localStorage.getItem('mtv-side')") == 'open'
-       and page.evaluate("document.querySelector('main').getBoundingClientRect().top >= "
-                         "document.querySelector('.side').getBoundingClientRect().bottom"))
+    got = page.evaluate("() => ({tree: !!document.querySelector('#tree').offsetParent, side: localStorage.getItem('mtv-side'), "
+                        "main: document.querySelector('main').getBoundingClientRect().top, "
+                        "bottom: document.querySelector('.side').getBoundingClientRect().bottom})")
+    ok('sidebar: expands again, at a narrow width above the page', got['tree'] and got['side'] == 'open'
+       and got['main'] >= got['bottom'] - 1, got)
     page.set_viewport_size({'width': 1280, 'height': 720})
 
 

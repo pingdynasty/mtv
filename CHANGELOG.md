@@ -26,10 +26,10 @@ This release reads the MCP interface of 10km's next release (the one after 0.3: 
   no longer calls `sessions.done` or `issues.create_backlog`, nor needs them for its actions.
 - *Resolve* asks for confirmation, as the other actions that can't be undone do.
 - The launch page's *cancel* button, which only goes back to the dashboard, is now *back*.
-- A stopped loop is coloured by its reason: the accent colour (as for running) when it is
-  `done`, red otherwise, no longer amber; on the dashboard, the status view and the sidebar's
-  cycle. The done escalation (blocking, to you, its title starting with `done`) is in the accent
-  colour on the dashboard and in *Needs you*, not red.
+- A stopped loop is coloured by its reason: green when it is `done`, red otherwise, no longer
+  amber; on the dashboard, the status view and the sidebar's cycle. The done escalation
+  (blocking, to you, its title starting with `done`) is green on the dashboard and in *Needs
+  you*, not red. Each theme has a green of its own, used only for the done state.
 - The sidebar collapses to a narrow strip (its « button) and expands again (»), kept per browser.
 - Settings: *Versions* shows mtv's version, and each loop's 10km is shown with that loop under
   *Loops*; the explanatory text is gone, leaving the labels and values.
