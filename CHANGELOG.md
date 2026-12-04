@@ -8,7 +8,7 @@ This release reads the MCP interface of 10km's next release (the one after 0.3: 
 ### Changed
 
 - Issue ids are integers on a loop on 10km's next release: the page refers to an issue as
-  `issue<id>` (links, the sidebar, the status view) and heads its page, box and row with
+  `issue<id>` (the sidebar, the status view, a session's open issues) and heads its page, box and row with
   `Issue <id>`, no longer with the `ESCn` of a title (titles 10km migrated keep theirs). An
   issue's page is `#/issue/<id>`, and answer and resolve pass the id as an integer. On a 10km
   0.3.x loop, ids are uuids and escalations are named `ESCn`, as before.

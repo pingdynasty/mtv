@@ -124,7 +124,7 @@ def check_sessions(p, tmp, fails, ro_port):
         side = page.inner_text('.escside')
         ok('needs you: the open escalations to the operator, referred to as issue<id>',
            page.locator('.escside .esci').count() == 2 and 'issue2' in side
-           and f'issue{op_sessions.ESC_ISSUE}' in side and 'question' not in side, side)
+           and f'issue{op_sessions.ESC_ISSUE}' in side and f'issue{op_sessions.QUESTION_ISSUE}' not in side, side)
         ok('dashboard: an escalation box is headed Issue <id>',
            page.locator('.escb:has(textarea#ans-2) .m b').first.inner_text() == 'Issue 2')
         n = page.evaluate("openEsc().length")

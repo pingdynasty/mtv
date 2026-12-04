@@ -588,7 +588,10 @@ class TestServer(Tmp):
         self.assertEqual(self.json('/api/mixed/cycles')['total'], 12)
         st = self.json('/api/basic/status')
         self.assertEqual((st['code'], st['out'], st['argv']), (0, 'loop: running\n', ['10km', 'status']))
+        before = len(self.calls())
         live = self.json('/api/basic/live')
+        self.assertEqual([c['tool'] for c in self.calls()[before:] if c['tool'].startswith('issues.')], [])
+        self.assertEqual([e['id'] for e in live['escalations']], [2, 4, op_sessions.ESC_ISSUE])   # loop.live's
         self.assertEqual(live['loop'], self.golden('basic', 'loop.live')['loop'])
         self.assertEqual(live['repos'], self.golden('basic', 'loop.live')['repos'])
 
