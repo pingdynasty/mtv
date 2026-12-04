@@ -41,7 +41,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 from . import __version__
-from .actions import Actions, build
+from .actions import Actions, build, issue_id
 from .client import ToolError
 from .loops import STATUS_TOOL, TERMINAL_TOOLS, LoopUnavailable
 
@@ -64,7 +64,8 @@ TERM_POLL = 65536          # sessions.terminal_read's max_bytes for the page's p
 TERM_REPLAY = 1 << 20      # opening the page replays the last 1 MB of terminal.log (spec §4 task B)
 TERM_CHUNK = 256 * 1024    # ... in chunks of this size
 LEASE_TOKEN = re.compile(r'[A-Za-z0-9_-]{16,64}')   # a tab's proposed lease token
-STATUS_FORMATS = (1,)       # the `10km status --json` formats the page reads (10km's docs/usage.md)
+STATUS_FORMATS = (1, 2)     # the `10km status --json` formats the page reads (10km's docs/usage.md):
+                            # 1 from 10km 0.2 and 0.3, 2 (R394, other_issues) from the next
 LEASE_TTL = 15.0           # seconds a terminal's writer lease lasts unless renewed
 XTERM = ('xterm.js', 'xterm.css')    # in static/vendor/, with XTERM-LICENSE and XTERM-NOTICE (README)
 FIT = 'addon-fit.js'                 # xterm.js's fit addon, in static/vendor/ with ADDON-FIT-LICENSE
@@ -289,10 +290,15 @@ class App:
             if i is None:
                 raise NotFound('not found')
             return self.get(loop, path + 's.get', {'id': i})
-        if path in ('task', 'issue'):
+        if path == 'issue':                                          # M46; R409: an integer
+            i = issue_id(a.get('id'))
+            if i is None:
+                raise NotFound('not found')
+            return self.get(loop, 'issues.get', {'id': i})
+        if path == 'task':
             if not a.get('id'):
                 raise NotFound('not found')
-            return self.get(loop, path + 's.get', {'id': a['id']})
+            return self.get(loop, 'tasks.get', {'id': a['id']})
         if path == 'sessions':                                       # M113: the History page
             off, lim = _page(a)
             args = {'offset': off, 'limit': lim}

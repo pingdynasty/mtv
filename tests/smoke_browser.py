@@ -15,11 +15,13 @@ Exits 0 with a note when Playwright isn't installed, so that it stays optional l
 with SMOKE_REQUIRED=1 (as the GitHub workflow sets) it fails with exit 2 instead, so a
 broken Playwright install can't pass as a skipped smoke test.
 """
+import json
 import os
 import shutil
 import sys
 import tempfile
 import threading
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
@@ -54,8 +56,11 @@ def fake_loop(fixture):
                 + STATUS.get(fixture, []))
 
 VIEWS = ['#/', '#/status', '#/goals', '#/metrics', '#/cycles', '#/issues', '#/audits', '#/settings', '#/launch',
-         '#/cycle/2', '#/cycle/3', '#/task/1-1-0000-0000', '#/issue/e1-0000', '#/audit/1',
+         '#/cycle/2', '#/cycle/3', '#/task/1-1-0000-0000', '#/issue/2', '#/audit/1',
          '#/session/cycle3-worker1-cccc', '#/session/cycle1-worker1-cccc']
+QUOTED = {'id': 'e9-\'q"<b>-0000', 'type': 'escalation', 'title': 'Quoted id', 'assigner_session': 'c-cur',
+          'assigner_role': 'curator', 'assignee_role': 'operator', 'severity': 'high', 'status': 'open',
+          'created_at': '2026-11-20T12:00:00Z', 'answered_at': None, 'resolved_at': None}
 MIXED = ['#/', '#/metrics', '#/cycles', '#/cycle/1', '#/cycle/11', '#/session/cycle12-worker1-k']
 
 
@@ -116,6 +121,12 @@ def check_sessions(p, tmp, fails, ro_port):
            else False, repr(heads))
         ok('dashboard: an escalation title opens it', page.locator('.escb .t a[href*="#/issue/"]').count() > 0)
         ok('dashboard: other escalations as a table', page.locator('#oesc tr.r').count() > 0)
+        side = page.inner_text('.escside')
+        ok('needs you: the open escalations to the operator, referred to as issue<id>',
+           page.locator('.escside .esci').count() == 2 and 'issue2' in side
+           and f'issue{op_sessions.ESC_ISSUE}' in side and f'issue{op_sessions.QUESTION_ISSUE}' not in side, side)
+        ok('dashboard: an escalation box is headed Issue <id>',
+           page.locator('.escb:has(textarea#ans-2) .m b').first.inner_text() == 'Issue 2')
         n = page.evaluate("openEsc().length")
         page.wait_for_function("document.getElementById('favicon').href.startsWith('data:image/png')", timeout=5000)
         ok('tab: escalations to you in the title and as a dot on the icon',
@@ -133,6 +144,30 @@ def check_sessions(p, tmp, fails, ro_port):
             i.src = document.getElementById('favicon').href })""", timeout=5000)
         ok('tab: the dot goes when no escalation is left', not page.title().startswith('(')
            and page.evaluate("document.getElementById('favicon').href.startsWith('data:image/png')"), page.title())
+        page.goto(f'http://127.0.0.1:{port}/#/issues')
+        page.wait_for_selector('#itypes', timeout=10000)
+        types = page.locator('#itypes button').all_text_contents()
+        ok("issues: the type filter offers the loop's other types", types == ['all', 'escalation', 'backlog', 'question'],
+           types)
+        page.click('#itypes button[data-v="question"]')
+        page.wait_for_function("() => document.querySelectorAll('main tr.r').length === 1", timeout=10000)
+        ok('issues: filtered by another type, rows headed Issue <id>', 'Which licence' in page.inner_text('main table')
+           and f'Issue {op_sessions.QUESTION_ISSUE}' in page.inner_text('main tr.r'))
+        page.click('main tr.r')
+        page.wait_for_selector(f'textarea#ans-{op_sessions.QUESTION_ISSUE}', timeout=10000)
+        crumb = page.inner_text('.crumb')
+        ok('issue page: #/issue/<id>, headed Issue <id>, with its type',
+           page.evaluate('location.hash') == f'#/issue/{op_sessions.QUESTION_ISSUE}'
+           and f'QUESTION Issue {op_sessions.QUESTION_ISSUE}' in crumb, crumb)
+        page.fill(f'textarea#ans-{op_sessions.QUESTION_ISSUE}', 'CC BY 4.0')
+        page.click('main button:has-text("answer")')
+        page.wait_for_function("() => document.querySelector('#toast').textContent.includes('answered')", timeout=10000)
+        with open(os.path.join(tmp, 'state-ops', 'actions.jsonl'), encoding='utf-8') as f:
+            argv = json.loads(f.readlines()[-1])['argv']
+        ok('issue page: answer sends the integer id', argv[:4] == ['msm', 'issue', 'update', str(op_sessions.QUESTION_ISSUE)],
+           argv)
+        page.goto(f'http://127.0.0.1:{port}/#/')
+        page.wait_for_selector('#sess tr.op [data-state]', timeout=10000)
         page.reload()
         page.evaluate("localStorage.removeItem('mtv-tmode')")
         page.reload()
@@ -312,8 +347,8 @@ def check_terminal(page, browser, port, ok):
     page.click('.lrow:has-text("Merge conflict")')
     page.click('#opbtn button:has-text("cancel session")')
     went = page.evaluate('[window.WENT, window.OPPED]')
-    ok('an issue id with quotes, and a session name, reach the handlers intact',
-       went == [['issue', op_sessions.ESC_ISSUE], ['cancel', op_sessions.ESC]], went)
+    ok('an issue id and a session name reach the handlers intact',
+       went == [['issue', str(op_sessions.ESC_ISSUE)], ['cancel', op_sessions.ESC]], went)
     page.goto(f'http://127.0.0.1:{port}/#/launch')
     page.click('#lk-term')
     page.fill('#u', 'alice')
@@ -343,8 +378,24 @@ def check_status(page, port, fails):
         pwned: !!window.PWNED, text: document.querySelector('main').innerText})""")
     ok('status.get: titles, headlines and subjects shown as text', hostile['tags'] == 0 and not hostile['pwned']
        and '<b>"alpha\'s"</b>' in hostile['text'] and '<img src=x' in hostile['text'], hostile['tags'])
+    counts = page.inner_text('#stans')
+    ok('status.get format 2: the other open issues by role and type, as text',
+       'other open issues' in counts and '· to worker' in counts and '2 review <i>x</i>' in counts
+       and '· unassigned' in counts and page.locator('#stans i').count() == 0, counts)
+    ok('status.get format 2: an escalation of another type shows its type',
+       page.locator('#stesc .lrow .tag', has_text='question').count() == 1 and 'issue9' in page.inner_text('#stesc'))
+    with open(os.path.join(HERE, 'golden_status', 'rich-v1.json'), encoding='utf-8') as f:
+        v1 = page.evaluate('g => statusPage(g)', json.load(f))
+    ok('status.get format 1 (10km 0.3.x): its counts and ESCn names', 'escalations to other roles' in v1
+       and 'open backlog items' in v1 and '>ESC1</b>' in v1, v1[:200])
+    page.click('#stesc [data-more=esc] a')
+    page.wait_for_function("() => location.hash === '#/issues'", timeout=10000)
+    ok('status.get format 2: "list them" lists every open issue to the operator',
+       page.evaluate('[IF.type, IF.status, IF.op]') == ['all', 'open', 'to'])
+    page.goto(f'http://127.0.0.1:{port}/?loop=basic#/status')
+    page.wait_for_selector('#stver', timeout=10000)
     page.click('#stesc .lrow >> nth=0')
-    page.wait_for_function("() => location.hash === '#/issue/e1-0000'", timeout=10000)
+    page.wait_for_function("() => location.hash === '#/issue/2'", timeout=10000)   # R409: ESC1 is issue2
     page.goto(f'http://127.0.0.1:{port}/?loop=basic#/status')
     page.wait_for_selector('#stver', timeout=10000)
     ok('status.get: the 10km version', page.inner_text('#stver') == '10km 0.2.0 (a1b2c3d)', page.inner_text('#stver'))
@@ -367,7 +418,14 @@ def check_status(page, port, fails):
 def main():
     tmp = tempfile.mkdtemp(prefix='mtv-smoke-')
     try:
-        loops = [fake_loop('basic'), fake_loop('mixed'), fake_loop('fresh')]
+        # 'v03': 'basic' on 10km 0.3.x (uuid issue ids, ESCn in titles; the fake's --v03)
+        # and an escalation whose (string) id has quotes and markup: the page must pass it intact
+        v03_issues = os.path.join(tmp, 'v03.json')
+        with open(v03_issues, 'w', encoding='utf-8') as f:
+            json.dump({'sessions': {}, 'issues': [dict(QUOTED, description='Quoted.')]}, f)
+        v03 = Loop('v03', 'v03', '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--read-only', '--v03',
+                                                 '--golden', os.path.join(GOLDEN, 'basic'), '--sessions', v03_issues])
+        loops = [fake_loop('basic'), fake_loop('mixed'), fake_loop('fresh'), v03]
         app = App({'allow_actions': False, 'state_dir': os.path.join(tmp, 'state')}, loops)
         httpd = serve(app, '127.0.0.1', 0)
         port = httpd.server_address[1]
@@ -429,6 +487,27 @@ def main():
                     fails.append(f'metrics {by}: {errors[:]}')
                     errors.clear()
             check_status(page, port, fails)
+            for h in ('#/', '#/issues', '#/issue/e1-0000'):
+                visit('v03', h)
+            page.goto(f'http://127.0.0.1:{port}/?loop=v03#/issue/e1-0000')
+            page.wait_for_selector('main .crumb', timeout=10000)
+            crumb, side = page.inner_text('main .crumb'), page.inner_text('.escside')
+            ok_03 = 'ESCALATION ESC1' in crumb and 'ESC1' in side and page.locator('.escside .esci.on').count() == 1
+            print(f'  {"ok  " if ok_03 else "FAIL"} 10km 0.3.x: uuid issue ids, named ESCn')
+            if not ok_03:
+                fails.append(f'10km 0.3.x issues: {crumb!r} {side!r}')
+            page.evaluate("window.go0 = go; window.go = (v, a) => { window.WENT = [v, a] }")
+            page.click('.escside .esci:has-text("Quoted id")')
+            went = page.evaluate('window.WENT')
+            page.evaluate('window.go = window.go0')
+            page.goto(f'http://127.0.0.1:{port}/?loop=v03#/issue/' + urllib.parse.quote(QUOTED['id'], safe=''))
+            page.wait_for_selector('main textarea', timeout=10000)
+            found = page.evaluate('id => !!document.getElementById("ans-" + id) && document.querySelector("main h1").textContent',
+                                  QUOTED['id'])
+            ok_q = went == ['issue', QUOTED['id']] and found == 'Quoted id'
+            print(f'  {"ok  " if ok_q else "FAIL"} 10km 0.3.x: an issue id with quotes reaches the handlers and its page intact')
+            if not ok_q:
+                fails.append(f'quoted issue id: {went!r} {found!r}')
             for h in MIXED:
                 visit('mixed', h)
             visit('mixed', '#/metrics')

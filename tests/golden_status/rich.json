@@ -1,5 +1,5 @@
 {
- "format": 1,
+ "format": 2,
  "project": "alpha",
  "generated_at": "2026-11-23T00:00:00Z",
  "version": {
@@ -93,30 +93,34 @@
  },
  "escalations": [
   {
-   "id": "e1-0000",
+   "id": 2,
+   "type": "escalation",
    "severity": "blocking",
-   "title": "ESC1: Pick a license",
+   "title": "Pick a license",
    "created_at": "2026-11-19T12:00:00Z",
    "open_secs": 302400
   },
   {
-   "id": "e3-0000",
+   "id": 9,
+   "type": "question",
    "severity": "high",
-   "title": "ESC3: Which database?",
+   "title": "Which database?",
    "created_at": "2026-11-22T12:00:00Z",
    "open_secs": 43200
   },
   {
-   "id": "e4-0000",
+   "id": 10,
+   "type": "escalation",
    "severity": "high",
-   "title": "ESC4: Keep the old API?",
+   "title": "Keep the old API?",
    "created_at": "2026-11-21T12:00:00Z",
    "open_secs": 129600
   },
   {
-   "id": "e5-0000",
+   "id": 11,
+   "type": "escalation",
    "severity": "low",
-   "title": "ESC5: Rename the project to <b>\"alpha's\"</b>?",
+   "title": "Rename the project to <b>\"alpha's\"</b>?",
    "created_at": "2026-11-22T20:00:00Z",
    "open_secs": 14400
   }
@@ -126,14 +130,34 @@
   "high": 1,
   "low": 2
  },
- "other_escalations": 1,
- "backlog_open": 1,
+ "other_issues": [
+  {
+   "assignee_role": null,
+   "type": "note",
+   "count": 1
+  },
+  {
+   "assignee_role": "planner",
+   "type": "backlog",
+   "count": 1
+  },
+  {
+   "assignee_role": "planner",
+   "type": "escalation",
+   "count": 1
+  },
+  {
+   "assignee_role": "worker",
+   "type": "review <i>x</i>",
+   "count": 2
+  }
+ ],
  "answered": [
   {
-   "id": "e6-0000",
+   "id": 12,
    "type": "escalation",
    "severity": "low",
-   "title": "ESC6: Which way",
+   "title": "Which way",
    "answered_at": "2026-11-22T18:00:00Z"
   }
  ],

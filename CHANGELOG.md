@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+This release reads the MCP interface of 10km's next release (the one after 0.3: generic issues,
+10km's R174, R394, R409 and R411), and still reads loops on 10km 0.3.x and older.
+
+### Changed
+
+- Issue ids are integers on a loop on 10km's next release: the page refers to an issue as
+  `issue<id>` (the sidebar, the status view, a session's open issues) and heads its page, box and row with
+  `Issue <id>`, no longer with the `ESCn` of a title (titles 10km migrated keep theirs). An
+  issue's page is `#/issue/<id>`, and answer and resolve pass the id as an integer. On a 10km
+  0.3.x loop, ids are uuids and escalations are named `ESCn`, as before.
+- Issues of types other than `escalation` show their type as a label.
+- The issues page's type filter offers the loop's other types besides `all`, `escalation` and
+  `backlog`.
+- The status view reads `10km status --json` format 2: the open issues assigned to you, of any
+  type, with their type, and the other open issues counted by role and type (for format 1's
+  escalations to other roles and open backlog items); its *list them* lists every open issue
+  assigned to you. Format 1, from 10km 0.2 and 0.3, is still read.
+
 ## [0.3.0] - 2026-12-03
 
 mtv's version now follows the 10km version whose MCP interface it reads: 0.3.0 reads

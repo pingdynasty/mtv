@@ -3,7 +3,8 @@
 Each action is a write tool of the loop's `10km mcp` (M58-M66), run under the
 server's identity (mtv starts it with LOOP_SESSION unset: the operator, M29), so
 msm's and 10km's own checks apply. `status` is the read tool status.report. mtv
-passes its `operator` setting to issues.answer and issues.resolve; 10km appends
+passes its `operator` setting to issues.answer and issues.resolve, and the issue's id as an
+integer (10km after 0.3, R409), or as the string it is on a 10km 0.3.x loop; 10km appends
 the note to the resolution (M60), mtv doesn't. Every write-tool call is appended
 to an action log in mtv's state directory (`actions.jsonl`, the fields of mtv
 0.1: at, loop, root, operator, argv, code, secs, err), `argv` being the command
@@ -72,6 +73,27 @@ def _s(p, k):
     return '' if v is None else str(v)
 
 
+def issue_id(v):
+    """An issue id as the loop's tools take it: an integer (10km after 0.3, R409, M41), from a
+    number or a string of ASCII digits (or `issue<digits>`, as 10km names issues in text), else
+    the string itself (10km 0.3.x's uuids, never all digits); None for none (empty, a boolean,
+    a number below 1 or not whole)."""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, int):
+        return v if v >= 1 else None
+    if isinstance(v, float):
+        return int(v) if v.is_integer() and v >= 1 else None
+    s = str(v).strip()
+    if s.startswith('issue') and s[5:].isdigit() and s.isascii():
+        s = s[5:]
+    if s.isdigit() and s.isascii():
+        return int(s) if int(s) >= 1 else None
+    if s.startswith('-') and s[1:].isdigit() and s.isascii():
+        return None
+    return s or None
+
+
 def build(cmd, p):
     """The Action for an allowed command and its parameters, or None (unknown
     command or a missing argument, as mtv 0.1)."""
@@ -110,14 +132,15 @@ def build(cmd, p):
     if cmd in TERMINAL_COMMANDS:                        # spec §4 task B (M96, M98, M99)
         return _terminal(cmd, p)
     if cmd in ('answer', 'resolve'):                    # M58, M59, M60, M62
-        if not s('id') or not s('resolution').strip():
+        iid = issue_id(p.get('id'))                     # an integer (R409), or 10km 0.3.x's uuid
+        if iid is None or not s('resolution').strip():
             return None
         status = 'answered' if cmd == 'answer' else 'resolved'
-        args = {'id': s('id'), 'resolution': s('resolution')}
+        args = {'id': iid, 'resolution': s('resolution')}
         if s('operator'):
             args['operator'] = s('operator')
         return Action(cmd, 'issues.answer' if cmd == 'answer' else 'issues.resolve', args,
-                      ['msm', 'issue', 'update', s('id'),
+                      ['msm', 'issue', 'update', str(iid),
                        json.dumps({'status': status, 'resolution': s('resolution')})])
     if cmd == 'backlog':                                # M61, M62
         if not s('title').strip():

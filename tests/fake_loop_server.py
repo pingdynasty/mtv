@@ -2,13 +2,22 @@
 
     python3 tests/fake_loop_server.py --golden tests/golden/basic [--record FILE]
         [--read-only] [--die-file FILE] [--token-file FILE] [--supported V] [--drop TOOL]...
-        [--status FILE] [--status-gate FIFO] [--server-version V]
+        [--status FILE] [--status-gate FIFO] [--server-version V] [--v03]
 
 Read tools (spec §2) answer with tests/golden/<fixture>/ files, mtv 0.1's output,
 wrapped as 10km wraps non-object values (M41) and with cycles' `imported` (M73):
 list tools return their one golden file whatever the arguments; get tools the file
 named by the id (`cycles.get-2.json`), an unknown or null record being isError
-(M46); metrics.buckets the file for `by`. loop.changes's token is the content of
+(M46); metrics.buckets the file for `by`.
+
+Issues are the next 10km's (after 0.3; M41, R409): ids are integers, the golden files' 0.1 ids
+numbered as tests/fixtures.py's to_v4 numbers them (MTV01_ISSUE_IDS), loop.schema's version is 4,
+and issues.get takes an integer (a string is isError). With --v03 it is a 10km 0.3.x loop
+instead: the golden files' string ids, and version 3. The loop's issues are the golden ones
+plus the --sessions file's "issues" (ids as the loop's: integers but with --v03): issues.list
+filters them as 10km does (type, matched exactly, status, severity, assignee_role,
+assigner_role, `all` for any; q in title, description or resolution), newest first, one page;
+issues.get answers for each; loop.live adds the file's open escalations and counts them. loop.changes's token is the content of
 --token-file (default `t0`). status.report and the write tools (absent with
 --read-only, M31) return {code, stdout, stderr, secs}, stdout being the call as
 JSON; a write whose `resolution` or `title` is `FAIL` exits 1 (isError with the
@@ -35,7 +44,7 @@ set them up and see what the write tools did to them:
                              (removed: closed, as 10km closes sessions: R344)
                              "cancelled": null or {"cancelled_at", "user", "branches"},
                              "worktrees": {<sessions.worktrees>}, "log": {<sessions.log>}}},
-     "issues": [{<issues.list row, plus description>}],
+     "issues": [{<issues.get record: an issues.list row, plus description>}],
      "history": [{<closed session rows, for sessions.search only>}],
      "history_usage": [{<usage.jsonl records of those sessions>}]}
 
@@ -45,8 +54,7 @@ row with `closed` true, no worktrees, its `commits` and a null `exit_code` (M110
 sessions.get gives M110's `exit_code` (the entry's, or an interactive session's terminal
 code) and M111's `cancelled`, with its fields once cancelled;
 neither when the entry has "pre_m110" (a 10km older than M110).
-issues.list with `q` answers from "issues" (open ones whose title or
-description contains q). The session write tools change the file:
+The session write tools change the file:
 sessions.start_one_shot adds `operator-<user>-<n>`, running, and prints its name
 (M86); sessions.stop_agent sets alive false and exit code 143; sessions.cancel closes the
 session as cancelled (R355, M111) and prints its branches (M81); sessions.done sets
@@ -72,6 +80,7 @@ import sys
 import threading
 
 import fake_mcp_server as fake
+from fixtures import MTV01_ISSUE_IDS
 
 READ = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get',
         'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.search', 'sessions.log',
@@ -85,6 +94,11 @@ PROMPT = b'\r\n$ '
 GET = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'audits.get': 'id',
        'sessions.get': 'name', 'sessions.log': 'name', 'docs.get': 'name'}
 OBJ = {'type': 'object'}
+ISSUE_NUMBERS = {v: k for k, v in MTV01_ISSUE_IDS.items()}     # 0.1 id -> the issue's number (R409)
+ISSUE_SHORT = ('id', 'type', 'title', 'assigner_session', 'assigner_role', 'assignee_role', 'severity',
+               'status', 'created_at', 'answered_at', 'resolved_at')       # an issues.list row (10km's)
+ISSUE_FILTERS = ('type', 'status', 'severity', 'assignee_role', 'assigner_role')
+V03 = False
 _record_lock = threading.Lock()
 STATUS_GATE = None
 GATE_TIMEOUT = 60.0
@@ -195,7 +209,31 @@ def search(rows, a, usage=()):
                        'credits': round(sum(credits), 2) if credits else None}}
 
 
-def read(golden, tool, args, token_file, status_file=None):
+def numbered(r):
+    """An issue of the golden files (0.1's id) as the loop gives it: its number, but with --v03."""
+    return r if V03 or r is None else dict(r, id=ISSUE_NUMBERS[r['id']])
+
+
+def golden_issues(golden):
+    """The golden loop's issues, whole (issues.get's records), as the loop gives them."""
+    try:
+        rows = load(golden, 'issues.list')['rows']
+    except Missing:
+        return []
+    return [numbered(load(golden, f"issues.get-{r['id']}")) for r in rows]
+
+
+def issues_page(rows, a):
+    """issues.list as 10km's LoopData.issues_page (M47, M48): filtered, newest first, a page."""
+    q = (a.get('q') or '').lower()
+    rows = [r for r in rows if all(not a.get(k) or a[k] == 'all' or r.get(k) == a[k] for k in ISSUE_FILTERS)
+            and (not q or any(q in (r.get(k) or '').lower() for k in ('title', 'description', 'resolution')))]
+    rows.sort(key=lambda r: (r.get('created_at') or '', str(r['id']).zfill(20)), reverse=True)
+    off, lim = max(0, a.get('offset') or 0), min(500, max(1, a.get('limit') or 20))
+    return {'total': len(rows), 'offset': off, 'rows': [{k: r.get(k) for k in ISSUE_SHORT} for r in rows[off:off + lim]]}
+
+
+def read(golden, tool, args, token_file, status_file=None, issues=()):
     if tool == 'loop.changes':
         token = 't0'
         if token_file and os.path.exists(token_file):
@@ -211,6 +249,16 @@ def read(golden, tool, args, token_file, status_file=None):
             raise Missing('no database')
         with open(status_file, encoding='utf-8') as f:
             return json.load(f)
+    if tool == 'issues.list':
+        return issues_page(golden_issues(golden) + list(issues), args)
+    if tool == 'issues.get':
+        key = args.get('id')
+        if not V03 and (isinstance(key, bool) or not isinstance(key, int)):
+            raise Missing(f'argument id: must be an issue\'s id, an integer from 1: {key!r}')
+        for r in list(issues) + golden_issues(golden):
+            if r['id'] == key:
+                return r
+        raise Missing(key)
     if tool in GET:
         key = args.get(GET[tool])
         try:
@@ -230,8 +278,8 @@ def read(golden, tool, args, token_file, status_file=None):
         return v
     stem = f'metrics.buckets-{args.get("by") or "cycle"}' if tool == 'metrics.buckets' else tool
     v = load(golden, stem)
-    if tool == 'loop.schema':
-        return {'user_version': v[0], 'supported': v[1], 'missing': v[2]}
+    if tool == 'loop.schema':           # 0.1's 2 is 10km 0.3's 3 (closed sessions), and 4 after it
+        return {'user_version': 3 if V03 else 4, 'supported': v[1], 'missing': v[2]}
     if tool == 'audits.list':
         return {'rows': v}
     if tool == 'repos.status':
@@ -241,6 +289,19 @@ def read(golden, tool, args, token_file, status_file=None):
             c['imported'] = imported(c)
     if tool == 'loop.live':
         v['sessions'] = [v3_session(r) for r in v['sessions']]
+        v['escalations'] = [numbered(r) for r in v['escalations']]
+        v['backlog'] = [numbered(r) for r in v['backlog']]
+        c = v['counts']
+        for i in issues:                 # the file's issues: escalations and counts, as 10km's live()
+            key = f"{i['type']}:{i['status']}"
+            c['issue_status'][key] = c['issue_status'].get(key, 0) + 1
+            c['issues'] += 1
+            if i['type'] == 'escalation' and i['status'] == 'open':
+                v['escalations'].append(dict({k: i.get(k) for k in ISSUE_SHORT},
+                                             description=(i.get('description') or '')[:600] or None))
+            if i['type'] == 'backlog' and i['status'] == 'open':
+                c['backlog_open'] += 1
+                v['backlog'].insert(0, {k: i.get(k) for k in ISSUE_SHORT})
     return v
 
 
@@ -268,6 +329,10 @@ class Sessions:
             json.dump(d, f, indent=1)
         os.replace(tmp, self.path)
 
+    def issues(self):
+        """The file's issues ([] without --sessions)."""
+        return list(self.load()['issues']) if self.path else []
+
     def entries(self):
         """The file's sessions ([] without --sessions)."""
         return list(self.load()['sessions'].values()) if self.path else []
@@ -280,11 +345,6 @@ class Sessions:
         ss = d['sessions']
         if tool == 'loop.live':
             return [dict(e['row'], closed=False) for e in ss.values() if not e.get('removed')]
-        if tool == 'issues.list' and args.get('q'):
-            q = args['q'].lower()
-            rows = [i for i in d['issues'] if i.get('status') == 'open' and args.get('status') in (None, 'open')
-                    and (q in (i.get('title') or '').lower() or q in (i.get('description') or '').lower())]
-            return {'total': len(rows), 'offset': 0, 'rows': rows}
         e = ss.get(args.get('name')) if tool in ('sessions.get', 'sessions.worktrees', 'sessions.log',
                                                  'sessions.terminal_read') else None
         if e is None:
@@ -448,13 +508,13 @@ def call(a, rid, name, arguments):
                      + list(a.sessions.load().get('history_usage') or []))
             v = search(rows, arguments, usage)
         elif name == 'loop.live':
-            v, extra = read(a.golden, name, arguments, a.token_file), v
+            v, extra = read(a.golden, name, arguments, a.token_file, issues=a.sessions.issues()), v
             golden = len(v['sessions'])
             v['sessions'] = v['sessions'] + (extra or [])
             # M43: every session, open and closed, as the fake's sessions.search counts them
             v['counts']['sessions'] = golden + len(a.sessions.entries()) + len(a.sessions.load().get('history') or [])
         elif v is None:
-            v = read(a.golden, name, arguments, a.token_file, a.status)
+            v = read(a.golden, name, arguments, a.token_file, a.status, a.sessions.issues())
         fake.result(rid, fake.tool_result(v))
     except Missing as e:
         fake.result(rid, {'content': [{'type': 'text', 'text': f'{name}: no such record: {e}'}],
@@ -480,9 +540,11 @@ def main():
     p.add_argument('--status')
     p.add_argument('--server-version')
     p.add_argument('--status-gate')
+    p.add_argument('--v03', action='store_true')
     a = p.parse_args()
-    global STATUS_GATE
+    global STATUS_GATE, V03
     STATUS_GATE = a.status_gate
+    V03 = a.v03
     if a.server_version:
         fake.SERVER_INFO = dict(fake.SERVER_INFO, version=a.server_version)
     a.sessions = Sessions(a.sessions)
