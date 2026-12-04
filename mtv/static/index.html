@@ -230,7 +230,7 @@ async function load(force){try{if(!LOOPS)await loops();if(!LOOP){$('#main').inne
 async function act(cmd,body,label){const r=await api('/api/action/'+cmd,body||{});if(r.error){toast(r.error+(r.argv?' — '+r.argv.join(' '):''));return r}toast((r.code===0?'✓ ':'✗ ')+(label||r.argv.join(' ')));setTimeout(()=>load(true),800);return r}
 const curC=()=>S.cycle||{};const openEsc=()=>S.escalations.filter(x=>x.assignee_role==='operator');const otherEsc=()=>S.escalations.filter(x=>x.assignee_role!=='operator');
 // The tab shows escalations waiting for you: a count in the title and a dot on the icon,
-// red for a blocking one, amber otherwise.
+// red for a blocking one, green for the done one, amber otherwise; a stopped loop with none: green if done, else red.
 let ICON=null,ICONSET='';
 // Chrome repaints a tab's icon when the <link> is replaced with a PNG, but not reliably for an
 // SVG, so the dotted icon is drawn on a canvas from the bundled SVG and set as a PNG data URL.
