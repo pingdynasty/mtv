@@ -164,9 +164,10 @@ as the prefix's last word. The settings page and mtv's startup lines show the pr
 
 ## Actions
 
-With `--allow-actions`, the page can answer or resolve escalations, add backlog items, stop, kill,
-start, resume, dispatch and mark a loop agent's session done. Each is a call of one of the loop server's write
-tools (`issues.answer`, `loop.kill`, `sessions.done`, ...), which runs the loop's own `msm` or
+With `--allow-actions`, the page can answer or resolve escalations, stop, kill, start, resume and
+dispatch the loop, and stop or cancel an operator session. It doesn't add backlog items or mark
+sessions done: the loop's agents do. Each is a call of one of the loop server's write
+tools (`issues.answer`, `loop.kill`, `sessions.cancel`, ...), which runs the loop's own `msm` or
 `10km` command, so the commands' own checks apply (for example, resume is refused while a blocking
 escalation is open). Answers and resolutions pass
 the `operator` name, and 10km appends `(by <operator> via mtv)`. A loop whose server lacks one of
@@ -279,7 +280,7 @@ in mtv's environment. Run mtv inside the same sandbox as the loop, not outside i
   anyone who can use the console with it on can have an agent change the loop's repos. The
   server refuses (403), not only the page, any request that starts a session or an agent, or
   types into one, unless both `allow_actions` and `allow_sessions` are on; with `allow_actions`
-  alone it can still stop, cancel and mark sessions done. The same token and same-origin checks
+  alone it can still stop and cancel sessions. The same token and same-origin checks
   apply as to other actions.
 - **Terminals.** A terminal is a shell-like channel into an agent with its permission checks off.
   Typing, resizing, *restart agent*, starting an interactive session and taking the writer lease

@@ -19,10 +19,13 @@ This release reads the MCP interface of 10km's next release (the one after 0.3: 
   type, with their type, and the other open issues counted by role and type (for format 1's
   escalations to other roles and open backlog items); its *list them* lists every open issue
   assigned to you. Format 1, from 10km 0.2 and 0.3, is still read.
-- An operator session's page no longer has *mark done*: your agent marks its session done
-  (`10km session done`) when its instructions say so. *Stop agent* and *cancel session* stay.
-- *Resolve* asks for confirmation, as the other actions that can't be undone do; a loop agent's
-  session page's *10km session done* confirmation says what it does and the command it runs.
+- No more marking sessions done from the console: an operator session's page no longer has
+  *mark done*, and a loop agent's session page no longer has *10km session done*. The agent
+  marks its own session done (`10km session done`). *Stop agent* and *cancel session* stay. The
+  `session-done` action is gone, and so is the `backlog` action, which the page never used: mtv
+  no longer calls `sessions.done` or `issues.create_backlog`, nor needs them for its actions.
+- *Resolve* asks for confirmation, as the other actions that can't be undone do.
+- The launch page's *cancel* button, which only goes back to the dashboard, is now *back*.
 - The sidebar collapses to a narrow strip (its « button) and expands again (»), kept per browser.
 - Settings: *Versions* shows mtv's version, and each loop's 10km is shown with that loop under
   *Loops*; the explanatory text is gone, leaving the labels and values.

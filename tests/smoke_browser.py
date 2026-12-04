@@ -224,7 +224,9 @@ def check_sessions(p, tmp, fails, ro_port):
            page.text_content('#opstate') and page.locator('#opbtn').count() == 0, main[:300])
         page.goto(f'http://127.0.0.1:{port}/#/launch')
         page.wait_for_selector('#lb', timeout=10000)
-        ok('ops launch page, empty: launch disabled', page.is_disabled('#lb'))
+        ok('ops launch page, empty: launch disabled, and back, not cancel', page.is_disabled('#lb')
+           and page.locator('main button', has_text='back').count() == 1
+           and page.locator('main button', has_text='cancel').count() == 0)
         page.fill('#u', 'alice')
         page.fill('#msg', 'Fix the plan, then mark the session done')
         cmd = page.text_content('#lcmd')
@@ -513,6 +515,10 @@ def main():
                 visit('basic', h)
             page.goto(f'http://127.0.0.1:{port}/?loop=basic#/session/cycle3-worker1-cccc')
             page.wait_for_selector('#alog .say', timeout=10000)
+            no_done = page.locator('main button:has-text("done")').count() == 0
+            print(f'  {"ok  " if no_done else "FAIL"} an agent\'s session page: no session done button')
+            if not no_done:
+                fails.append('agent session page: a session done button')
             ok_md = page.locator('#alog .say .md').count() > 0 and page.locator('#alog .tool .md').count() == 0
             print(f'  {"ok  " if ok_md else "FAIL"} agent.log: say and result as markdown, tools as text')
             empty = page.evaluate("""() => { const h = [...document.querySelectorAll('h2')].find(e => e.textContent.trim() === 'USAGE');

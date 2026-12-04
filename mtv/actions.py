@@ -1,6 +1,6 @@
 """Actions: the page's commands, each a call of one of the loop's MCP tools.
 
-Each action is a write tool of the loop's `10km mcp` (M58-M66), run under the
+Each action is a write tool of the loop's `10km mcp` (M58-M60, M62-M65), run under the
 server's identity (mtv starts it with LOOP_SESSION unset: the operator, M29), so
 msm's and 10km's own checks apply. `status` is the read tool status.report. mtv
 passes its `operator` setting to issues.answer and issues.resolve, and the issue's id as an
@@ -35,7 +35,6 @@ from .client import ToolError
 from .loops import LoopUnavailable
 
 _LOCK = threading.Lock()
-SEVERITIES = ('low', 'high', 'blocking')
 
 # 0.1 commands with no tool in this version: name -> why.
 NOT_AVAILABLE = {
@@ -48,7 +47,6 @@ NOT_AVAILABLE = {
 
 # Session commands that take a session name: name -> (tool, `10km session` verb).
 SESSION_COMMANDS = {
-    'session-done': ('sessions.done', 'done'),            # M66
     'session-stop': ('sessions.stop_agent', 'stop'),      # M83
     'session-cancel': ('sessions.cancel', 'cancel'),      # M83
 }
@@ -118,7 +116,7 @@ def build(cmd, p):
                       unavailable=NOT_AVAILABLE[cmd])
     if cmd == 'dispatch':
         return Action(cmd, 'loop.dispatch', {}, ['10km', 'dispatch'])
-    if cmd in SESSION_COMMANDS:                         # M66, M83
+    if cmd in SESSION_COMMANDS:                         # M83
         if not s('name'):
             return None
         tool, verb = SESSION_COMMANDS[cmd]
@@ -142,14 +140,6 @@ def build(cmd, p):
         return Action(cmd, 'issues.answer' if cmd == 'answer' else 'issues.resolve', args,
                       ['msm', 'issue', 'update', str(iid),
                        json.dumps({'status': status, 'resolution': s('resolution')})])
-    if cmd == 'backlog':                                # M61, M62
-        if not s('title').strip():
-            return None
-        severity = s('severity') if s('severity') in SEVERITIES else 'low'
-        args = {'title': s('title'), 'description': s('description'), 'severity': severity}
-        return Action(cmd, 'issues.create_backlog', args, ['msm', 'issue', 'create', json.dumps(
-            {'type': 'backlog', 'title': s('title'), 'description': s('description'),
-             'assignee_role': 'planner', 'severity': severity})])
     return None
 
 
