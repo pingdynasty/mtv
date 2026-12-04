@@ -552,7 +552,7 @@ class TestServer(Tmp):
         self.assertEqual(self.req('/static/../server.py')[0], 404)
         ls = self.json('/api/loops')['loops']
         self.assertEqual([l['id'] for l in ls], ['basic', 'mixed', 'gone'])
-        self.assertEqual(ls[0]['escalations'], 3)              # open, to the operator, any type (R411)
+        self.assertEqual(ls[0]['escalations'], 2)        # loop.live's open escalations to the operator
         self.assertEqual(ls[0]['schema'], {'version': 4, 'supported': True, 'missing': {}})   # M41 unwrapped
         self.assertEqual((ls[0]['current_cycle'], ls[0]['phase']), (3, 'execute'))
         self.assertIn('error', ls[2])
@@ -591,23 +591,6 @@ class TestServer(Tmp):
         live = self.json('/api/basic/live')
         self.assertEqual(live['loop'], self.golden('basic', 'loop.live')['loop'])
         self.assertEqual(live['repos'], self.golden('basic', 'loop.live')['repos'])
-
-    def test_live_escalations_are_the_open_issues_to_the_operator(self):
-        """10km R411: an escalation to the operator is any open issue assigned to the operator.
-        The live view has loop.live's escalations (type escalation, M43) and the operator's open
-        issues of other types, those with their description (issues.get), in loop.live's order."""
-        self.start()
-        before = len(self.calls())
-        live = self.json('/api/basic/live')
-        self.assertEqual([(e['id'], e['type'], e['assignee_role'], e['severity']) for e in live['escalations']],
-                         [(2, 'escalation', 'operator', 'blocking'), (op_sessions.ESC_ISSUE, 'escalation', 'operator', 'high'),
-                          (4, 'escalation', 'planner', 'high'), (op_sessions.QUESTION_ISSUE, 'question', 'operator', 'low')])
-        self.assertEqual(live['escalations'][-1]['description'], 'The code is MIT; the docs have none yet.')
-        calls = [(c['tool'], c['arguments']) for c in self.calls()[before:] if c['tool'].startswith('issues.')]
-        self.assertEqual(calls, [('issues.list', {'status': 'open', 'assignee_role': 'operator', 'offset': 0,
-                                                  'limit': 500}),
-                                 ('issues.get', {'id': op_sessions.QUESTION_ISSUE})])
-        self.assertEqual(self.json('/api/mixed/live')['escalations'], [])        # none: no issues.get
 
     def test_routes_call_tools_with_limits(self):
         """Each route's tool and the explicit limits of 0.1 (10km's tests/mcpcalls.py MTV_LIMITS)."""
@@ -848,7 +831,6 @@ class TestTenkm03(Tmp):
         self.assertEqual((ls[0]['escalations'], ls[0]['schema']['version']), (1, 3))
         live = self.json('/api/old/live')
         self.assertEqual([e['id'] for e in live['escalations']], ['e1-0000', 'e2-0000'])
-        self.assertEqual(self.calls('issues.get'), [])                         # nothing beyond loop.live's
         self.assertEqual(self.json('/api/old/issue?id=e1-0000')['title'], 'ESC1: Pick a license')
         self.assertEqual(self.calls('issues.get')[-1]['arguments'], {'id': 'e1-0000'})
         code, r = self.post('answer', {'id': 'e1-0000', 'resolution': 'MIT'}, loop='old')

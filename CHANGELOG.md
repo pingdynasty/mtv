@@ -7,22 +7,18 @@ This release reads the MCP interface of 10km's next release (the one after 0.3: 
 
 ### Changed
 
-- Issue ids are integers on a loop on 10km's next release: the page names issues `issue<id>`
-  (no longer the `ESCn` of a title, which titles don't carry any more), an issue's page is
-  `#/issue/<id>`, and answer and resolve pass the id as an integer. On a 10km 0.3.x loop, ids are
-  uuids and escalations are named `ESCn`, as before.
-- Your escalations, in the sidebar's *Needs you*, the tab's count and dot, the dashboard's boxes
-  and the list of loops, are every open issue assigned to the operator, whatever its type, as
-  10km now counts them. Issues of types other than `escalation` show their type as a label. The
-  live view adds those that `loop.live` doesn't list (it lists type `escalation` only) from
-  `issues.list` (up to 500), with their description from `issues.get` (for the first 50); if
-  `issues.list` fails, the live view still shows `loop.live`'s.
+- Issue ids are integers on a loop on 10km's next release: the page refers to an issue as
+  `issue<id>` (links, the sidebar, the status view) and heads its page, box and row with
+  `Issue <id>`, no longer with the `ESCn` of a title (titles 10km migrated keep theirs). An
+  issue's page is `#/issue/<id>`, and answer and resolve pass the id as an integer. On a 10km
+  0.3.x loop, ids are uuids and escalations are named `ESCn`, as before.
+- Issues of types other than `escalation` show their type as a label.
 - The issues page's type filter offers the loop's other types besides `all`, `escalation` and
   `backlog`.
-- The status view reads `10km status --json` format 2: your escalations of any type, with their
-  type, and the other open issues counted by role and type (for format 1's escalations to other
-  roles and open backlog items); its *list them* lists every open issue assigned to you. Format 1,
-  from 10km 0.2 and 0.3, is still read.
+- The status view reads `10km status --json` format 2: the open issues assigned to you, of any
+  type, with their type, and the other open issues counted by role and type (for format 1's
+  escalations to other roles and open backlog items); its *list them* lists every open issue
+  assigned to you. Format 1, from 10km 0.2 and 0.3, is still read.
 
 ## [0.3.0] - 2026-12-03
 

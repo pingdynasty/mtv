@@ -18,9 +18,7 @@
 Every /api/<loop>/... route is a call of the loop's MCP tools (mtv/loops.py), with
 the limits mtv 0.1's page relied on passed explicitly (pages of 50, every audit, a
 3000-span timeline, a 2 MB agent.log tail, all metrics), so routes return 0.1's
-shapes. The live view's `escalations` are loop.live's (type `escalation`, M43) plus the other
-open issues assigned to the operator, of any type (App.operator_issues). The live view is rebuilt
-when loop.changes says the loop changed (M37-M39);
+shapes. The live view is rebuilt when loop.changes says the loop changed (M37-M39);
 its ETag is a hash of the body. A loop whose server can't be used answers 503
 with the reason.
 
@@ -68,10 +66,6 @@ TERM_CHUNK = 256 * 1024    # ... in chunks of this size
 LEASE_TOKEN = re.compile(r'[A-Za-z0-9_-]{16,64}')   # a tab's proposed lease token
 STATUS_FORMATS = (1, 2)     # the `10km status --json` formats the page reads (10km's docs/usage.md):
                             # 1 from 10km 0.2 and 0.3, 2 (R394, other_issues) from the next
-OPERATOR_ISSUES = 500       # open issues assigned to the operator that the live view lists (M47's cap)
-DESCRIBED = 50              # ... of which, those not in loop.live's escalations, read with issues.get
-DESCRIPTION = 600           # loop.live's escalations carry the first 600 characters of the description
-SEVERITY_ORDER = {'blocking': 0, 'high': 1}   # loop.live's order of escalations: severity, created_at, id
 LEASE_TTL = 15.0           # seconds a terminal's writer lease lasts unless renewed
 XTERM = ('xterm.js', 'xterm.css')    # in static/vendor/, with XTERM-LICENSE and XTERM-NOTICE (README)
 FIT = 'addon-fit.js'                 # xterm.js's fit addon, in static/vendor/ with ADDON-FIT-LICENSE
@@ -231,7 +225,6 @@ class App:
         if c and not ch.get('changed') and c['actions'] == actions and c['tenkm'] == tenkm:
             return c['body'], c['etag']
         d = loop.call('loop.live')
-        d['escalations'] = self.operator_issues(loop, d.get('escalations') or [])
         d['actions'] = actions
         d['loops'] = [{'id': i, 'name': self.loops[i].name} for i in self.order]
         d['version'] = __version__                                 # mtv's
@@ -243,37 +236,6 @@ class App:
             self._live[loop.id] = {'token': ch.get('token'), 'actions': actions, 'tenkm': tenkm,
                                    'body': body, 'etag': etag}
         return body, etag
-
-    def operator_issues(self, loop, escalations):
-        """loop.live's escalations (its open issues of type `escalation`, M43), plus the other
-        open issues assigned to the operator, of any type: each an escalation to the operator
-        (10km R411), though loop.live lists type escalation only. Those come from issues.list
-        (M47, the first OPERATOR_ISSUES) with their description from issues.get, as loop.live's
-        carry theirs, for the first DESCRIBED; in loop.live's order (severity, created_at, id).
-        If issues.list fails, loop.live's alone."""
-        seen = {x.get('id') for x in escalations}
-        try:
-            r = loop.call('issues.list', {'status': 'open', 'assignee_role': 'operator', 'offset': 0,
-                                          'limit': OPERATOR_ISSUES})
-        except ToolError:
-            return escalations
-        extra = [i for i in r.get('rows') or [] if i.get('id') not in seen and i.get('status') == 'open'
-                 and i.get('assignee_role') == 'operator']
-        if not extra:
-            return escalations
-        for n, i in enumerate(extra):
-            if n < DESCRIBED:
-                try:
-                    i['description'] = (loop.call('issues.get', {'id': i['id']}).get('description')
-                                        or '')[:DESCRIPTION] or None
-                except ToolError:
-                    i['description'] = None
-            else:
-                i['description'] = None
-        out = escalations + extra
-        out.sort(key=lambda x: (SEVERITY_ORDER.get(x.get('severity'), 2), x.get('created_at') or '',
-                                str(x.get('id')).zfill(20)))
-        return out
 
     def forget(self, loop):
         with self._lock:
@@ -288,8 +250,8 @@ class App:
                 live = l.call('loop.live')
                 lp = live.get('loop') or {}
                 e.update({k: lp.get(k) for k in ('current_cycle', 'phase', 'stopped', 'reason')})
-                e['escalations'] = l.call('issues.list', {'status': 'open', 'assignee_role': 'operator',
-                                                          'offset': 0, 'limit': 1}).get('total') or 0
+                e['escalations'] = sum(1 for x in live.get('escalations') or []
+                                       if x.get('assignee_role') == 'operator' and x.get('status') == 'open')
                 v, ok, missing = l.call('loop.schema')
                 e['schema'] = {'version': v, 'supported': ok, 'missing': missing}
                 e['tenkm'] = l.version()

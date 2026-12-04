@@ -122,11 +122,11 @@ def check_sessions(p, tmp, fails, ro_port):
         ok('dashboard: an escalation title opens it', page.locator('.escb .t a[href*="#/issue/"]').count() > 0)
         ok('dashboard: other escalations as a table', page.locator('#oesc tr.r').count() > 0)
         side = page.inner_text('.escside')
-        ok('needs you: every open issue to the operator, any type, as issue<id>, its type shown',
-           page.locator('.escside .esci').count() == 3 and 'issue2' in side
-           and f'issue{op_sessions.QUESTION_ISSUE}' in side and 'question' in side, side)
-        ok('dashboard: an issue of another type to the operator has its box, with its type and answer box',
-           page.locator(f'.escb:has(textarea#ans-{op_sessions.QUESTION_ISSUE}) .tag', has_text='question').count() == 1)
+        ok('needs you: the open escalations to the operator, referred to as issue<id>',
+           page.locator('.escside .esci').count() == 2 and 'issue2' in side
+           and f'issue{op_sessions.ESC_ISSUE}' in side and 'question' not in side, side)
+        ok('dashboard: an escalation box is headed Issue <id>',
+           page.locator('.escb:has(textarea#ans-2) .m b').first.inner_text() == 'Issue 2')
         n = page.evaluate("openEsc().length")
         page.wait_for_function("document.getElementById('favicon').href.startsWith('data:image/png')", timeout=5000)
         ok('tab: escalations to you in the title and as a dot on the icon',
@@ -151,13 +151,14 @@ def check_sessions(p, tmp, fails, ro_port):
            types)
         page.click('#itypes button[data-v="question"]')
         page.wait_for_function("() => document.querySelectorAll('main tr.r').length === 1", timeout=10000)
-        ok('issues: filtered by another type', 'Which licence' in page.inner_text('main table'))
+        ok('issues: filtered by another type, rows headed Issue <id>', 'Which licence' in page.inner_text('main table')
+           and f'Issue {op_sessions.QUESTION_ISSUE}' in page.inner_text('main tr.r'))
         page.click('main tr.r')
         page.wait_for_selector(f'textarea#ans-{op_sessions.QUESTION_ISSUE}', timeout=10000)
         crumb = page.inner_text('.crumb')
-        ok('issue page: #/issue/<id>, named issue<id>, with its type',
+        ok('issue page: #/issue/<id>, headed Issue <id>, with its type',
            page.evaluate('location.hash') == f'#/issue/{op_sessions.QUESTION_ISSUE}'
-           and f'QUESTION issue{op_sessions.QUESTION_ISSUE}' in crumb, crumb)
+           and f'QUESTION Issue {op_sessions.QUESTION_ISSUE}' in crumb, crumb)
         page.fill(f'textarea#ans-{op_sessions.QUESTION_ISSUE}', 'CC BY 4.0')
         page.click('main button:has-text("answer")')
         page.wait_for_function("() => document.querySelector('#toast').textContent.includes('answered')", timeout=10000)
