@@ -160,8 +160,9 @@ def check_sessions(p, tmp, fails, ro_port):
            types)
         page.click('#itypes button[data-v="question"]')
         page.wait_for_function("() => document.querySelectorAll('main tr.r').length === 1", timeout=10000)
-        ok('issues: filtered by another type, rows headed Issue <id>', 'Which licence' in page.inner_text('main table')
-           and f'Issue {op_sessions.QUESTION_ISSUE}' in page.inner_text('main tr.r'))
+        ok('issues: filtered by another type, rows led by the bare id', 'Which licence' in page.inner_text('main table')
+           and page.inner_text('main tr.r td:first-child').strip() == str(op_sessions.QUESTION_ISSUE),
+           page.inner_text('main tr.r td:first-child'))
         page.click('main tr.r')
         page.wait_for_selector(f'textarea#ans-{op_sessions.QUESTION_ISSUE}', timeout=10000)
         crumb = page.inner_text('.crumb')
