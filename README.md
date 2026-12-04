@@ -116,8 +116,9 @@ says to restart mtv to reconnect. The sidebar shows mtv's version and the loop's
 settings page shows mtv's under *Versions*, and each loop's 10km with that loop under *Loops*.
 
 Issues: from the 10km release after 0.3, an issue's id is a number and its type any label.
-mtv refers to an issue as `issue<id>` (`issue12`, in the sidebar, the status view and a session's
-open issues; its page is `#/issue/12`) and heads its page, box and row with `Issue 12`. It shows a type other
+mtv refers to an issue as `issue<id>` (`issue12`, in the status view and a session's open
+issues; its page is `#/issue/12`) and heads its page, box and row, and its line in the sidebar's
+*Needs you*, with `Issue 12`. It shows a type other
 than `escalation` as a label, and the issues page filters by `all`, `escalation`, `backlog` and
 each other type the loop has. Your escalations, in the sidebar's *Needs you*, the tab, the
 dashboard's boxes and the list of loops, are `loop.live`'s open escalations assigned to the

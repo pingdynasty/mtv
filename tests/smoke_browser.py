@@ -122,9 +122,9 @@ def check_sessions(p, tmp, fails, ro_port):
         ok('dashboard: an escalation title opens it', page.locator('.escb .t a[href*="#/issue/"]').count() > 0)
         ok('dashboard: other escalations as a table', page.locator('#oesc tr.r').count() > 0)
         side = page.inner_text('.escside')
-        ok('needs you: the open escalations to the operator, referred to as issue<id>',
-           page.locator('.escside .esci').count() == 2 and 'issue2' in side
-           and f'issue{op_sessions.ESC_ISSUE}' in side and f'issue{op_sessions.QUESTION_ISSUE}' not in side, side)
+        ok('needs you: the open escalations to the operator, headed Issue <id>',
+           page.locator('.escside .esci').count() == 2 and 'Issue 2' in side and 'issue2' not in side
+           and f'Issue {op_sessions.ESC_ISSUE}' in side and f'Issue {op_sessions.QUESTION_ISSUE}' not in side, side)
         ok('dashboard: an escalation box is headed Issue <id>',
            page.locator('.escb:has(textarea#ans-2) .m b').first.inner_text() == 'Issue 2')
         asked = page.evaluate("""async () => { const c = window.confirm, f = window.fetch, seen = [], posts = [];
