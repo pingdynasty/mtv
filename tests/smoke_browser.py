@@ -504,6 +504,16 @@ def check_stopped(page, port, fails):
                dots['green'] != '' and dots['both'] == '#e5484d' and dots['done'] == dots['green']
                and dots['doneHigh'] == dots['green'] and dots['v03'] == dots['green'] and dots['high'] == '#f2a93b'
                and dots['title'].startswith('(1) '), dots)
+            idle = page.evaluate("""() => { const all = S.escalations, L0 = S.loop;
+                const dot = (stopped, reason) => { S.escalations = []; S.loop = Object.assign({}, L0, {stopped, reason});
+                    flag(); return ICONSET };
+                const green = getComputedStyle(document.body).getPropertyValue('--page-green').trim();
+                const r = {done: dot(true, 'done'), blocked: dot(true, 'blocked'), none: dot(true, null),
+                           running: dot(false, null), green};
+                S.escalations = all; S.loop = L0; flag(); return r }""")
+            ok('tab: with no escalation, a loop stopped done has a green dot, otherwise stopped red, running none',
+               idle['done'] == idle['green'] != '' and idle['blocked'] == '#e5484d' and idle['none'] == '#e5484d'
+               and idle['running'] == '', idle)
             page.wait_for_function("""() => new Promise(ok => { const i = new Image(); i.onload = () => {
                 const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
                 g.drawImage(i, 0, 0); const d = g.getImageData(50, 14, 1, 1).data; ok(d[0] === 229 && d[1] === 72) };

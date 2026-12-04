@@ -239,9 +239,11 @@ function setIcon(href,type){const old=$('#favicon'),l=document.createElement('li
 // ICONSET: the dot's colour on the tab's icon now, '' for none. The plain icon is drawn as a
 // PNG too once a dot has been shown, so Chrome repaints both ways.
 function plainTab(name){document.title='mtv'+(name?' · '+name:'');paint('')}
-/* The dot: red for a blocking escalation, else green (the theme's --page-green) for the done one, else amber. */
-function flag(){const e=openEsc(),n=e.length;document.title=(n?`(${n}) `:'')+'mtv · '+S.name;
- paint(n?(e.some(x=>x.severity==='blocking'&&!isDoneEsc(x))?'#e5484d':e.some(isDoneEsc)?(getComputedStyle(document.body).getPropertyValue('--page-green').trim()||'#1a7f37'):'#f2a93b'):'')}
+/* The dot: red for a blocking escalation, else green (the theme's --page-green) for the done one, else amber.
+   With none waiting, a stopped loop still has a dot: green when stopped done, red otherwise. */
+function flag(){const e=openEsc(),n=e.length,L=S.loop||{};document.title=(n?`(${n}) `:'')+'mtv · '+S.name;
+ const red='#e5484d',green=getComputedStyle(document.body).getPropertyValue('--page-green').trim()||'#1a7f37';
+ paint(n?(e.some(x=>x.severity==='blocking'&&!isDoneEsc(x))?red:e.some(isDoneEsc)?green:'#f2a93b'):L.stopped?(L.reason==='done'?green:red):'')}
 async function paint(want){if(want===ICONSET)return;ICONSET=want;
  try{if(ICON===null)ICON=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src='/static/favicon.svg'})}
  catch(_){if(ICONSET===want)ICONSET=null;return}  // unknown: paint again next time
