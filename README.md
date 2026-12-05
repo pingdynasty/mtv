@@ -132,8 +132,8 @@ none (the dashboard's LOOP box, the status view's state, the sidebar's cycle); a
 the theme's accent colour. The done escalation, the blocking one to you whose title starts with
 `done`, is green on the dashboard, in *Needs you* and as the tab icon's dot (unless another
 blocking one is open: red wins over green, green over amber); other blocking escalations stay red.
-With no escalation waiting, the tab icon's dot is green for a loop stopped `done` and red for one
-stopped otherwise. Each theme has its own green, used only for this done state.
+The tab icon's dot shows a stopped loop's state first, green for `done` and red otherwise, before
+any escalation. Each theme has its own green, used only for this done state.
 
 If the server exits, mtv restarts it after 1, 2, 4 ... up to 60 seconds; meanwhile the page shows
 the loop as unavailable, with the reason. A loop whose `10km mcp` exits before answering (a 10km

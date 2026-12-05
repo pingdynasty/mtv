@@ -493,15 +493,16 @@ def check_stopped(page, port, fails):
                and 'isdone' in tag.split()
                and 'isdone' in dot.split() and 'blocking' in red.split(), (box, side, dot, red))
         if lid == 'sdone':
-            dots = page.evaluate("""() => { const all = S.escalations, done = all.find(x => x.id === 50),
+            dots = page.evaluate("""() => { const all = S.escalations, L0 = S.loop, done = all.find(x => x.id === 50),
                     blk = all.find(x => x.id === 2), high = Object.assign({}, blk, {id: 7, severity: 'high'}),
                     v03 = Object.assign({}, done, {id: 'd9-0000', title: 'done: ESC9: the goals are met'});
+                S.loop = Object.assign({}, L0, {stopped: false, reason: null});   // a running loop
                 const dot = es => { S.escalations = es; flag(); return ICONSET };
                 const green = getComputedStyle(document.body).getPropertyValue('--page-green').trim();
                 const r = {both: dot([blk, done]), done: dot([done]), doneHigh: dot([done, high]), v03: dot([v03]),
                            high: dot([high]), green, title: document.title};
-                S.escalations = all; flag(); return r }""")
-            ok('tab: the dot is green for the done escalation; red wins over green, green over amber',
+                S.escalations = all; S.loop = L0; flag(); return r }""")
+            ok('tab: on a running loop the dot is green for the done escalation; red wins over green, green over amber',
                dots['green'] != '' and dots['both'] == '#e5484d' and dots['done'] == dots['green']
                and dots['doneHigh'] == dots['green'] and dots['v03'] == dots['green'] and dots['high'] == '#f2a93b'
                and dots['title'].startswith('(1) '), dots)
@@ -515,10 +516,19 @@ def check_stopped(page, port, fails):
             ok('tab: with no escalation, a loop stopped done has a green dot, otherwise stopped red, running none',
                idle['done'] == idle['green'] != '' and idle['blocked'] == '#e5484d' and idle['none'] == '#e5484d'
                and idle['running'] == '', idle)
+            first = page.evaluate("""() => { const all = S.escalations, L0 = S.loop, done = all.find(x => x.id === 50),
+                    blk = all.find(x => x.id === 2);
+                const dot = (reason, es) => { S.escalations = es; S.loop = Object.assign({}, L0, {stopped: true, reason});
+                    flag(); return ICONSET };
+                const r = {doneBlk: dot('done', [blk]), blockedDone: dot('blocked', [done]),
+                           green: getComputedStyle(document.body).getPropertyValue('--page-green').trim()};
+                S.escalations = all; S.loop = L0; flag(); return r }""")
+            ok("tab: a stopped loop's colour comes before the escalations'",
+               first['doneBlk'] == first['green'] and first['blockedDone'] == '#e5484d', first)
             page.wait_for_function("""() => new Promise(ok => { const i = new Image(); i.onload = () => {
                 const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
-                g.drawImage(i, 0, 0); const d = g.getImageData(50, 14, 1, 1).data; ok(d[0] === 229 && d[1] === 72) };
-                i.src = document.getElementById('favicon').href })""", timeout=5000)   # back to red: both are open
+                g.drawImage(i, 0, 0); const d = g.getImageData(50, 14, 1, 1).data; ok(!(d[0] === 229 && d[1] === 72)) };
+                i.src = document.getElementById('favicon').href })""", timeout=5000)   # back to green: stopped done
         if lid != 'basic':
             page.goto(f'http://127.0.0.1:{port}/?loop={lid}#/status')
             page.wait_for_selector('#ststate', timeout=10000)

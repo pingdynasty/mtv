@@ -230,7 +230,7 @@ async function load(force){try{if(!LOOPS)await loops();if(!LOOP){$('#main').inne
 async function act(cmd,body,label){const r=await api('/api/action/'+cmd,body||{});if(r.error){toast(r.error+(r.argv?' — '+r.argv.join(' '):''));return r}toast((r.code===0?'✓ ':'✗ ')+(label||r.argv.join(' ')));setTimeout(()=>load(true),800);return r}
 const curC=()=>S.cycle||{};const openEsc=()=>S.escalations.filter(x=>x.assignee_role==='operator');const otherEsc=()=>S.escalations.filter(x=>x.assignee_role!=='operator');
 // The tab shows escalations waiting for you: a count in the title and a dot on the icon,
-// red for a blocking one, green for the done one, amber otherwise; a stopped loop with none: green if done, else red.
+// a stopped loop's colour first (green if done, else red), else red for a blocking one, green for the done one, amber.
 let ICON=null,ICONSET='';
 // Chrome repaints a tab's icon when the <link> is replaced with a PNG, but not reliably for an
 // SVG, so the dotted icon is drawn on a canvas from the bundled SVG and set as a PNG data URL.
@@ -239,11 +239,11 @@ function setIcon(href,type){const old=$('#favicon'),l=document.createElement('li
 // ICONSET: the dot's colour on the tab's icon now, '' for none. The plain icon is drawn as a
 // PNG too once a dot has been shown, so Chrome repaints both ways.
 function plainTab(name){document.title='mtv'+(name?' · '+name:'');paint('')}
-/* The dot: red for a blocking escalation, else green (the theme's --page-green) for the done one, else amber.
-   With none waiting, a stopped loop still has a dot: green when stopped done, red otherwise. */
+/* The dot: a stopped loop's first, green (the theme's --page-green) when stopped done, red otherwise; on a
+   running loop, red for a blocking escalation, else green for the done one, else amber, else none. */
 function flag(){const e=openEsc(),n=e.length,L=S.loop||{};document.title=(n?`(${n}) `:'')+'mtv · '+S.name;
  const red='#e5484d',green=getComputedStyle(document.body).getPropertyValue('--page-green').trim()||'#1a7f37';
- paint(n?(e.some(x=>x.severity==='blocking'&&!isDoneEsc(x))?red:e.some(isDoneEsc)?green:'#f2a93b'):L.stopped?(L.reason==='done'?green:red):'')}
+ paint(L.stopped?(L.reason==='done'?green:red):n?(e.some(x=>x.severity==='blocking'&&!isDoneEsc(x))?red:e.some(isDoneEsc)?green:'#f2a93b'):'')}
 async function paint(want){if(want===ICONSET)return;ICONSET=want;
  try{if(ICON===null)ICON=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src='/static/favicon.svg'})}
  catch(_){if(ICONSET===want)ICONSET=null;return}  // unknown: paint again next time
