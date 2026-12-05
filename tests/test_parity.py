@@ -91,6 +91,14 @@ class TestToMtv01(unittest.TestCase):
         self.assertEqual(parity.to_mtv01('loop.schema', {'user_version': 4, 'supported': True, 'missing': {}}),
                          [2, True, {}])
 
+    def test_m41_loop_live_without_empty_cycles(self):
+        """M41: loop.live's loop has no empty_cycles; 0.1's 0 is given back, and one present fails."""
+        live = {'loop': {'id': 1, 'cycle': 3}, 'sessions': [], 'counts': {}, 'escalations': [], 'backlog': []}
+        self.assertEqual(parity.to_mtv01('loop.live', live)['loop'], {'id': 1, 'cycle': 3, 'empty_cycles': 0})
+        self.assertIsNone(parity.to_mtv01('loop.live', dict(live, loop=None))['loop'])
+        with self.assertRaises(AssertionError):
+            parity.to_mtv01('loop.live', dict(live, loop={'id': 1, 'empty_cycles': 0}))
+
     def test_m41_wrong_shape(self):
         with self.assertRaises(AssertionError):
             parity.to_mtv01('audits.list', [{'id': 1}])

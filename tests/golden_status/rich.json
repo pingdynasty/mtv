@@ -10,8 +10,7 @@
   "stopped": false,
   "reason": null,
   "phase": "execute",
-  "cycle": 3,
-  "empty_cycles": 0
+  "cycle": 3
  },
  "dispatcher": {
   "last_pass": {

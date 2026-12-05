@@ -401,6 +401,9 @@ def check_status(page, port, fails):
         v1 = page.evaluate('g => statusPage(g)', json.load(f))
     ok('status.get format 1 (10km 0.3.x): its counts and ESCn names', 'escalations to other roles' in v1
        and 'open backlog items' in v1 and '>ESC1</b>' in v1, v1[:200])
+    st = page.inner_text('#stloop')
+    ok('status view: no empty cycles (10km dropped them), not even from format 1\'s',
+       'empty' not in st and 'empty cycles' not in v1, st)
     page.click('#stesc [data-more=esc] a')
     page.wait_for_function("() => location.hash === '#/issues'", timeout=10000)
     ok('status.get format 2: "list them" lists every open issue to the operator',
@@ -603,15 +606,17 @@ def main():
                 bad = page.evaluate("""() => {
                     const m = document.querySelector('main');
                     const empty = [...m.querySelectorAll('[id^=ch]')].filter(d => !d.querySelector('canvas') && !(d.id === 'chRole' && d.textContent.includes('No usage recorded yet'))).map(d => d.id);
-                    return {loading: m.innerText.includes('Loading…'), empty, h1: (m.querySelector('h1') || {}).textContent};
+                    return {loading: m.innerText.includes('Loading…'), empty, h1: (m.querySelector('h1') || {}).textContent,
+                            cycles: m.innerText.includes('empty cycles')};   // gone from 10km; a 0.3.x loop still sends them
                 }""")
                 where = f'{loop} {h}'
                 if errors:
                     fails.append(f'{where}: {errors[:]}')
                     errors.clear()
-                if bad['loading'] or bad['empty']:
+                if bad['loading'] or bad['empty'] or bad['cycles']:
                     fails.append(f'{where}: {bad}')
-                print(f'  ok  {where:40} {bad["h1"]!r:.60}' if not (bad['loading'] or bad['empty']) else f'  FAIL {where}')
+                print(f'  ok  {where:40} {bad["h1"]!r:.60}' if not (bad['loading'] or bad['empty'] or bad['cycles'])
+                      else f'  FAIL {where}')
 
             page.goto(f'http://127.0.0.1:{port}/')
             for h in VIEWS:

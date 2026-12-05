@@ -584,7 +584,8 @@ class TestServer(Tmp):
         live = self.json('/api/basic/live')
         self.assertEqual([c['tool'] for c in self.calls()[before:] if c['tool'].startswith('issues.')], [])
         self.assertEqual([e['id'] for e in live['escalations']], [2, 4, op_sessions.ESC_ISSUE])   # loop.live's
-        self.assertEqual(live['loop'], self.golden('basic', 'loop.live')['loop'])
+        loop = {k: v for k, v in self.golden('basic', 'loop.live')['loop'].items() if k != 'empty_cycles'}
+        self.assertEqual(live['loop'], loop)     # M41: after 10km 0.3 the loop has no empty_cycles
         self.assertEqual(live['repos'], self.golden('basic', 'loop.live')['repos'])
 
     def test_routes_call_tools_with_limits(self):
