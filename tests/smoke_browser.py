@@ -112,7 +112,7 @@ def check_sessions(p, tmp, fails, ro_port):
         page.wait_for_selector('#opstate', timeout=10000)
         ok('dashboard sessions: an operator session\'s row opens its page with its buttons',
            page.evaluate('location.hash') == f'#/session/{op_sessions.FAIL}'
-           and page.locator('#opbtn button').count() == 3)
+           and page.locator('#opbtn button').all_text_contents() == ['stop agent', 'cancel session'])
         page.goto(f'http://127.0.0.1:{port}/#/')
         page.wait_for_selector('#sess tr.op [data-state]', timeout=10000)
         heads = page.locator('main h2').all_text_contents()
@@ -122,11 +122,20 @@ def check_sessions(p, tmp, fails, ro_port):
         ok('dashboard: an escalation title opens it', page.locator('.escb .t a[href*="#/issue/"]').count() > 0)
         ok('dashboard: other escalations as a table', page.locator('#oesc tr.r').count() > 0)
         side = page.inner_text('.escside')
-        ok('needs you: the open escalations to the operator, referred to as issue<id>',
-           page.locator('.escside .esci').count() == 2 and 'issue2' in side
-           and f'issue{op_sessions.ESC_ISSUE}' in side and f'issue{op_sessions.QUESTION_ISSUE}' not in side, side)
+        ok('needs you: the open escalations to the operator, headed Issue <id>',
+           page.locator('.escside .esci').count() == 2 and 'Issue 2' in side and 'issue2' not in side
+           and f'Issue {op_sessions.ESC_ISSUE}' in side and f'Issue {op_sessions.QUESTION_ISSUE}' not in side, side)
         ok('dashboard: an escalation box is headed Issue <id>',
            page.locator('.escb:has(textarea#ans-2) .m b').first.inner_text() == 'Issue 2')
+        asked = page.evaluate("""async () => { const c = window.confirm, f = window.fetch, seen = [], posts = [];
+            window.confirm = m => { seen.push(m); return false };
+            window.fetch = (u, o) => { if (o && o.method === 'POST') posts.push(u); return f(u, o) };
+            document.getElementById('ans-2').value = 'Closed';
+            try { await answerI('2', 1) } finally { window.confirm = c; window.fetch = f;
+                document.getElementById('ans-2').value = '' }
+            return {seen, posts} }""")
+        ok('resolve asks first, and declining posts nothing',
+           len(asked['seen']) == 1 and asked['seen'][0].startswith('Resolve issue2?') and asked['posts'] == [], asked)
         n = page.evaluate("openEsc().length")
         page.wait_for_function("document.getElementById('favicon').href.startsWith('data:image/png')", timeout=5000)
         ok('tab: escalations to you in the title and as a dot on the icon',
@@ -151,8 +160,9 @@ def check_sessions(p, tmp, fails, ro_port):
            types)
         page.click('#itypes button[data-v="question"]')
         page.wait_for_function("() => document.querySelectorAll('main tr.r').length === 1", timeout=10000)
-        ok('issues: filtered by another type, rows headed Issue <id>', 'Which licence' in page.inner_text('main table')
-           and f'Issue {op_sessions.QUESTION_ISSUE}' in page.inner_text('main tr.r'))
+        ok('issues: filtered by another type, rows led by the bare id', 'Which licence' in page.inner_text('main table')
+           and page.inner_text('main tr.r td:first-child').strip() == str(op_sessions.QUESTION_ISSUE),
+           page.inner_text('main tr.r td:first-child'))
         page.click('main tr.r')
         page.wait_for_selector(f'textarea#ans-{op_sessions.QUESTION_ISSUE}', timeout=10000)
         crumb = page.inner_text('.crumb')
@@ -184,9 +194,10 @@ def check_sessions(p, tmp, fails, ro_port):
             page.wait_for_selector('#opstate', timeout=10000)
             got = page.get_attribute('#opstate', 'data-state')
             buttons = page.locator('#opbtn button').count()
-            # closed ones are history (no actions); a done one waits for the Curator (cancel only)
+            # closed ones are history (no actions); a done one waits for the Curator (cancel only); no
+            # mark done: the agent marks its session done
             want = (0 if state in ('merged', 'removed', 'closed', 'cancelled') else 2 if name == op_sessions.TERMR
-                    else 1 if state == 'done' else 3)   # done: cancel, and stop while its agent runs
+                    else 1 if state == 'done' else 2)   # done: cancel, and stop while its agent runs
             ok(f'ops session {state:10} {name}', got == state and buttons == want,
                f'state {got}, {buttons} buttons')
         kept = {}
@@ -214,7 +225,9 @@ def check_sessions(p, tmp, fails, ro_port):
            page.text_content('#opstate') and page.locator('#opbtn').count() == 0, main[:300])
         page.goto(f'http://127.0.0.1:{port}/#/launch')
         page.wait_for_selector('#lb', timeout=10000)
-        ok('ops launch page, empty: launch disabled', page.is_disabled('#lb'))
+        ok('ops launch page, empty: launch disabled, and back, not cancel', page.is_disabled('#lb')
+           and page.locator('main button', has_text='back').count() == 1
+           and page.locator('main button', has_text='cancel').count() == 0)
         page.fill('#u', 'alice')
         page.fill('#msg', 'Fix the plan, then mark the session done')
         cmd = page.text_content('#lcmd')
@@ -388,6 +401,9 @@ def check_status(page, port, fails):
         v1 = page.evaluate('g => statusPage(g)', json.load(f))
     ok('status.get format 1 (10km 0.3.x): its counts and ESCn names', 'escalations to other roles' in v1
        and 'open backlog items' in v1 and '>ESC1</b>' in v1, v1[:200])
+    st = page.inner_text('#stloop')
+    ok('status view: no empty cycles (10km dropped them), not even format 1\'s',
+       'empty cycles' not in st and 'empty cycles' not in v1, st)
     page.click('#stesc [data-more=esc] a')
     page.wait_for_function("() => location.hash === '#/issues'", timeout=10000)
     ok('status.get format 2: "list them" lists every open issue to the operator',
@@ -411,8 +427,151 @@ def check_status(page, port, fails):
     page.wait_for_selector('#about', timeout=10000)
     page.wait_for_function("() => document.querySelector('main').innerText.includes('10km 0.2.0 (a1b2c3d)')",
                            timeout=10000)
-    ok('settings: every loop with its 10km version',
-       '10km v0.1.0-4-g1a2b3c4' in page.inner_text('main') and '10km version unknown' not in page.inner_text('#about'))
+    rows = page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.sloop')].map(
+        r => [r.dataset.id, (r.querySelector('.tkv') || {}).textContent || null]))""")
+    ok('settings: each loop with its 10km version, under Loops',
+       rows.get('mixed') == '10km v0.1.0-4-g1a2b3c4' and rows.get('basic') == '10km 0.2.0 (a1b2c3d)', rows)
+    about = page.inner_text('#about')
+    ok('settings: Versions shows only mtv\'s', about.startswith('mtv') and '10km' not in about, about)
+    prose = page.evaluate("() => [...document.querySelectorAll('main .setrow:not(.sloop) small, main div.dim, main p')]"
+                          ".map(e => e.textContent)")
+    ok('settings: labels and values, no explanations', prose == [], prose)
+
+
+DONE_ESC = {'id': 50, 'type': 'escalation', 'title': 'done: the goals are met', 'assigner_session': 'c-cur',
+            'assigner_role': 'curator', 'assignee_role': 'operator', 'severity': 'blocking', 'status': 'open',
+            'created_at': '2026-11-20T12:00:00Z', 'answered_at': None, 'resolved_at': None,
+            'description': 'The loop is done.'}
+
+
+def stopped_loops(tmp):
+    """'sdone': 'basic' stopped because it is done, with the Curator's done escalation, a blocking one;
+    'sblk': 'basic' stopped with reason blocked; 'snone' stopped with no reason. Each with status.get's loop stopped likewise."""
+    out = []
+    for lid, reason in (('sdone', 'done'), ('sblk', 'blocked'), ('snone', '')):
+        with open(os.path.join(HERE, 'golden_status', 'rich.json'), encoding='utf-8') as f:
+            st = json.load(f)
+        st['loop'].update(stopped=True, reason=reason)
+        sp, ip = os.path.join(tmp, lid + '-status.json'), os.path.join(tmp, lid + '-issues.json')
+        with open(sp, 'w', encoding='utf-8') as f:
+            json.dump(st, f)
+        with open(ip, 'w', encoding='utf-8') as f:
+            json.dump({'sessions': {}, 'issues': [DONE_ESC] if reason == 'done' else []}, f)
+        out.append(Loop(lid, lid, '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--read-only', '--stopped', reason,
+                                                  '--status', sp, '--sessions', ip,
+                                                  '--golden', os.path.join(GOLDEN, 'basic')]))
+    return out
+
+
+def check_stopped(page, port, fails):
+    """A stopped loop is green (--page-green) when its reason is done, red otherwise; running stays lime. The done
+    escalation (blocking, to the operator, titled done…) is green; other blocking ones stay red."""
+    def ok(where, cond, detail=''):
+        print(f'  {"ok  " if cond else "FAIL"} {where}')
+        if not cond:
+            fails.append(f'{where}: {detail}')
+
+    cls = lambda sel: page.get_attribute(sel, 'class') or ''
+    cyc = '#tree .it:has-text("loop stopped") .led, #tree .it:has-text("cycle 3") .led'
+    for lid, want, led in (('sdone', 'green', 'isdone'), ('sblk', 'red', 'blocking'), ('snone', 'red', 'blocking'),
+                           ('basic', 'lime', 'active')):
+        page.goto(f'http://127.0.0.1:{port}/?loop={lid}#/')
+        page.wait_for_selector('#loopst', timeout=10000)
+        big, dot = cls('#loopst'), page.locator(cyc).first.get_attribute('class') or ''
+        ok(f'{lid}: the LOOP box and the sidebar\'s cycle are {want}',
+           want in big.split() and 'amber' not in big and led in dot.split(), (big, dot))
+        if lid == 'sdone':
+            green = page.evaluate("() => [getComputedStyle(document.querySelector('#loopst')).color, "
+                                  "getComputedStyle(document.querySelector('.escb:has(textarea#ans-50)')).borderTopColor, "
+                                  "getComputedStyle(document.body).getPropertyValue('--page-green').trim()]")
+            ok('done is the theme\'s green, --page-green', green[2] != '' and green[0] == green[1], green)
+        if lid == 'sdone':
+            box = cls('.escb:has(textarea#ans-50)')
+            side = page.locator('.escside .esci:has-text("Issue 50")').first.get_attribute('class') or ''
+            dot = page.locator('.escside .esci:has-text("Issue 50") .led').get_attribute('class') or ''
+            red = cls('.escb:has(textarea#ans-2)')
+            tag = cls('.escb:has(textarea#ans-50) .m .tag')
+            ok('the done escalation is green in its box and in Needs you; other blocking ones stay red',
+               'isdone' in box.split() and 'blocking' not in box.split() and 'isdone' in side.split()
+               and 'isdone' in tag.split()
+               and 'isdone' in dot.split() and 'blocking' in red.split(), (box, side, dot, red))
+        if lid == 'sdone':
+            dots = page.evaluate("""() => { const all = S.escalations, L0 = S.loop, done = all.find(x => x.id === 50),
+                    blk = all.find(x => x.id === 2), high = Object.assign({}, blk, {id: 7, severity: 'high'}),
+                    v03 = Object.assign({}, done, {id: 'd9-0000', title: 'done: ESC9: the goals are met'});
+                S.loop = Object.assign({}, L0, {stopped: false, reason: null});   // a running loop
+                const dot = es => { S.escalations = es; flag(); return ICONSET };
+                const green = getComputedStyle(document.body).getPropertyValue('--page-green').trim();
+                const r = {both: dot([blk, done]), done: dot([done]), doneHigh: dot([done, high]), v03: dot([v03]),
+                           high: dot([high]), green, title: document.title};
+                S.escalations = all; S.loop = L0; flag(); return r }""")
+            ok('tab: on a running loop the dot is green for the done escalation; red wins over green, green over amber',
+               dots['green'] != '' and dots['both'] == '#e5484d' and dots['done'] == dots['green']
+               and dots['doneHigh'] == dots['green'] and dots['v03'] == dots['green'] and dots['high'] == '#f2a93b'
+               and dots['title'].startswith('(1) '), dots)
+            idle = page.evaluate("""() => { const all = S.escalations, L0 = S.loop;
+                const dot = (stopped, reason) => { S.escalations = []; S.loop = Object.assign({}, L0, {stopped, reason});
+                    flag(); return ICONSET };
+                const green = getComputedStyle(document.body).getPropertyValue('--page-green').trim();
+                const r = {done: dot(true, 'done'), blocked: dot(true, 'blocked'), none: dot(true, null),
+                           running: dot(false, null), green};
+                S.escalations = all; S.loop = L0; flag(); return r }""")
+            ok('tab: with no escalation, a loop stopped done has a green dot, otherwise stopped red, running none',
+               idle['done'] == idle['green'] != '' and idle['blocked'] == '#e5484d' and idle['none'] == '#e5484d'
+               and idle['running'] == '', idle)
+            first = page.evaluate("""() => { const all = S.escalations, L0 = S.loop, done = all.find(x => x.id === 50),
+                    blk = all.find(x => x.id === 2);
+                const dot = (reason, es) => { S.escalations = es; S.loop = Object.assign({}, L0, {stopped: true, reason});
+                    flag(); return ICONSET };
+                const r = {doneBlk: dot('done', [blk]), blockedDone: dot('blocked', [done]),
+                           green: getComputedStyle(document.body).getPropertyValue('--page-green').trim()};
+                S.escalations = all; S.loop = L0; flag(); return r }""")
+            ok("tab: a stopped loop's colour comes before the escalations'",
+               first['doneBlk'] == first['green'] and first['blockedDone'] == '#e5484d', first)
+            page.wait_for_function("""() => new Promise(ok => { const i = new Image(); i.onload = () => {
+                const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+                g.drawImage(i, 0, 0); const d = g.getImageData(50, 14, 1, 1).data; ok(!(d[0] === 229 && d[1] === 72)) };
+                i.src = document.getElementById('favicon').href })""", timeout=5000)   # back to green: stopped done
+        if lid != 'basic':
+            page.goto(f'http://127.0.0.1:{port}/?loop={lid}#/status')
+            page.wait_for_selector('#ststate', timeout=10000)
+            ok(f'{lid}: the status view\'s state is {want}', want in cls('#ststate').split(), cls('#ststate'))
+
+
+def check_sidebar(page, port, fails):
+    """The sidebar collapses to a strip and expands again, kept per browser (localStorage), and the
+    page stays usable at a narrow width."""
+    def ok(where, cond, detail=''):
+        print(f'  {"ok  " if cond else "FAIL"} {where}')
+        if not cond:
+            fails.append(f'{where}: {detail}')
+
+    page.goto(f'http://127.0.0.1:{port}/?loop=basic#/')
+    page.wait_for_selector('#tree .it', timeout=10000)
+    ok('sidebar: expanded by default', page.get_attribute('#sidetog', 'aria-expanded') == 'true'
+       and page.is_visible('#tree'))
+    page.click('#sidetog')
+    page.wait_for_function("() => document.querySelector('.app').classList.contains('coll')", timeout=10000)
+    w = page.evaluate("document.querySelector('.side').getBoundingClientRect().width")
+    ok('sidebar: collapses to a strip with only its toggle', w < 60 and not page.is_visible('#tree')
+       and not page.is_visible('.launch') and page.is_visible('#sidetog')
+       and page.evaluate("localStorage.getItem('mtv-side')") == 'collapsed', w)
+    page.reload()
+    page.wait_for_selector('main h1', timeout=10000)
+    ok('sidebar: collapsed after a reload', page.evaluate("document.querySelector('.app').classList.contains('coll')")
+       and page.get_attribute('#sidetog', 'aria-expanded') == 'false')
+    page.set_viewport_size({'width': 480, 'height': 900})
+    fit = page.evaluate("() => ({over: document.documentElement.scrollWidth - innerWidth, "
+                        "main: document.querySelector('main').getBoundingClientRect().width})")
+    ok('sidebar: collapsed at a narrow width, the page fits', fit['over'] <= 0 and fit['main'] > 400, fit)
+    page.click('#sidetog')
+    page.wait_for_function("() => !document.querySelector('.app').classList.contains('coll')", timeout=10000)
+    got = page.evaluate("() => ({tree: !!document.querySelector('#tree').offsetParent, side: localStorage.getItem('mtv-side'), "
+                        "main: document.querySelector('main').getBoundingClientRect().top, "
+                        "bottom: document.querySelector('.side').getBoundingClientRect().bottom})")
+    ok('sidebar: expands again, at a narrow width above the page', got['tree'] and got['side'] == 'open'
+       and got['main'] >= got['bottom'] - 1, got)
+    page.set_viewport_size({'width': 1280, 'height': 720})
 
 
 def main():
@@ -422,10 +581,11 @@ def main():
         # and an escalation whose (string) id has quotes and markup: the page must pass it intact
         v03_issues = os.path.join(tmp, 'v03.json')
         with open(v03_issues, 'w', encoding='utf-8') as f:
-            json.dump({'sessions': {}, 'issues': [dict(QUOTED, description='Quoted.')]}, f)
+            json.dump({'sessions': {}, 'issues': [dict(QUOTED, description='Quoted.'),
+                                                  dict(DONE_ESC, id='d9-0000', title='done: ESC9: the goals are met')]}, f)
         v03 = Loop('v03', 'v03', '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--read-only', '--v03',
                                                  '--golden', os.path.join(GOLDEN, 'basic'), '--sessions', v03_issues])
-        loops = [fake_loop('basic'), fake_loop('mixed'), fake_loop('fresh'), v03]
+        loops = [fake_loop('basic'), fake_loop('mixed'), fake_loop('fresh'), v03] + stopped_loops(tmp)
         app = App({'allow_actions': False, 'state_dir': os.path.join(tmp, 'state')}, loops)
         httpd = serve(app, '127.0.0.1', 0)
         port = httpd.server_address[1]
@@ -446,21 +606,27 @@ def main():
                 bad = page.evaluate("""() => {
                     const m = document.querySelector('main');
                     const empty = [...m.querySelectorAll('[id^=ch]')].filter(d => !d.querySelector('canvas') && !(d.id === 'chRole' && d.textContent.includes('No usage recorded yet'))).map(d => d.id);
-                    return {loading: m.innerText.includes('Loading…'), empty, h1: (m.querySelector('h1') || {}).textContent};
+                    return {loading: m.innerText.includes('Loading…'), empty, h1: (m.querySelector('h1') || {}).textContent,
+                            cycles: m.innerText.includes('empty cycles')};   // gone from 10km; a 0.3.x loop still sends them
                 }""")
                 where = f'{loop} {h}'
                 if errors:
                     fails.append(f'{where}: {errors[:]}')
                     errors.clear()
-                if bad['loading'] or bad['empty']:
+                if bad['loading'] or bad['empty'] or bad['cycles']:
                     fails.append(f'{where}: {bad}')
-                print(f'  ok  {where:40} {bad["h1"]!r:.60}' if not (bad['loading'] or bad['empty']) else f'  FAIL {where}')
+                print(f'  ok  {where:40} {bad["h1"]!r:.60}' if not (bad['loading'] or bad['empty'] or bad['cycles'])
+                      else f'  FAIL {where}')
 
             page.goto(f'http://127.0.0.1:{port}/')
             for h in VIEWS:
                 visit('basic', h)
             page.goto(f'http://127.0.0.1:{port}/?loop=basic#/session/cycle3-worker1-cccc')
             page.wait_for_selector('#alog .say', timeout=10000)
+            no_done = page.locator('main button:has-text("done")').count() == 0
+            print(f'  {"ok  " if no_done else "FAIL"} an agent\'s session page: no session done button')
+            if not no_done:
+                fails.append('agent session page: a session done button')
             ok_md = page.locator('#alog .say .md').count() > 0 and page.locator('#alog .tool .md').count() == 0
             print(f'  {"ok  " if ok_md else "FAIL"} agent.log: say and result as markdown, tools as text')
             empty = page.evaluate("""() => { const h = [...document.querySelectorAll('h2')].find(e => e.textContent.trim() === 'USAGE');
@@ -487,6 +653,8 @@ def main():
                     fails.append(f'metrics {by}: {errors[:]}')
                     errors.clear()
             check_status(page, port, fails)
+            check_sidebar(page, port, fails)
+            check_stopped(page, port, fails)
             for h in ('#/', '#/issues', '#/issue/e1-0000'):
                 visit('v03', h)
             page.goto(f'http://127.0.0.1:{port}/?loop=v03#/issue/e1-0000')
@@ -494,6 +662,10 @@ def main():
             crumb, side = page.inner_text('main .crumb'), page.inner_text('.escside')
             ok_03 = 'ESCALATION ESC1' in crumb and 'ESC1' in side and page.locator('.escside .esci.on').count() == 1
             print(f'  {"ok  " if ok_03 else "FAIL"} 10km 0.3.x: uuid issue ids, named ESCn')
+            done03 = page.locator('.escside .esci:has-text("the goals are met") .led').get_attribute('class') or ''
+            print(f'  {"ok  " if "isdone" in done03.split() else "FAIL"} 10km 0.3.x: a "done: ESCn:" escalation is green')
+            if 'isdone' not in done03.split():
+                fails.append(f'10km 0.3.x done escalation: {done03!r}')
             if not ok_03:
                 fails.append(f'10km 0.3.x issues: {crumb!r} {side!r}')
             page.evaluate("window.go0 = go; window.go = (v, a) => { window.WENT = [v, a] }")

@@ -36,10 +36,11 @@ READ_TOOLS = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles
               'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.log',
               'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
               'status.report')
-# The write tools mtv's actions call (M58-M66, M83); absent with --read-only (M31).
-WRITE_TOOLS = ('issues.answer', 'issues.resolve', 'issues.create_backlog', 'loop.stop', 'loop.kill',
-               'loop.resume', 'loop.start', 'loop.dispatch', 'sessions.done', 'sessions.stop_agent',
-               'sessions.cancel')
+# The write tools mtv's actions call (M58-M60, M62-M65, M83); absent with --read-only (M31).
+# mtv doesn't call issues.create_backlog or sessions.done: a loop's agents add backlog items and
+# mark their sessions done.
+WRITE_TOOLS = ('issues.answer', 'issues.resolve', 'loop.stop', 'loop.kill', 'loop.resume', 'loop.start',
+               'loop.dispatch', 'sessions.stop_agent', 'sessions.cancel')
 # The write tools that start sessions or agents (M89), used only with allow_sessions (spec §4):
 # a server without them still serves every other action.
 SESSION_TOOLS = ('sessions.start_one_shot',)

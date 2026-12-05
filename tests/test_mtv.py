@@ -160,7 +160,7 @@ class TestConfig(Tmp):
 
 
 class TestActions(unittest.TestCase):
-    """Actions become write-tool calls (M58-M66), with 0.1's checks and argv."""
+    """Actions become write-tool calls (M58-M60, M62-M65, M83), with 0.1's checks and argv."""
 
     def test_allow_list(self):
         a = build('resume', {})
@@ -176,9 +176,8 @@ class TestActions(unittest.TestCase):
         self.assertIsNone(build('rm -rf', {}))
         self.assertIsNone(build('answer', {'id': 'e1'}))                    # needs a resolution (M62)
         self.assertIsNone(build('answer', {'id': 'e1', 'resolution': '  '}))
-        self.assertIsNone(build('backlog', {'title': ' '}))
-        self.assertIsNone(build('session-done', {}))
-        self.assertEqual(build('session-done', {'name': 'n'}).arguments, {'name': 'n'})
+        self.assertIsNone(build('backlog', {'title': 't'}))                  # removed: agents add backlog items
+        self.assertIsNone(build('session-done', {'name': 'n'}))              # removed: agents mark sessions done
 
     def test_answer_passes_operator(self):
         a = build('answer', {'id': 'e1', 'resolution': 'Yes', 'operator': 'alice'})   # M60: 10km appends
@@ -199,12 +198,6 @@ class TestActions(unittest.TestCase):
         self.assertEqual((a.arguments['id'], a.argv[3]), (12, '12'))
         self.assertIsNone(build('resolve', {'id': 0, 'resolution': 'Yes'}))
         self.assertIsNone(build('resolve', {'id': True, 'resolution': 'Yes'}))
-
-    def test_backlog(self):
-        b = build('backlog', {'title': 't', 'severity': 'weird'})
-        self.assertEqual(b.tool, 'issues.create_backlog')
-        self.assertEqual(b.arguments, {'title': 't', 'description': '', 'severity': 'low'})
-        self.assertEqual(json.loads(b.argv[3])['assignee_role'], 'planner')
 
     def test_not_available(self):
         for cmd, p in (('doctor', {}), ('stop', {})):
@@ -227,8 +220,7 @@ class TestActions(unittest.TestCase):
                   {'user': 'alice', 'noagent': True}):
             self.assertIsNone(build('session-start', p), p)                   # no session without an agent
         for cmd, tool, verb in (('session-stop', 'sessions.stop_agent', 'stop'),
-                                ('session-cancel', 'sessions.cancel', 'cancel'),
-                                ('session-done', 'sessions.done', 'done')):
+                                ('session-cancel', 'sessions.cancel', 'cancel')):
             a = build(cmd, {'name': 'operator-alice-x'})
             self.assertEqual((a.tool, a.arguments, a.argv, a.writes, a.drives),
                              (tool, {'name': 'operator-alice-x'}, ['10km', 'session', verb, 'operator-alice-x'],
@@ -592,7 +584,8 @@ class TestServer(Tmp):
         live = self.json('/api/basic/live')
         self.assertEqual([c['tool'] for c in self.calls()[before:] if c['tool'].startswith('issues.')], [])
         self.assertEqual([e['id'] for e in live['escalations']], [2, 4, op_sessions.ESC_ISSUE])   # loop.live's
-        self.assertEqual(live['loop'], self.golden('basic', 'loop.live')['loop'])
+        loop = {k: v for k, v in self.golden('basic', 'loop.live')['loop'].items() if k != 'empty_cycles'}
+        self.assertEqual(live['loop'], loop)     # M41: after 10km 0.3 the loop has no empty_cycles
         self.assertEqual(live['repos'], self.golden('basic', 'loop.live')['repos'])
 
     def test_routes_call_tools_with_limits(self):
@@ -712,6 +705,11 @@ class TestServer(Tmp):
         self.assertIn('loop.kill', st['reason'])
         self.assertEqual(self.post('resume', {})[0], 403)
 
+    def test_tools_mtv_no_longer_calls(self):
+        """A server without sessions.done or issues.create_backlog keeps its actions: mtv calls neither."""
+        self.start(allow=True, extra=('--drop', 'sessions.done', '--drop', 'issues.create_backlog'))
+        self.assertTrue(self.json('/api/basic/live')['actions']['enabled'])
+
     def test_actions_off_and_allow_list(self):
         self.start()
         post = lambda name, body, h=None: self.req(f'/api/basic/action/{name}', json.dumps(body).encode(),
@@ -744,11 +742,10 @@ class TestServer(Tmp):
         for cmd, tool in (('resume', 'loop.resume'), ('start', 'loop.start'), ('dispatch', 'loop.dispatch')):
             self.assertEqual(self.post(cmd, {})[0], 200)
             self.assertEqual(len(self.calls(tool)), 1, tool)
-        self.post('session-done', {'name': 'cycle3-worker1-cccc'})
-        self.assertEqual(self.calls('sessions.done')[-1]['arguments'], {'name': 'cycle3-worker1-cccc'})
-        self.post('backlog', {'title': 'T', 'description': 'D', 'severity': 'high'})
-        self.assertEqual(self.calls('issues.create_backlog')[-1]['arguments'],
-                         {'title': 'T', 'description': 'D', 'severity': 'high'})
+        for cmd, p in (('session-done', {'name': 'cycle3-worker1-cccc'}),   # removed: unknown actions
+                       ('backlog', {'title': 'T', 'description': 'D', 'severity': 'high'})):
+            self.assertEqual(self.post(cmd, p)[0], 400, cmd)
+        self.assertEqual(self.calls('sessions.done') + self.calls('issues.create_backlog'), [])
         code, r = self.post('answer', {'id': 2, 'resolution': 'FAIL'})   # the command fails (M34)
         self.assertEqual(code, 200)
         self.assertEqual((r['code'], r['err']), (1, 'msm: refused'))
@@ -758,7 +755,7 @@ class TestServer(Tmp):
         self.assertEqual(self.post('status', {})[1]['code'], 0)
         with open(os.path.join(self.state, 'actions.jsonl')) as f:
             log = [json.loads(l) for l in f]
-        self.assertEqual(len(log), 10)                                       # every write-tool call, not status
+        self.assertEqual(len(log), 8)                                        # every write-tool call, not status
         first = log[0]
         self.assertEqual(sorted(first), ['argv', 'at', 'code', 'err', 'loop', 'operator', 'root', 'secs'])
         self.assertEqual((first['loop'], first['operator'], first['code'], first['err']),
@@ -1034,7 +1031,7 @@ class TestStatusAndVersions(Tmp):
 
 
 class TestOperatorSessions(TestServer):
-    """spec §4 (console): allow_sessions, the session actions (M83, M89, M66), the session
+    """spec §4 (console): allow_sessions, the session actions (M83, M89), the session
     page's state and worktrees (M84, M85) and the dashboard's operator-session rows."""
 
     def test_state_and_user(self):
@@ -1180,14 +1177,12 @@ class TestOperatorSessions(TestServer):
         self.assertEqual(code, 403)
         self.assertIn('--allow-sessions', r['error'])
         self.assertEqual(self.calls('sessions.start_one_shot'), [])
-        for cmd, tool in (('session-stop', 'sessions.stop_agent'), ('session-cancel', 'sessions.cancel'),
-                          ('session-done', 'sessions.done')):              # work with allow_actions alone
-            code, r = self.post(cmd, {'name': op_sessions.RUN if cmd != 'session-done' else op_sessions.EXIT})
+        for cmd, tool in (('session-stop', 'sessions.stop_agent'), ('session-cancel', 'sessions.cancel')):
+            code, r = self.post(cmd, {'name': op_sessions.RUN})          # work with allow_actions alone
             self.assertEqual((code, r['code']), (200, 0), cmd)
             self.assertEqual(len(self.calls(tool)), 1, tool)
         self.assertEqual(self.calls('sessions.stop_agent')[0]['arguments'], {'name': op_sessions.RUN})
         self.assertEqual(self.calls('sessions.cancel')[0]['arguments'], {'name': op_sessions.RUN})
-        self.assertEqual(self.json('/api/basic/opsession?name=' + op_sessions.EXIT)['state'], 'done')
 
     def test_launch_without_actions(self):
         self.start(sessions=True)                                # allow_sessions needs allow_actions
@@ -1195,7 +1190,7 @@ class TestOperatorSessions(TestServer):
         self.assertEqual((st['enabled'], st['sessions']['enabled']), (False, False))
         self.assertIn('--allow-actions', st['sessions']['reason'])
         self.assertEqual(self.post('session-start', {'user': 'alice', 'message': 'm'})[0], 403)
-        for cmd in ('session-stop', 'session-cancel', 'session-done'):
+        for cmd in ('session-stop', 'session-cancel'):
             self.assertEqual(self.post(cmd, {'name': op_sessions.RUN})[0], 403, cmd)
         self.assertEqual([c for c in self.calls() if c['tool'] in ('sessions.start_one_shot', 'sessions.stop_agent',
                                                                    'sessions.cancel', 'sessions.done')], [])

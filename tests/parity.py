@@ -147,6 +147,8 @@ def to_mtv01(tool, out):
     tests/test_loopdata.py to_mtv01() does, plus M85:
 
     - M41's wrappers, for tools whose 0.1 value isn't an object, are unwrapped;
+    - M41's loop.live `loop` without `empty_cycles` (10km no longer keeps it) is checked for its
+      absence (AssertionError if present) and given 0.1's back as 0;
     - M73's `imported` on cycles.list rows and cycles.get is checked against 0.1's page rule
       (AssertionError if wrong or missing) and removed;
     - M85's `kind` and `commits` on sessions.get (operator sessions) are removed when present;
@@ -162,8 +164,11 @@ def to_mtv01(tool, out):
         if tool == 'cycles.get':
             return _drop_imported(tool, out)
         if tool == 'loop.live' and 'sessions' in out:
+            if out.get('loop') and 'empty_cycles' in out['loop']:
+                raise AssertionError('loop.live: loop has empty_cycles (M41)')
+            loop = {**out['loop'], 'empty_cycles': 0} if out.get('loop') else out.get('loop')
             counts = {k: v for k, v in (out.get('counts') or {}).items() if k != 'sessions'}  # M43's new count
-            return dict(out, counts=counts, sessions=[_session_to_mtv01(r) for r in out['sessions']],
+            return dict(out, loop=loop, counts=counts, sessions=[_session_to_mtv01(r) for r in out['sessions']],
                         escalations=[_issue_to_mtv01(r) for r in out['escalations']],
                         backlog=[_issue_to_mtv01(r) for r in out['backlog']])
         if tool == 'issues.list':

@@ -29,7 +29,7 @@ both their exec and root match.
 "read_only" starts every loop's server with --read-only (no write tools), as does leaving
 "allow_actions" off.
 "allow_sessions" (needs "allow_actions") lets the console start operator sessions and
-their agents (spec §4); without it, actions can still stop, cancel and mark them done.
+their agents (spec §4); without it, actions can still stop and cancel them.
 """
 import json
 import os

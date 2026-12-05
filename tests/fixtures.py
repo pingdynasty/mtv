@@ -137,7 +137,7 @@ MTV01_ISSUE_IDS = {1: 'b2-0000', 2: 'e1-0000', 3: 'b1-0000', 4: 'e2-0000'}
 def to_v4(con):
     """The loop database as 10km creates it after 0.3 (schema 4, as 10km's tests/mtvfixtures.py):
     issues numbered 1, 2, ... by created_at (ties by rowid) where they had text ids, and the
-    loop's last_issue."""
+    loop's last_issue, without empty_cycles."""
     con.executescript("""
 CREATE TABLE issues_v4 (id INTEGER PRIMARY KEY, type TEXT NOT NULL, title TEXT NOT NULL, description TEXT,
   assigner_session TEXT, assigner_role TEXT NOT NULL, assignee_role TEXT, severity TEXT NOT NULL DEFAULT 'low',
@@ -150,9 +150,9 @@ INSERT INTO issues_v4 SELECT (SELECT count(*) FROM issues o WHERE o.created_at <
 DROP TABLE issues;
 ALTER TABLE issues_v4 RENAME TO issues;
 CREATE TABLE loop_v4 (id INTEGER PRIMARY KEY CHECK (id = 1), current_cycle INTEGER NOT NULL,
-  last_audit INTEGER NOT NULL, last_issue INTEGER NOT NULL DEFAULT 0, empty_cycles INTEGER NOT NULL,
+  last_audit INTEGER NOT NULL, last_issue INTEGER NOT NULL DEFAULT 0,
   phase TEXT NOT NULL, stopped INTEGER NOT NULL, reason TEXT, updated_at TEXT NOT NULL);
-INSERT INTO loop_v4 SELECT id, current_cycle, last_audit, (SELECT count(*) FROM issues), empty_cycles, phase,
+INSERT INTO loop_v4 SELECT id, current_cycle, last_audit, (SELECT count(*) FROM issues), phase,
   stopped, reason, updated_at FROM loop;
 DROP TABLE loop;
 ALTER TABLE loop_v4 RENAME TO loop;

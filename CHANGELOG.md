@@ -8,10 +8,12 @@ This release reads the MCP interface of 10km's next release (the one after 0.3: 
 ### Changed
 
 - Issue ids are integers on a loop on 10km's next release: the page refers to an issue as
-  `issue<id>` (the sidebar, the status view, a session's open issues) and heads its page, box and row with
-  `Issue <id>`, no longer with the `ESCn` of a title (titles 10km migrated keep theirs). An
+  `issue<id>` (the status view, a session's open issues) and heads its page, box and row, and its
+  line in the sidebar's *Needs you*, with `Issue <id>` (the issues page's id column shows the bare id), no longer with the `ESCn` of a title (titles 10km migrated keep theirs). An
   issue's page is `#/issue/<id>`, and answer and resolve pass the id as an integer. On a 10km
   0.3.x loop, ids are uuids and escalations are named `ESCn`, as before.
+- The dashboard's LOOP box and the status view no longer show empty cycles, which 10km's next
+  release no longer counts (a 0.3.x loop's are ignored).
 - Issues of types other than `escalation` show their type as a label.
 - The issues page's type filter offers the loop's other types besides `all`, `escalation` and
   `backlog`.
@@ -19,6 +21,23 @@ This release reads the MCP interface of 10km's next release (the one after 0.3: 
   type, with their type, and the other open issues counted by role and type (for format 1's
   escalations to other roles and open backlog items); its *list them* lists every open issue
   assigned to you. Format 1, from 10km 0.2 and 0.3, is still read.
+- No more marking sessions done from the console: an operator session's page no longer has
+  *mark done*, and a loop agent's session page no longer has *10km session done*. The agent
+  marks its own session done (`10km session done`). *Stop agent* and *cancel session* stay. The
+  `session-done` action is gone, and so is the `backlog` action, which the page never used: mtv
+  no longer calls `sessions.done` or `issues.create_backlog`, nor needs them for its actions.
+- *Resolve* asks for confirmation, as the other actions that can't be undone do.
+- The launch page's *cancel* button, which only goes back to the dashboard, is now *back*.
+- A stopped loop is coloured by its reason: green when it is `done`, red otherwise, no longer
+  amber; on the dashboard, the status view and the sidebar's cycle. The done escalation
+  (blocking, to you, its title starting with `done`) is green on the dashboard and in *Needs
+  you*, not red, and so is the tab icon's dot when it is the only blocking one (red still wins
+  over green, green over amber). A stopped loop's state comes first: the dot is green for a loop
+  stopped `done` and red for one stopped otherwise, whatever escalations are open. Each theme has a green of its own, used only for the
+  done state.
+- The sidebar collapses to a narrow strip (its « button) and expands again (»), kept per browser.
+- Settings: *Versions* shows mtv's version, and each loop's 10km is shown with that loop under
+  *Loops*; the explanatory text is gone, leaving the labels and values.
 
 ## [0.3.0] - 2026-12-03
 
