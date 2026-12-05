@@ -13,8 +13,8 @@ named by the id (`cycles.get-2.json`), an unknown or null record being isError
 Issues are the next 10km's (after 0.3; M41, R409): ids are integers, the golden files' 0.1 ids
 numbered as tests/fixtures.py's to_v4 numbers them (MTV01_ISSUE_IDS), loop.schema's version is 4,
 issues.get takes an integer (a string is isError), and loop.live's `loop` has no
-`empty_cycles` (10km dropped it after 0.3). With --v03 it is a 10km 0.3.x loop
-instead: the golden files' string ids, version 3, and `empty_cycles` kept. The loop's issues are the golden ones
+`empty_cycles` (10km dropped it after 0.3). With --v03 it is a 10km 0.3.x loop instead: the
+golden files' string ids, version 3, and `empty_cycles` kept. The loop's issues are the golden ones
 plus the --sessions file's "issues" (ids as the loop's: integers but with --v03): issues.list
 filters them as 10km does (type, matched exactly, status, severity, assignee_role,
 assigner_role, `all` for any; q in title, description or resolution), newest first, one page;

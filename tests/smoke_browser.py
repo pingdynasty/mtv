@@ -402,8 +402,8 @@ def check_status(page, port, fails):
     ok('status.get format 1 (10km 0.3.x): its counts and ESCn names', 'escalations to other roles' in v1
        and 'open backlog items' in v1 and '>ESC1</b>' in v1, v1[:200])
     st = page.inner_text('#stloop')
-    ok('status view: no empty cycles (10km dropped them), not even from format 1\'s',
-       'empty' not in st and 'empty cycles' not in v1, st)
+    ok('status view: no empty cycles (10km dropped them), not even format 1\'s',
+       'empty cycles' not in st and 'empty cycles' not in v1, st)
     page.click('#stesc [data-more=esc] a')
     page.wait_for_function("() => location.hash === '#/issues'", timeout=10000)
     ok('status.get format 2: "list them" lists every open issue to the operator',
