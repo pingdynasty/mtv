@@ -112,12 +112,13 @@ has no release number of its own there). mtv shows the serverInfo version at onc
 commit once status.get has answered (one background call per server start, tried again 300 s
 after a failure, or the status view);
 if the two versions differ, the loop's 10km was upgraded after its server started, and the page
-says to restart mtv to reconnect. The sidebar shows mtv's version and the loop's 10km; the settings page shows both, and
-each loop's 10km in the list of loops.
+says to restart mtv to reconnect. The sidebar shows mtv's version and the loop's 10km; the
+settings page shows mtv's under *Versions*, and each loop's 10km with that loop under *Loops*.
 
 Issues: from the 10km release after 0.3, an issue's id is a number and its type any label.
-mtv refers to an issue as `issue<id>` (`issue12`, in the sidebar, the status view and a session's
-open issues; its page is `#/issue/12`) and heads its page, box and row with `Issue 12`. It shows a type other
+mtv refers to an issue as `issue<id>` (`issue12`, in the status view and a session's open
+issues; its page is `#/issue/12`) and heads its page, box and row, and its line in the sidebar's
+*Needs you*, with `Issue 12`. It shows a type other
 than `escalation` as a label, and the issues page filters by `all`, `escalation`, `backlog` and
 each other type the loop has. Your escalations, in the sidebar's *Needs you*, the tab, the
 dashboard's boxes and the list of loops, are `loop.live`'s open escalations assigned to the
@@ -125,6 +126,14 @@ operator (only escalations go to the operator, by the loop's convention). The st
 `10km status --json` format 2, which lists every open issue assigned to the operator and counts
 the other open issues by role and type. On a 10km 0.3.x loop or older, issue ids are uuids, an
 escalation is named by the `ESCn` in its title, and the status view reads format 1, as before.
+
+A stopped loop is shown in green when its reason is `done`, and in red for any other reason or
+none (the dashboard's LOOP box, the status view's state, the sidebar's cycle); a running one in
+the theme's accent colour. The done escalation, the blocking one to you whose title starts with
+`done`, is green on the dashboard, in *Needs you* and as the tab icon's dot (unless another
+blocking one is open: red wins over green, green over amber); other blocking escalations stay red.
+The tab icon's dot shows a stopped loop's state first, green for `done` and red otherwise, before
+any escalation. Each theme has its own green, used only for this done state.
 
 If the server exits, mtv restarts it after 1, 2, 4 ... up to 60 seconds; meanwhile the page shows
 the loop as unavailable, with the reason. A loop whose `10km mcp` exits before answering (a 10km
@@ -164,9 +173,10 @@ as the prefix's last word. The settings page and mtv's startup lines show the pr
 
 ## Actions
 
-With `--allow-actions`, the page can answer or resolve escalations, add backlog items, stop, kill,
-start, resume, dispatch and mark a session done. Each is a call of one of the loop server's write
-tools (`issues.answer`, `loop.kill`, `sessions.done`, ...), which runs the loop's own `msm` or
+With `--allow-actions`, the page can answer or resolve escalations, stop, kill, start, resume and
+dispatch the loop, and stop or cancel an operator session. It doesn't add backlog items or mark
+sessions done: the loop's agents do. Each is a call of one of the loop server's write
+tools (`issues.answer`, `loop.kill`, `sessions.cancel`, ...), which runs the loop's own `msm` or
 `10km` command, so the commands' own checks apply (for example, resume is refused while a blocking
 escalation is open). Answers and resolutions pass
 the `operator` name, and 10km appends `(by <operator> via mtv)`. A loop whose server lacks one of
@@ -185,6 +195,9 @@ are left out, and so are table columns no session on the page has. Start-time co
 the time, or how long ago: click a column's header to switch (kept per browser). Sessions and
 cycles show how long they took (a cycle from planned to curated), or "so far" while open.
 
+The sidebar's « button collapses it to a narrow strip, and » expands it again (kept per
+browser, like the theme).
+
 ### Operator sessions
 
 An operator session is a session with a worktree of every repo on its own branch and your agent
@@ -201,13 +214,13 @@ An operator session is a session with a worktree of every repo on its own branch
   with its last commit, and no buttons), from the session's own record; the open issues naming
   it, of any type, each linking to its page (they don't change its state); and per repo its branch,
   commits ahead and behind, uncommitted files and diffstat (`sessions.worktrees`); agent.log,
-  refreshed while the agent runs. With actions on: *stop agent* (`10km session stop`),
-  *mark done* (`10km session done`) and *cancel session* (`10km session cancel`: the work
-  isn't merged, uncommitted changes are lost, the branches keep the commits). Their
-  confirmations list the uncommitted files that would be lost. These three need
-  `allow_actions` only. A done session, waiting for the Curator, offers only *cancel session*,
-  and, for an interactive one, *stop agent* until its agent's exit is recorded (an agent marks its
-  session done, then reports).
+  refreshed while the agent runs. With actions on: *stop agent* (`10km session stop`) and
+  *cancel session* (`10km session cancel`: the work isn't merged, uncommitted changes are
+  lost, the branches keep the commits; its confirmation lists the uncommitted files that would
+  be lost). These two need `allow_actions` only. There is no *mark done*: your agent marks its
+  session done (`10km session done`) when its instructions say so. A done session, waiting for
+  the Curator, offers only *cancel session*, and, for an interactive one, *stop agent* until its
+  agent's exit is recorded (an agent marks its session done, then reports).
 - **Dashboard**: operator sessions are in the sessions table with the others: role `operator`
   with the user and kind as tags, and as status the state the session page shows, with commits
   ahead and uncommitted files. A row opens the session's page. Closed operator sessions are on
@@ -227,7 +240,7 @@ An operator session is a session with a worktree of every repo on its own branch
   Only one browser tab types at a time: it holds a writer lease from mtv's server, renewed
   every 5 s and lost after 15 s without renewal; other tabs show the terminal read-only, with
   *take over*. A tab keeps its lease across reloads (in sessionStorage, claimed at load, so a
-  duplicated tab doesn't share it). The shared buttons (*stop agent*, *mark done*, *cancel session*) work as for
+  duplicated tab doesn't share it). The shared buttons (*stop agent*, *cancel session*) work as for
   one-shot sessions.
 - **The terminal emulator** is [xterm.js](https://xtermjs.org/) 6.0.0 with its fit addon
   (`@xterm/addon-fit` 0.11.0), both MIT, bundled unmodified like ECharts and loaded from mtv's
@@ -242,8 +255,8 @@ output only: no launch, no buttons and no typing. A session's exit code, one-sho
 interactive, comes from `sessions.get`'s `exit_code` (10km's M110; a 10km older than that gives
 an interactive session's from `sessions.terminal_read` and a one-shot's not at all).
 
-What is logged for sessions: launches, interactive starts, restarts, *stop agent*, *mark done*
-and *cancel session*, like other actions; for a terminal, that it was opened for typing (at the
+What is logged for sessions: launches, interactive starts, restarts, *stop agent* and
+*cancel session*, like other actions; for a terminal, that it was opened for typing (at the
 first keystroke under a lease, or at a take-over), by whom, never the keystrokes.
 
 mtv trusts a watched loop as much as it trusts itself: the loop's code runs with mtv's user and
@@ -276,7 +289,7 @@ in mtv's environment. Run mtv inside the same sandbox as the loop, not outside i
   anyone who can use the console with it on can have an agent change the loop's repos. The
   server refuses (403), not only the page, any request that starts a session or an agent, or
   types into one, unless both `allow_actions` and `allow_sessions` are on; with `allow_actions`
-  alone it can still stop, cancel and mark sessions done. The same token and same-origin checks
+  alone it can still stop and cancel sessions. The same token and same-origin checks
   apply as to other actions.
 - **Terminals.** A terminal is a shell-like channel into an agent with its permission checks off.
   Typing, resizing, *restart agent*, starting an interactive session and taking the writer lease
