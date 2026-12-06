@@ -2,17 +2,19 @@
 
 ## [Unreleased]
 
-This release reads the MCP interface of 10km's next release (the one after 0.3: generic issues,
-10km's R174, R394, R409 and R411), and still reads loops on 10km 0.3.x and older.
+## [0.4.0] - 2026-12-06
+
+This release reads 10km 0.4.0's MCP interface (generic issues, integer issue ids, status
+format 2), and still reads loops on 10km 0.3.x and older.
 
 ### Changed
 
-- Issue ids are integers on a loop on 10km's next release: the page refers to an issue as
+- Issue ids are integers on a loop on 10km 0.4.0: the page refers to an issue as
   `issue<id>` (the status view, a session's open issues) and heads its page, box and row, and its
   line in the sidebar's *Needs you*, with `Issue <id>` (the issues page's id column shows the bare id), no longer with the `ESCn` of a title (titles 10km migrated keep theirs). An
   issue's page is `#/issue/<id>`, and answer and resolve pass the id as an integer. On a 10km
   0.3.x loop, ids are uuids and escalations are named `ESCn`, as before.
-- The dashboard's LOOP box and the status view no longer show empty cycles, which 10km's next
+- The dashboard's LOOP box and the status view no longer show empty cycles, which 10km 0.4.0's
   release no longer counts (a 0.3.x loop's are ignored).
 - Issues of types other than `escalation` show their type as a label.
 - The issues page's type filter offers the loop's other types besides `all`, `escalation` and
