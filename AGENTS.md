@@ -17,9 +17,9 @@ loops. [README.md](README.md) describes what it does, its settings and its secur
   a free port (port 0).
 - Layout: `mtv/client.py` is the MCP client, `mtv/loops.py` keeps one per loop (the loop's own
   `10km mcp`), `mtv/actions.py` maps actions to write tools, `mtv/server.py` serves the page and
-  the JSON API, `mtv/cli.py` the command line, `mtv/config.py` the settings. Server tests use fake MCP
-  servers (`tests/fake_loop_server.py`) answering from the golden files of `tests/fixtures.py`'s
-  synthetic loops.
+  the JSON API, `mtv/cli.py` the command line, `mtv/config.py` the settings. Server tests use
+  fake MCP servers (`tests/fake_loop_server.py`) answering from the golden files of
+  `tests/fixtures.py`'s synthetic loops.
 - Never let a test touch a real loop: tests use fixture loops in temporary directories, and must
   not inherit `LOOP_ROOT`, `MSM_DB` or `LOOP_SESSION`, or call a `10km` or `msm` on `PATH`.
 - mtv changes a loop only through 10km and msm commands, never by writing its files or database.

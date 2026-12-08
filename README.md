@@ -122,8 +122,8 @@ issues; its page is `#/issue/12`) and heads its page, box and row, and its line 
 than `escalation` as a label, and the issues page filters by `all`, `escalation`, `backlog` and
 each other type the loop has. The sidebar's *Needs you*, the tab, the dashboard's boxes and the
 list of loops show `loop.live`'s open escalations (type `escalation`) assigned to the operator,
-so an issue of another type assigned to the operator appears only in the status view and the
-issues page. The status view reads
+so an issue of another type assigned to the operator appears only in the status view, the
+issues page and the page of a session it names. The status view reads
 `10km status --json` format 2, which lists every open issue assigned to the operator and counts
 the other open issues by role and type. On a loop before 10km 0.4, issue ids are uuids, an
 escalation is named by the `ESCn` in its title, and the status view reads format 1, as before.
@@ -321,7 +321,8 @@ Because mtv runs the loop's own code, it belongs in the loop's sandbox:
 - **A separate sidecar container** is a different sandbox from the loop's. Keep it read-only.
   The image has no docker CLI or ssh client, so it watches a bind-mounted local loop:
   `docker run -v <loop>:<loop> -p 127.0.0.1:8710:8710 ghcr.io/pingdynasty/mtv:0.4.0 <loop> --host 0.0.0.0`
-  (read-only by default; the generated token is in `docker logs`).
+  It is read-only by default, and the generated token is in `docker logs`. Its user, uid 1000,
+  must be able to write the loop's `.10km/` (see below).
 
 SQLite in WAL mode needs write access to `.10km/` even for reading (for its `-shm` file), so the
 user that runs a loop's `10km mcp` (mtv's user, the ssh user, or the `docker exec` user) must be
@@ -401,16 +402,17 @@ Layout:
 
 mtv's version is `__version__` in `mtv/__init__.py`, `X.Y.Z` in [semantic
 versioning](https://semver.org/). Its major and minor follow the 10km release whose MCP
-interface it reads (mtv 0.4.x reads 10km 0.4's); the patch is mtv's own fixes and features. Between releases it stays the last release's version, and `CHANGELOG.md` collects the
-changes under `## [Unreleased]`. The page shows it in the sidebar and on the settings
-page; `mtv --version` prints it.
+interface it reads (mtv 0.4.x reads 10km 0.4's); the patch is mtv's own fixes and features.
+Between releases it stays the last release's version, and `CHANGELOG.md` collects the changes
+under `## [Unreleased]`. The page shows it in the sidebar and on the settings page;
+`mtv --version` prints it.
 
 To release `X.Y.Z`:
 
 1. On a branch, set `__version__ = 'X.Y.Z'`, and in `CHANGELOG.md` rename `## [Unreleased]`
    to `## [X.Y.Z] - YYYY-MM-DD`, checking it lists what changed, and add an empty
-   `## [Unreleased]` above it. Run `scripts/check-release vX.Y.Z`, then merge the branch into `main` once CI
-   passes.
+   `## [Unreleased]` above it. Run `scripts/check-release vX.Y.Z`, then merge the branch into
+   `main` once CI passes.
 2. Tag that commit on `main` and push the tag:
    `git tag -a vX.Y.Z -m "mtv X.Y.Z" && git push origin vX.Y.Z`.
 3. The image workflow (`.github/workflows/image.yml`) runs `scripts/check-release vX.Y.Z` and
