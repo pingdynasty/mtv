@@ -19,7 +19,8 @@ audits are gone.
 - A session whose role is a schedule's name (its run) links to that schedule from its page. The
   Sessions page's role filter and the timeline's lanes are the fixed roles (planner, worker,
   curator, operator), then the loop's schedules (the Auditor's, `auditor`); other roles still
-  show, in a lane at the end.
+  show, in a lane at the end. On a loop whose 10km has no schedules, `auditor` now comes after
+  `operator`, no longer before it.
 - The status view reads `10km status --json` format 3, which lists the schedules (when each is
   next due, its last run, and how many open issues are assigned to it) where format 2 counted
   audits.

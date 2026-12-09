@@ -6,7 +6,6 @@
     GET  /api/<loop>/live           small live state, with an ETag (304 when unchanged)
     GET  /api/<loop>/{cycles,issues,cycle,task,issue,sessions,session,metrics,timeline,docs,log}
     GET  /api/<loop>/schedules      schedules.list's rows (loops.schedule), or `unsupported` with why
-    GET  /api/<loop>/schedule?name= schedules.get
     GET  /api/<loop>/status         status.get's object as `status` (10km 0.2), else status.report's text
     GET  /api/<loop>/worktrees?name=<session>    sessions.worktrees, with explicit limits (M84)
     GET  /api/<loop>/opsession?name=<session>    an operator session's page: state and worktrees
@@ -181,7 +180,7 @@ class App:
     def schedules_state(self, loop, st):
         """{enabled, reason}: whether the Schedules page may run schedules now and change their
         times, timezone, time-out and enabled (actions on, and the loop's server has the schedule
-        write tools, M117; a server without them keeps every other action)."""
+        write tools, M116; a server without them keeps every other action)."""
         if not st['enabled']:
             return {'enabled': False, 'reason': st['reason']}
         missing = loop.missing_write_tools(SCHEDULE_WRITE_TOOLS) if loop is not None else None
@@ -303,10 +302,6 @@ class App:
                 return {'rows': [], 'unsupported': "This loop's 10km has no schedules (schedules.list): it "
                                                    'needs a 10km update.'}
             return {'rows': [schedule(r) for r in self.get(loop, 'schedules.list').get('rows') or []]}
-        if path == 'schedule':                                       # M115: unknown name is isError
-            if not a.get('name') or not loop.has_tool(SCHEDULE_TOOLS[1]):
-                raise NotFound('not found')
-            return schedule(self.get(loop, 'schedules.get', {'name': a['name']}))
         if path == 'cycle':                                          # M46
             i = _int(a.get('id'))
             if i is None:
@@ -731,7 +726,7 @@ def make_handler(app):
                 return self.send(403, {'error': st['reason'], 'argv': action.argv})
             if action.drives and not st['sessions']['enabled']:      # spec §4: allow_sessions
                 return self.send(403, {'error': st['sessions']['reason'], 'argv': action.argv})
-            if action.cmd in SCHEDULE_ACTIONS:                       # M117
+            if action.cmd in SCHEDULE_ACTIONS:                       # M116
                 if not st['schedules']['enabled']:
                     return self.send(403, {'error': st['schedules']['reason'], 'argv': action.argv})
             if action.cmd in TERMINAL_CMDS and not st['terminal']['enabled']:

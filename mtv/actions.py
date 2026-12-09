@@ -23,7 +23,7 @@ sessions.restart_interactive(name) (M96); `terminal-write` (base64 `data`) and
 All four drive a session. The two terminal actions aren't logged (`logged` false): the
 action log never holds keystrokes; the server logs that a terminal was opened instead.
 
-Schedules (10km after 0.4, M117): `schedule-run` is schedules.run(name), run once now, and
+Schedules (10km after 0.4, M116): `schedule-run` is schedules.run(name), run once now, and
 `schedule-update` schedules.update(name, <the fields to change>: times, prompt, timezone,
 timeout, enabled). A schedule runs its prompt file (a path in the loop repo) as an agent session.
 mtv doesn't create schedules (schedules.create): an operator session does, with msm. Both
@@ -72,7 +72,7 @@ class Action:
         return f'Action({self.cmd!r}, {self.tool!r}, {self.arguments!r})'
 
 
-# Schedule actions: name -> the write tool (M117). The commands they run are 10km's (mcpwrite.py).
+# Schedule actions: name -> the write tool (M116). The commands they run are 10km's (mcpwrite.py).
 SCHEDULE_ACTIONS = {
     'schedule-run': 'schedules.run',
     'schedule-update': 'schedules.update',
@@ -141,7 +141,7 @@ def build(cmd, p):
             return None
         return Action(cmd, 'sessions.start_one_shot', {'user': user, 'message': message},
                       ['10km', 'session', 'start', user, '--detach', '--', message], drives=True)
-    if cmd in SCHEDULE_ACTIONS:                         # M117
+    if cmd in SCHEDULE_ACTIONS:                         # M116
         return _schedule(cmd, p)
     if cmd in TERMINAL_COMMANDS:                        # spec §4 task B (M96, M98, M99)
         return _terminal(cmd, p)

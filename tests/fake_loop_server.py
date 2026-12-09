@@ -13,7 +13,7 @@ named by the id (`cycles.get-2.json`), an unknown or null record being isError
 Issues are 10km's after 0.3 (M41, R409): ids are integers, the golden files' 0.1 ids
 numbered as tests/fixtures.py's to_v4 numbers them (MTV01_ISSUE_IDS), loop.schema's version is 5,
 issues.get takes an integer (a string is isError), and loop.live's `loop` has no
-`empty_cycles` (10km dropped it after 0.3). Schedules are the next 10km's (M115-M117):
+`empty_cycles` (10km dropped it after 0.3). Schedules are the next 10km's (M115-M116):
 schedules.list and schedules.get answer from the golden schedules files, loop.live has their
 `schedules` (no audits); a schedule's runs have its name as their role.
 With --v03 it is a 10km 0.3.x loop instead: the golden files' string ids, version 3,

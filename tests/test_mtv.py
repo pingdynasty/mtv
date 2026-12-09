@@ -255,7 +255,7 @@ class TestActions(unittest.TestCase):
 
 
     def test_schedule_actions(self):
-        """M117: run now and changes (times, prompt, timezone, timeout, enabled), each one tool call; never create."""
+        """M116: run now and changes (times, prompt, timezone, timeout, enabled), each one tool call; never create."""
         r = build('schedule-run', {'name': ' backup '})
         self.assertEqual((r.tool, r.arguments, r.argv, r.writes, r.drives),
                          ('schedules.run', {'name': 'backup'}, ['10km', 'schedule', 'run', 'backup'], True, False))
@@ -638,7 +638,6 @@ class TestServer(Tmp):
             ('issues?assigner_role=operator&severity=high&q=lic', 'issues.list',
              {'assigner_role': 'operator', 'severity': 'high', 'q': 'lic', 'offset': 0, 'limit': 50}),
             ('schedules', 'schedules.list', {}),                                     # M115
-            ('schedule?name=backup', 'schedules.get', {'name': 'backup'}),
             ('cycle?id=2', 'cycles.get', {'id': 2}),
             ('task?id=1-1-0000-0000', 'tasks.get', {'id': '1-1-0000-0000'}),
             ('issue?id=2', 'issues.get', {'id': 2}),                              # R409: an integer
@@ -756,15 +755,18 @@ class TestServer(Tmp):
         with open(self.sessions, 'w') as f:
             json.dump(d, f)
 
+    def schedule(self, name):
+        """A schedule's row on the Schedules page (/api/<loop>/schedules)."""
+        return next(r for r in self.json('/api/basic/schedules')['rows'] if r['name'] == name)
+
     def test_schedules(self):
         """M115: the Schedules page's rows, loop.live's schedules, and a schedule's run on its session."""
         self.start()
         rows = self.json('/api/basic/schedules')['rows']
         self.assertEqual([r['name'] for r in rows], ['auditor', 'backup'])
         self.assertEqual(rows[1], self.golden('basic', 'schedules.get-backup'))
-        self.assertEqual(self.json('/api/basic/schedule?name=auditor'), self.golden('basic', 'schedules.get-auditor'))
-        self.assertEqual(self.req('/api/basic/schedule?name=nope')[0], 404)      # isError: unknown
-        self.assertEqual(self.req('/api/basic/schedule')[0], 404)
+        self.assertEqual(rows[0], self.golden('basic', 'schedules.get-auditor'))
+        self.assertEqual(self.req('/api/basic/schedule?name=auditor')[0], 404)  # no such route: the page lists them
         live = self.json('/api/basic/live')
         self.assertEqual([(r['name'], r['enabled']) for r in live['schedules']], [('auditor', True), ('backup', False)])
         self.assertNotIn('audits', live)
@@ -786,7 +788,6 @@ class TestServer(Tmp):
         r = self.json('/api/basic/schedules')
         self.assertEqual(r['rows'], [])
         self.assertIn('needs a 10km update', r['unsupported'])
-        self.assertEqual(self.req('/api/basic/schedule?name=backup')[0], 404)
         st = self.json('/api/basic/live')['actions']
         self.assertTrue(st['enabled'])                                     # the other actions stay
         self.assertFalse(st['schedules']['enabled'])
@@ -797,18 +798,18 @@ class TestServer(Tmp):
         self.assertEqual(self.calls('schedules.run'), [])
 
     def test_schedule_actions(self):
-        """M117 with --allow-actions: run now and changes; no create, no change of what one runs."""
+        """M116 with --allow-actions: run now and changes; no create; only times, prompt, timezone, timeout, enabled."""
         self.start(allow=True)
         self.assertEqual(self.json('/api/basic/live')['actions']['schedules'], {'enabled': True, 'reason': ''})
         code, r = self.post('schedule-run', {'name': 'backup'})
         self.assertEqual((code, r['code'], r['argv']), (200, 0, ['10km', 'schedule', 'run', 'backup']))
         self.assertEqual(self.calls('schedules.run')[-1]['arguments'], {'name': 'backup'})
-        self.assertEqual(self.json('/api/basic/schedule?name=backup')['due_at'], '2024-03-01T12:30:00Z')
+        self.assertEqual(self.schedule('backup')['due_at'], '2024-03-01T12:30:00Z')
         code, r = self.post('schedule-update', {'name': 'backup', 'enabled': True, 'times': ['@hourly']})
         self.assertEqual((code, r['code']), (200, 0))
         self.assertEqual(self.calls('schedules.update')[-1]['arguments'],
                          {'name': 'backup', 'enabled': True, 'times': ['@hourly']})
-        got = self.json('/api/basic/schedule?name=backup')
+        got = self.schedule('backup')
         self.assertEqual((got['enabled'], got['times'], got['prompt']), (True, ['@hourly'], 'prompts/backup.md'))
         for name, body in (('schedule-update', {'name': 'backup', 'run': 'script rm -rf /'}),
                            ('schedule-create', {'name': 'x', 'times': ['@daily'], 'prompt': 'p.md'}),
@@ -820,10 +821,10 @@ class TestServer(Tmp):
         self.assertEqual((code, r['code']), (200, 0))
         self.assertEqual(self.calls('schedules.update')[-1]['arguments'], {'name': 'backup', 'timezone': None,
                                                                            'timeout': None})
-        got = self.json('/api/basic/schedule?name=backup')
+        got = self.schedule('backup')
         self.assertEqual((got['timezone'], got['timeout']), (None, None))
         self.assertEqual(self.post('schedule-update', {'name': 'backup', 'prompt': 'prompts/other.md'})[1]['code'], 0)
-        self.assertEqual(self.json('/api/basic/schedule?name=backup')['prompt'], 'prompts/other.md')
+        self.assertEqual(self.schedule('backup')['prompt'], 'prompts/other.md')
         code, r = self.post('schedule-run', {'name': 'nope'})                  # 10km refuses: isError
         self.assertEqual(code, 200)
         self.assertIsNone(r['code'])

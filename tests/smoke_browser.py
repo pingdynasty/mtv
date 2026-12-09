@@ -150,13 +150,19 @@ def check_schedules(p, tmp, fails, ro_port):
         ok('schedules: a last run whose record is gone', 'record removed' in row('gone-run').inner_text()
            and 'after cycles' in row('gone-run').inner_text(), row('gone-run').inner_text())
         page.goto(f'http://127.0.0.1:{port}/#/session/schedule-nightly-3-q8w1')
-        page.wait_for_selector('main a[href="#/schedules/nightly"]', timeout=10000)
-        ok('session page: its schedule, from its role', page.locator('main a[href="#/schedules/nightly"]').count() == 1)
         page.wait_for_selector('#alog .say', timeout=10000)
-        ok('session page: a run\'s agent.log', 'nightly: 12 files' in page.inner_text('#alog'), page.inner_text('#alog'))
+        ok('session page: a run links to its schedule, from its role, and shows its agent.log',
+           page.locator('main a[href="#/schedules/nightly"]').count() == 1
+           and 'nightly: 12 files' in page.inner_text('#alog'), page.inner_text('#alog'))
+        asked = []
+        listen = lambda r: '/schedules' in r.url and asked.append(r.url)
+        page.on('request', listen)
         page.goto(f'http://127.0.0.1:{port}/#/session/cycle3-worker1-cccc')
-        page.wait_for_selector('#alog', timeout=10000)
-        ok('session page: no schedule for a fixed role', page.locator('main a[href^="#/schedules"]').count() == 0)
+        page.wait_for_selector('#alog .say', timeout=10000)        # loaded: its record, then its agent.log
+        page.remove_listener('request', listen)
+        ok('session page: a fixed role\'s reads no schedules and links to none',
+           asked == [] and page.locator('main a[href^="#/schedules"]').count() == 0
+           and 'schedule' not in page.inner_text('main .kv'), asked)
         page.goto(f'http://127.0.0.1:{port}/#/schedules')
         page.wait_for_selector('#schtab', timeout=10000)
         row('nightly').locator('a:has-text("its sessions")').click()

@@ -49,12 +49,12 @@ SESSION_TOOLS = ('sessions.start_one_shot',)
 # terminal, everything else works. sessions.terminal_read is the one read tool.
 TERMINAL_TOOLS = ('sessions.start_interactive', 'sessions.restart_interactive', 'sessions.terminal_write',
                   'sessions.terminal_resize', 'sessions.terminal_read')
-# Schedules (10km after 0.4, M115-M117), optional: a loop on an older 10km has none, and the
+# Schedules (10km after 0.4, M115-M116), optional: a loop on an older 10km has none, and the
 # Schedules page says it needs a 10km update. The read tools serve the page; the write tools
 # its buttons (spec: actions), each refused on its own when the loop's server lacks it.
-SCHEDULE_TOOLS = ('schedules.list', 'schedules.get')
+SCHEDULE_TOOLS = ('schedules.list',)           # the page lists them; it reads no one schedule (schedules.get)
 SCHEDULE_WRITE_TOOLS = ('schedules.update', 'schedules.run')   # mtv doesn't create schedules
-# A schedule as mtv's page reads it (schedules.list's rows and schedules.get, M115): the one place
+# A schedule as mtv's page reads it (schedules.list's rows, M115): the one place
 # that knows 10km's field names. schedule() maps a row to these, tolerating 10km's raw columns
 # (times as a JSON string, enabled as 0 or 1); fields a row lacks are null.
 SCHEDULE_FIELDS = ('name', 'times', 'timezone', 'prompt', 'timeout', 'enabled', 'due_at', 'last_session',
