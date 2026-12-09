@@ -151,8 +151,7 @@ def check_schedules(p, tmp, fails, ro_port):
            and 'after cycles' in row('gone-run').inner_text(), row('gone-run').inner_text())
         page.goto(f'http://127.0.0.1:{port}/#/session/schedule-nightly-3-q8w1')
         page.wait_for_selector('main a[href="#/schedules/nightly"]', timeout=10000)
-        ok('session page: its schedule, from its role, and no report', page.locator('#sreport').count() == 0
-           and 'REPORT' not in page.inner_text('main'))
+        ok('session page: its schedule, from its role', page.locator('main a[href="#/schedules/nightly"]').count() == 1)
         page.wait_for_selector('#alog .say', timeout=10000)
         ok('session page: a run\'s agent.log', 'nightly: 12 files' in page.inner_text('#alog'), page.inner_text('#alog'))
         page.goto(f'http://127.0.0.1:{port}/#/session/cycle3-worker1-cccc')

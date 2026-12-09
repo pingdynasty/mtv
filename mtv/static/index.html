@@ -499,7 +499,7 @@ async function schSave(){const e=SED,o=e.orig,times=e.times.split('\n').map(x=>x
  if(!confirm(`Change schedule ${o.name}?\n\n${what}${f.times||'timezone' in f?'\n\nA change of times or timezone sets when it is next due from now.':''}\n\nThe previous values are not kept.\n\nRuns: msm schedule update ${shq(o.name)} ${shq(JSON.stringify(f))}`))return;
  const r=await act('schedule-update',Object.assign({name:o.name},f),'schedule '+o.name+' changed');
  if(r.error)return;if(r.code===0){SED=null;delete C[LOOP+'|sch'];render()}else showOut('output',(r.out||'')+(r.err||''))}
-async function schRun(n){if(!confirm(`Run schedule ${n} once, now?\n\nIt is made due now and starts when a free place allows, after any open run of it (one with a prompt or instructions only while the loop runs); then it keeps its times. A started run can't be taken back.\n\nRuns: 10km schedule run ${shq(n)}`))return;
+async function schRun(n){if(!confirm(`Run schedule ${n} once, now?\n\nIt is made due now and starts when a free place allows, after any open run of it. It starts only while the loop runs. Then it keeps its times. A started run can't be taken back.\n\nRuns: 10km schedule run ${shq(n)}`))return;
  const r=await act('schedule-run',{name:n},'schedule '+n+' due now');if(!r.error&&r.code!==0)showOut('output',(r.out||'')+(r.err||''))}
 let LK=LS.get('mtv-lk')==='term'?'term':'one';
 function setLK(k){const u=$('#u');if(u&&u.value.trim())LS.set('mtv-user',u.value.trim());LK=k;LS.set('mtv-lk',k);render()}

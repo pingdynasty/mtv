@@ -66,7 +66,7 @@ TERM_REPLAY = 1 << 20      # opening the page replays the last 1 MB of terminal.
 TERM_CHUNK = 256 * 1024    # ... in chunks of this size
 LEASE_TOKEN = re.compile(r'[A-Za-z0-9_-]{16,64}')   # a tab's proposed lease token
 STATUS_FORMATS = (1, 2, 3)  # the `10km status --json` formats the page reads (10km's docs/usage.md):
-                            # 1 from 10km 0.2 and 0.3, 2 (R394, other_issues) from 0.4, 3 (R431,
+                            # 1 from 10km 0.2 and 0.3, 2 (R394, other_issues) from 0.4, 3 (R394,
                             # schedules for audits) from the next
 LEASE_TTL = 15.0           # seconds a terminal's writer lease lasts unless renewed
 XTERM = ('xterm.js', 'xterm.css')    # in static/vendor/, with XTERM-LICENSE and XTERM-NOTICE (README)
