@@ -140,7 +140,7 @@ def _session_to_mtv01(r):
     r['created_at'] = r.pop('started_at')
     ended = r.pop('ended_at')
     r['updated_at'] = ended if ended is not None else r['created_at']
-    for k in ('kind', 'closed', 'cost_usd', 'credits', 'schedule', 'report'):
+    for k in ('kind', 'closed', 'cost_usd', 'credits'):
         r.pop(k, None)
     order = ('name', 'role', 'cycle', 'status', 'handle', 'working_directory', 'created_at', 'updated_at', 'alive')
     return {k: r[k] for k in order if k in r}
@@ -160,7 +160,7 @@ def to_mtv01(tool, out):
       (AssertionError if wrong or missing) and removed;
     - M85's `kind` and `commits` on sessions.get (operator sessions) are removed when present;
     - 10km's session fields (R96: started_at, ended_at, kind, closed, cost_usd, credits) go back to
-      0.1's, as does schedule and report (schema 5), and loop.schema's version 3 is 0.1's 2 with
+      0.1's, and loop.schema's version 3 is 0.1's 2 with
       closed sessions (R359), 4 with issues numbered (R409), 5 with schedules (R414);
     - issue ids, integers (M41, R409), go back to the fixtures' 0.1 ids (fixtures.MTV01_ISSUE_IDS;
       AssertionError for one that isn't an integer), and issues.get's argument the other way.
@@ -392,7 +392,7 @@ def check_fixture(kind, root, argv, golden, say):
 # mtv's tests run against, must answer as the real 10km does, here on each fixture's sessions.
 SEARCHES = ({}, {'limit': 1}, {'offset': 1, 'limit': 2}, {'role': 'worker'}, {'status': 'active'},
             {'closed': False}, {'closed': True}, {'q': 'WORKER1'}, {'cycle': 3}, {'role': 'all', 'status': 'all'},
-            {'role': 'auditor'}, {'role': 'script'}, {'schedule': 'auditor'})
+            {'role': 'auditor'})
 
 
 # Closed sessions with costs, and ties on started_at, added to the 'basic' loop for check_history.
@@ -403,18 +403,17 @@ HISTORY = (
     ('operator-alice-cncl', 'operator', None, 'cancelled', '2026-11-19T08:00:00Z', '2026-11-19T08:30:00Z',
      0.125, 3.5),
 )
-# Schedules' runs (schema 5) added likewise: (name, role, schedule, status, started_at, ended_at). A prompt
-# schedule's run has its name as its role, a script's `script`; runs are named schedule-<name>-<n>-<random>,
-# older Auditor sessions auditor<n>-<random>.
+# Schedules' runs (schema 5) added likewise: (name, role, status, started_at, ended_at). A schedule's run
+# has its name as its role; runs are named schedule-<name>-<n>-<random>, older Auditor sessions
+# auditor<n>-<random>.
 HISTORY_RUNS = (
-    ('auditor1-aaaa', 'auditor', 'auditor', 'done', '2026-11-18T07:00:00Z', '2026-11-18T07:20:00Z'),
-    ('schedule-auditor-2-cccc', 'auditor', 'auditor', 'done', '2026-11-19T07:00:00Z', '2026-11-19T07:20:00Z'),
-    ('schedule-backup-1-bbbb', 'script', 'backup', 'done', '2026-11-19T02:30:00Z', '2026-11-19T02:31:00Z'),
+    ('auditor1-aaaa', 'auditor', 'done', '2026-11-18T07:00:00Z', '2026-11-18T07:20:00Z'),
+    ('schedule-auditor-2-cccc', 'auditor', 'done', '2026-11-19T07:00:00Z', '2026-11-19T07:20:00Z'),
+    ('schedule-backup-1-bbbb', 'backup', 'done', '2026-11-19T02:30:00Z', '2026-11-19T02:31:00Z'),
 )
 HISTORY_SEARCHES = SEARCHES + ({'closed': True, 'role': 'worker'}, {'status': 'cancelled'}, {'cycle': 1},
                                {'q': 'AAAA'}, {'offset': 2, 'limit': 2}, {'status': 'expired', 'closed': True},
-                               {'schedule': 'backup'}, {'role': 'auditor'}, {'role': 'script'}, {'schedule': 'nope'},
-                               {'q': 'schedule-auditor'})
+                               {'role': 'backup'}, {'role': 'auditor'}, {'role': 'nope'}, {'q': 'schedule-auditor'})
 
 
 def check_history(root, argv, say):
@@ -429,12 +428,12 @@ def check_history(root, argv, say):
                     'ended_at, closed, cost_usd, credits) values (?, ?, ?, ?, null, ?, ?, ?, 1, ?, ?)',
                     [(n, r, c, st, os.path.join(root, n), a, b, cost, cr) for n, r, c, st, a, b, cost, cr in HISTORY])
     con.executemany('insert into sessions (name, role, cycle, status, handle, working_directory, started_at, '
-                    'ended_at, closed, schedule) values (?, ?, null, ?, null, ?, ?, ?, 1, ?)',
-                    [(n, r, st, os.path.join(root, n), a, b, sch) for n, r, sch, st, a, b in HISTORY_RUNS])
+                    'ended_at, closed) values (?, ?, null, ?, null, ?, ?, ?, 1)',
+                    [(n, r, st, os.path.join(root, n), a, b) for n, r, st, a, b in HISTORY_RUNS])
     con.commit()
     con.row_factory = sqlite3.Row
     rows = [dict(r) for r in con.execute('select name, role, cycle, status, handle, working_directory, kind, '
-                                         'started_at, ended_at, closed, cost_usd, credits, schedule from sessions')]
+                                         'started_at, ended_at, closed, cost_usd, credits from sessions')]
     con.close()
     for r in rows:                     # as 10km's LoopData._row, then normalise()d
         r['closed'] = bool(r['closed'])

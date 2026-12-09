@@ -100,14 +100,16 @@
    "enabled": true,
    "due_at": "2026-11-24T07:00:00Z",
    "last_at": null,
-   "last_status": null
+   "last_status": null,
+   "open_issues": 0
   },
   {
    "name": "backup",
    "enabled": false,
    "due_at": null,
    "last_at": null,
-   "last_status": null
+   "last_status": null,
+   "open_issues": 0
   }
  ],
  "repos": []

@@ -171,21 +171,24 @@
    "enabled": true,
    "due_at": "2026-11-23T07:00:00Z",
    "last_at": "2026-11-22T07:00:05Z",
-   "last_status": "done"
+   "last_status": "done",
+   "open_issues": 2
   },
   {
    "name": "backup",
    "enabled": false,
    "due_at": null,
    "last_at": null,
-   "last_status": null
+   "last_status": null,
+   "open_issues": 0
   },
   {
-   "name": "every-5-cycles",
+   "name": "weekly-review",
    "enabled": true,
    "due_at": null,
    "last_at": "2026-11-21T10:00:00Z",
-   "last_status": "expired"
+   "last_status": "expired",
+   "open_issues": 1
   }
  ],
  "repos": [

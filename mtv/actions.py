@@ -24,9 +24,9 @@ All four drive a session. The two terminal actions aren't logged (`logged` false
 action log never holds keystrokes; the server logs that a terminal was opened instead.
 
 Schedules (10km after 0.4, M117): `schedule-run` is schedules.run(name), run once now, and
-`schedule-update` schedules.update(name, <the fields to change>: times, timezone, timeout,
-enabled). mtv never sets what a schedule runs (its `run`, a prompt for an agent or a shell
-command) nor creates one (schedules.create): an operator session does that, with msm. Both
+`schedule-update` schedules.update(name, <the fields to change>: times, prompt, timezone,
+timeout, enabled). A schedule runs its prompt file (a path in the loop repo) as an agent session.
+mtv doesn't create schedules (schedules.create): an operator session does, with msm. Both
 actions need allow_actions only. SCHEDULE_ACTIONS maps each to its tool.
 
 Actions mtv 0.1 had that no tool serves (`doctor`, `stop`, `metrics`) answer "not
@@ -77,7 +77,7 @@ SCHEDULE_ACTIONS = {
     'schedule-run': 'schedules.run',
     'schedule-update': 'schedules.update',
 }
-SCHEDULE_CHANGES = ('times', 'timezone', 'timeout', 'enabled')   # what an update may give (never run)
+SCHEDULE_CHANGES = ('times', 'prompt', 'timezone', 'timeout', 'enabled')   # what an update may give
 
 
 def _s(p, k):
@@ -199,7 +199,8 @@ def _terminal(cmd, p):
 
 def _schedule_fields(p, names):
     """The schedule fields of `p` among `names`, checked as the page sends them: times a list of
-    non-empty strings (blank ones dropped; at least one), timezone a string, or null or '' for UTC
+    non-empty strings (blank ones dropped; at least one), prompt a non-empty string (a file path),
+    timezone a string, or null or '' for UTC
     (sent as null), timeout a whole number of seconds from 1, or null to clear it (its role's then),
     enabled a boolean. None when one is malformed; 10km checks the rest (cron expressions, zones)."""
     out = {}
@@ -216,6 +217,10 @@ def _schedule_fields(p, names):
             v = [t.strip() for t in v if t.strip()]
             if not v:
                 return None
+        elif k == 'prompt':
+            if not isinstance(v, str) or not v.strip():
+                return None
+            v = v.strip()
         elif k == 'timezone':
             if not isinstance(v, str):
                 return None
@@ -238,7 +243,7 @@ def _schedule(cmd, p):
     if cmd == 'schedule-run':
         return Action(cmd, tool, {'name': name}, ['10km', 'schedule', 'run', name])
     fields = _schedule_fields(p, SCHEDULE_CHANGES)
-    if fields is None or not fields or p.get('run') is not None:   # changes something, never the run
+    if not fields:                                      # malformed, or changes nothing
         return None
     return Action(cmd, tool, {'name': name, **fields}, ['msm', 'schedule', 'update', name, json.dumps(fields)])
 

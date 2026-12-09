@@ -9,7 +9,7 @@
       "last_started_at": null,
       "last_status": null,
       "name": "auditor",
-      "run": "prompt prompts/auditor.md",
+      "prompt": "prompts/auditor.md",
       "timeout": null,
       "times": [
         "0 7 * * *"
@@ -25,7 +25,7 @@
       "last_started_at": null,
       "last_status": null,
       "name": "backup",
-      "run": "script make backup",
+      "prompt": "prompts/backup.md",
       "timeout": 600,
       "times": [
         "30 2 * * *",

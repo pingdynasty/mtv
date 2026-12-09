@@ -129,22 +129,21 @@ the other open issues by role and type, and lists the schedules; and format 2 (1
 with audits for schedules (mtv no longer shows audits). On a loop before 10km 0.4, issue ids are
 uuids, an escalation is named by the `ESCn` in its title, and the status view reads format 1, as before.
 
-Schedules: from the 10km after 0.4, a loop runs scheduled sessions, the Auditor among them (the
-built-in `auditor` schedule), and its audits are the reports of the Auditor's sessions. The
-sidebar's *Schedules* page (`#/schedules`; `#/schedules/<name>` marks one) lists each schedule
-(`schedules.list`): its name, times and timezone (UTC when none), what it runs (`prompt <file>`
-or `script <command>`), whether it is enabled, when it is next due (or *after cycles*, for
-`@cycles N` only), and its last run, linking to that session's page, with its status and how
-long it took. *Its sessions* opens the Sessions page (History) filtered by the schedule
-(`sessions.search`'s `schedule`). A session's page shows its schedule, linking to the Schedules
-page, and its report when it has one (a schedule's run's outcome; for a script, the end of its
-output, which its agent.log holds, shown as for any session). A session's role is a fixed one (planner, worker, curator, operator), a prompt schedule's
-name for its runs (the Auditor's, `auditor`), or `script` for a script's runs, which are named
-`schedule-<name>-<n>-<random>`. The Sessions page's role filter and the timeline's lanes list the
-fixed roles, then the loop's prompt schedules, then `script` when it has a script schedule; a
-session of any other role still shows, its lane last. On a
-loop on an older 10km, the page says the loop needs a 10km update; everything else works as
-before. mtv doesn't create schedules or change what they run: see [Actions](#actions).
+Schedules: from the 10km after 0.4, a loop runs scheduled agent sessions, the Auditor among
+them (the built-in `auditor` schedule); audits are gone (an Auditor run leaves its findings as
+commits and issues, as other sessions do). The sidebar's *Schedules* page (`#/schedules`;
+`#/schedules/<name>` marks one) lists each schedule (`schedules.list`): its name, times and
+timezone (UTC when none), its prompt file, whether it is enabled, when it is next due (or *after
+cycles*, for `@cycles N` only), and its last run, linking to that session's page, with its status
+and how long it took. Every schedule is a role: its runs have its name as their role, and are
+named `schedule-<name>-<n>-<random>` (older Auditor sessions keep `auditor<n>-<random>`, role
+`auditor`). *Its sessions* opens the Sessions page (History) filtered by that role, and a
+session whose role is a schedule's name links to it from its page. The Sessions page's role
+filter and the timeline's lanes list the fixed roles (planner, worker, curator, operator), then
+the loop's schedules; a session of any other role still shows, its lane last. The status view
+shows how many open issues are assigned to each schedule. On a loop on an older 10km, the page
+says the loop needs a 10km update; everything else works as before. mtv doesn't create
+schedules: see [Actions](#actions).
 
 A stopped loop is shown in green when its reason is `done`, and in red for any other reason or
 none (the dashboard's LOOP box, the status view's state, the sidebar's cycle); a running one in
@@ -194,12 +193,12 @@ as the prefix's last word. The settings page and mtv's startup lines show the pr
 
 With `--allow-actions`, the page can answer or resolve escalations, stop, kill, start, resume and
 dispatch the loop, stop or cancel an operator session, and on the Schedules page run a schedule
-once, now (*run now*, `10km schedule run`), and change its times, timezone, time-out and whether
-it is enabled (*edit*, `msm schedule update`, sending only the fields that changed: a change of
+once, now (*run now*, `10km schedule run`), and change its times, prompt file, timezone, time-out
+and whether it is enabled (*edit*, `msm schedule update`, sending only the fields that changed: a change of
 times or timezone sets when it is next due from now; a blank timezone is UTC, and a blank
 time-out clears it, so runs take their role's). Each asks for confirmation first. It doesn't
-create schedules or change what one runs (a prompt for an agent, or a shell command): the page
-points to an operator session for that, which runs `msm schedule create` or `update`. A loop
+create schedules: the page points to an operator session for that, which runs `msm schedule
+create`. A loop
 whose server lacks `schedules.run` or `schedules.update` has these two off, with the reason, and
 its other actions on. It doesn't add backlog items or mark
 sessions done: the loop's agents do. Each is a call of one of the loop server's write

@@ -57,7 +57,7 @@ SCHEDULE_WRITE_TOOLS = ('schedules.update', 'schedules.run')   # mtv doesn't cre
 # A schedule as mtv's page reads it (schedules.list's rows and schedules.get, M115): the one place
 # that knows 10km's field names. schedule() maps a row to these, tolerating 10km's raw columns
 # (times as a JSON string, enabled as 0 or 1); fields a row lacks are null.
-SCHEDULE_FIELDS = ('name', 'times', 'timezone', 'run', 'timeout', 'enabled', 'due_at', 'last_session',
+SCHEDULE_FIELDS = ('name', 'times', 'timezone', 'prompt', 'timeout', 'enabled', 'due_at', 'last_session',
                    'created_at', 'last_started_at', 'last_ended_at', 'last_status')
 # 10km 0.2's status report as data (M114), optional: mtv feature-detects it in tools/list and
 # falls back to status.report's text on a 10km 0.1.0 loop. Its `version` gives the loop's 10km.

@@ -324,7 +324,7 @@ class App:
         if path == 'sessions':                                       # M113: the History page
             off, lim = _page(a)
             args = {'offset': off, 'limit': lim}
-            for k in ('role', 'status', 'schedule', 'q'):            # schedule: M116
+            for k in ('role', 'status', 'q'):                        # role: any (a schedule's name)
                 if a.get(k):
                     args[k] = a[k]
             if a.get('closed') in ('true', 'false'):

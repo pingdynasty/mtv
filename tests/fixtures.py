@@ -163,18 +163,17 @@ PRAGMA user_version = 4;
 
 
 # The schedules to_v5 adds besides the `auditor` row every loop has (10km's msm init), per fixture:
-# (name, times, timezone, run, timeout, enabled, due_at), created when the loop was last updated.
+# (name, times, timezone, prompt, timeout, enabled, due_at), created when the loop was last updated.
 SCHEDULES = {
-    'basic': [('backup', '["30 2 * * *", "@cycles 5"]', 'Europe/Oslo', 'script make backup', 600, 0, None)],
+    'basic': [('backup', '["30 2 * * *", "@cycles 5"]', 'Europe/Oslo', 'prompts/backup.md', 600, 0, None)],
 }
 SCHEDULES['full'] = SCHEDULES['basic']
 
 
 def to_v5(con, kind=None):
     """The loop database as 10km creates it after 0.4 (schema 5, R414; as 10km's
-    tests/mtvfixtures.py to_v5): the loop without last_audit, sessions with schedule (`auditor`
-    for Auditor sessions) and report, the schedules table with msm init's `auditor` row (and
-    the fixture's SCHEDULES), and no audits table."""
+    tests/mtvfixtures.py to_v5): the loop without last_audit, the schedules table with msm init's
+    `auditor` row (and the fixture's SCHEDULES), and no audits table."""
     con.executescript("""
 CREATE TABLE loop_v5 (id INTEGER PRIMARY KEY CHECK (id = 1), current_cycle INTEGER NOT NULL,
   last_issue INTEGER NOT NULL DEFAULT 0, phase TEXT NOT NULL, stopped INTEGER NOT NULL, reason TEXT,
@@ -182,19 +181,16 @@ CREATE TABLE loop_v5 (id INTEGER PRIMARY KEY CHECK (id = 1), current_cycle INTEG
 INSERT INTO loop_v5 SELECT id, current_cycle, last_issue, phase, stopped, reason, updated_at FROM loop;
 DROP TABLE loop;
 ALTER TABLE loop_v5 RENAME TO loop;
-ALTER TABLE sessions ADD COLUMN schedule TEXT;
-ALTER TABLE sessions ADD COLUMN report TEXT;
-UPDATE sessions SET schedule = 'auditor' WHERE role = 'auditor';
-CREATE TABLE schedules (name TEXT PRIMARY KEY, times TEXT NOT NULL, timezone TEXT, run TEXT NOT NULL,
+CREATE TABLE schedules (name TEXT PRIMARY KEY, times TEXT NOT NULL, timezone TEXT, prompt TEXT NOT NULL,
   timeout INTEGER, enabled INTEGER NOT NULL DEFAULT 1, due_at TEXT, last_session TEXT,
   created_at TEXT NOT NULL);
-INSERT INTO schedules (name, times, run, due_at, created_at) SELECT 'auditor', '["0 7 * * *"]',
-  'prompt prompts/auditor.md', '2026-11-24T07:00:00Z', updated_at FROM loop;
+INSERT INTO schedules (name, times, prompt, due_at, created_at) SELECT 'auditor', '["0 7 * * *"]',
+  'prompts/auditor.md', '2026-11-24T07:00:00Z', updated_at FROM loop;
 DROP TABLE audits;
 PRAGMA user_version = 5;
 """)
     for row in SCHEDULES.get(kind, ()):
-        con.execute('INSERT INTO schedules (name, times, timezone, run, timeout, enabled, due_at, created_at) '
+        con.execute('INSERT INTO schedules (name, times, timezone, prompt, timeout, enabled, due_at, created_at) '
                     'SELECT ?, ?, ?, ?, ?, ?, ?, updated_at FROM loop', row)
     con.commit()
 

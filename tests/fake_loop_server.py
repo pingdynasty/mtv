@@ -15,7 +15,7 @@ numbered as tests/fixtures.py's to_v4 numbers them (MTV01_ISSUE_IDS), loop.schem
 issues.get takes an integer (a string is isError), and loop.live's `loop` has no
 `empty_cycles` (10km dropped it after 0.3). Schedules are the next 10km's (M115-M117):
 schedules.list and schedules.get answer from the golden schedules files, loop.live has their
-`schedules` (no audits), and sessions' rows have `schedule` (sessions.get's also `report`).
+`schedules` (no audits); a schedule's runs have its name as their role.
 With --v03 it is a 10km 0.3.x loop instead: the golden files' string ids, version 3,
 `empty_cycles` kept, and no schedule tools. The loop's issues are the golden ones
 plus the --sessions file's "issues" (ids as the loop's: integers but with --v03): issues.list
@@ -183,7 +183,6 @@ def v3_session(r):
     updated = r.pop('updated_at', None)
     r['ended_at'] = None if r.get('status') == 'active' else updated
     r.setdefault('kind', None)
-    r.setdefault('schedule', None)       # a schedule's run's schedule (M50, schema 5)
     r.setdefault('closed', False)
     r.setdefault('cost_usd', None)
     r.setdefault('credits', None)
@@ -213,7 +212,6 @@ def search(rows, a, usage=()):
     match (cost and credits apart, rounded, null when none has it)."""
     def ok(r):
         return (all(a.get(k) in (None, 'all') or r.get(k) == a[k] for k in ('role', 'status'))
-                and (a.get('schedule') is None or r.get('schedule') == a['schedule'])       # M116
                 and (a.get('cycle') is None or r.get('cycle') == a['cycle'])
                 and (a.get('closed') is None or bool(r.get('closed')) == a['closed'])
                 and (not a.get('q') or a['q'].lower() in r['name'].lower()))
@@ -311,8 +309,6 @@ def read(golden, tool, args, token_file, status_file=None, issues=(), schedules=
             v['imported'] = imported(v)
         if tool == 'sessions.get':
             v['session'] = v3_session(v['session'])
-            if v['session'] is not None:
-                v['session'].setdefault('report', None)      # a schedule's run's report (M50)
         return v
     stem = f'metrics.buckets-{args.get("by") or "cycle"}' if tool == 'metrics.buckets' else tool
     v = load(golden, stem)
@@ -390,7 +386,7 @@ class Sessions:
                 if name in rows:
                     raise Refused(f'schedules.create exited 1: msm: schedule {name!r} already exists')
                 mine[name] = {'name': name, 'times': args.get('times') or [], 'timezone': args.get('timezone') or None,
-                              'run': args.get('run'), 'timeout': args.get('timeout'),
+                              'prompt': args.get('prompt'), 'timeout': args.get('timeout'),
                               'enabled': args.get('enabled', True), 'due_at': CHANGED_DUE, 'last_session': None,
                               'created_at': RUN_DUE, 'last_started_at': None, 'last_ended_at': None,
                               'last_status': None}
@@ -401,7 +397,7 @@ class Sessions:
                 if tool == 'schedules.run':
                     r['due_at'] = RUN_DUE
                 else:
-                    for k in ('times', 'run', 'timezone', 'timeout', 'enabled'):
+                    for k in ('times', 'prompt', 'timezone', 'timeout', 'enabled'):
                         if k in args:
                             r[k] = (args[k] or None) if k == 'timezone' else args[k]   # null clears (R58)
                     if 'times' in args or 'timezone' in args:

@@ -111,8 +111,7 @@ class TestToMtv01(unittest.TestCase):
                 parity.to_mtv01('loop.live', bad)
         self.assertEqual(parity.to_mtv01('loop.schema', {'user_version': 5, 'supported': True, 'missing': {}}),
                          [2, True, {}])
-        s = parity._session_to_mtv01({'name': 'x', 'started_at': 'a', 'ended_at': None, 'schedule': 'auditor',
-                                      'report': 'r'})
+        s = parity._session_to_mtv01({'name': 'x', 'started_at': 'a', 'ended_at': None, 'kind': None})
         self.assertEqual(s, {'name': 'x', 'created_at': 'a', 'updated_at': 'a'})
 
     def test_m41_wrong_shape(self):

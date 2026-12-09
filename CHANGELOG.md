@@ -2,33 +2,33 @@
 
 ## [Unreleased]
 
-This release reads the next 10km's schedules (schema 5): audits become the reports of the
-Auditor's sessions, and the Auditor one schedule among any number.
+This release reads the next 10km's schedules (schema 5): the Auditor is one schedule among any
+number, each running a prompt file as an agent session whose role is the schedule's name, and
+audits are gone.
 
 ### Added
 
 - A Schedules page (the sidebar's *Schedules*, `#/schedules`): each schedule's times and
-  timezone, its run, whether it is enabled, when it is next due, and its last run, linking to
-  its session, with its status and duration; *its sessions* lists its runs on the Sessions page.
-  With `--allow-actions`, *run now* (`schedules.run`) and *edit* (times, timezone, time-out,
-  enabled: `schedules.update`, only what changed; a blank timezone or time-out clears it, to UTC
-  or the role's time-out), each asking first, and a line pointing to an
-  operator session for a new schedule. mtv doesn't create schedules or change what they run. On
-  a loop whose 10km has no schedules, the page says it needs a 10km update.
-- A session's page shows its schedule and its report (a script run's agent.log holds the
-  script's output, shown like any session's). The Sessions page filters by schedule. Its role filter and the timeline's lanes are the
-  fixed roles (planner, worker, curator, operator), then the loop's prompt schedules (each a role
-  of its own, the Auditor's `auditor`), then `script` when it has a script schedule; other roles
-  still show, in a lane at the end.
+  timezone, its prompt file, whether it is enabled, when it is next due, and its last run,
+  linking to its session, with its status and duration; *its sessions* lists its runs (its role)
+  on the Sessions page. With `--allow-actions`, *run now* (`schedules.run`) and *edit* (times,
+  prompt, timezone, time-out, enabled: `schedules.update`, only what changed; a blank timezone or
+  time-out clears it, to UTC or the role's time-out), each asking first, and a line pointing to
+  an operator session for a new schedule. mtv doesn't create schedules. On a loop whose 10km has
+  no schedules, the page says it needs a 10km update.
+- A session whose role is a schedule's name (its run) links to that schedule from its page. The
+  Sessions page's role filter and the timeline's lanes are the fixed roles (planner, worker,
+  curator, operator), then the loop's schedules (the Auditor's, `auditor`); other roles still
+  show, in a lane at the end.
 - The status view reads `10km status --json` format 3, which lists the schedules (when each is
-  next due and its last run) where format 2 counted audits.
+  next due, its last run, and how many open issues are assigned to it) where format 2 counted
+  audits.
 
 ### Removed
 
 - The Audits page, its sidebar section, the dashboard's audit count and the status view's, and
   `/api/<loop>/audits` and `/api/<loop>/audit`: mtv no longer calls `audits.list` or
-  `audits.get`, nor needs them (10km removes them). An audit is now the report on an Auditor
-  session's page.
+  `audits.get`, nor needs them (10km removes them).
 
 ## [0.4.0] - 2026-12-06
 

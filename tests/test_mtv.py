@@ -255,7 +255,7 @@ class TestActions(unittest.TestCase):
 
 
     def test_schedule_actions(self):
-        """M117: run now and changes, each one tool call; never create, nor change what one runs."""
+        """M117: run now and changes (times, prompt, timezone, timeout, enabled), each one tool call; never create."""
         r = build('schedule-run', {'name': ' backup '})
         self.assertEqual((r.tool, r.arguments, r.argv, r.writes, r.drives),
                          ('schedules.run', {'name': 'backup'}, ['10km', 'schedule', 'run', 'backup'], True, False))
@@ -265,10 +265,12 @@ class TestActions(unittest.TestCase):
         self.assertEqual((u.tool, u.arguments, u.drives), ('schedules.update', dict(want, name='backup'), False))
         self.assertEqual(u.argv[:4], ['msm', 'schedule', 'update', 'backup'])
         self.assertEqual(json.loads(u.argv[4]), want)
+        self.assertEqual(build('schedule-update', {'name': 'x', 'prompt': ' prompts/r.md ', 'run': 'y'}).arguments,
+                         {'name': 'x', 'prompt': 'prompts/r.md'})                   # run: ignored (gone from 10km)
         for cmd, p in (('schedule-run', {}), ('schedule-run', {'name': ' '}),
-                       ('schedule-create', {'name': 'x', 'times': ['@daily'], 'run': 'prompt p'}),   # no such action
-                       ('schedule-update', {'name': 'x', 'run': 'script id'}),                       # never the run
-                       ('schedule-update', {'name': 'x', 'enabled': True, 'run': 'script id'}),
+                       ('schedule-create', {'name': 'x', 'times': ['@daily'], 'prompt': 'p.md'}),    # no such action
+                       ('schedule-update', {'name': 'x', 'run': 'script id'}),                       # not a field
+                       ('schedule-update', {'name': 'x', 'prompt': ' '}), ('schedule-update', {'name': 'x', 'prompt': 3}),
                        ('schedule-update', {'times': ['@daily']}),                                   # no name
                        ('schedule-update', {'name': 'x'}), ('schedule-update', {'name': 'x', 'enabled': None}),  # nothing
                        ('schedule-update', {'name': 'x', 'times': [' ']}), ('schedule-update', {'name': 'x', 'times': '@daily'}),
@@ -648,8 +650,8 @@ class TestServer(Tmp):
             ('sessions?role=worker&status=done&closed=true&q=w1&cycle=3&offset=50', 'sessions.search',
              {'role': 'worker', 'status': 'done', 'closed': True, 'q': 'w1', 'cycle': 3, 'offset': 50, 'limit': 50}),
             ('sessions?closed=bogus&cycle=x', 'sessions.search', {'offset': 0, 'limit': 50}),
-            ('sessions?schedule=backup&role=script', 'sessions.search',                   # M116; roles: any
-             {'schedule': 'backup', 'role': 'script', 'offset': 0, 'limit': 50}),
+            ('sessions?schedule=backup&role=backup', 'sessions.search',                   # a schedule's role;
+             {'role': 'backup', 'offset': 0, 'limit': 50}),                                 # no schedule filter
             ('timeline?from=10&to=20', 'sessions.timeline', {'from': 10, 'to': 20, 'limit': 3000}),
             ('metrics', 'metrics.buckets', {'by': 'cycle', 'from': 0}),
             ('metrics?by=hour', 'metrics.buckets', {'by': 'hour', 'from': 0}),
@@ -767,16 +769,16 @@ class TestServer(Tmp):
         self.assertEqual([(r['name'], r['enabled']) for r in live['schedules']], [('auditor', True), ('backup', False)])
         self.assertNotIn('audits', live)
         self.assertNotIn('audits', live['counts'])
-        run = {'name': 'schedule-backup-1-x7k2', 'role': 'script', 'cycle': None, 'status': 'done', 'kind': 'script',
-               'schedule': 'backup', 'report': '# Backup\n\nDone.', 'handle': None, 'working_directory': None,
+        run = {'name': 'schedule-backup-1-x7k2', 'role': 'backup', 'cycle': None, 'status': 'done', 'kind': None,
+               'handle': None, 'working_directory': None,
                'started_at': '2024-03-01T02:30:00Z', 'ended_at': '2024-03-01T02:31:00Z'}
         self.add_to_file(sessions={'schedule-backup-1-x7k2': {'row': run, 'removed': True}},
                          schedules={'backup': dict(rows[1], last_session='schedule-backup-1-x7k2', last_status='done',
                                                    last_started_at=run['started_at'], last_ended_at=run['ended_at'])})
         self.assertEqual(self.json('/api/basic/schedules')['rows'][1]['last_status'], 'done')
         got = self.json('/api/basic/session?name=schedule-backup-1-x7k2')['session']
-        self.assertEqual((got['schedule'], got['report'], got['kind']), ('backup', '# Backup\n\nDone.', 'script'))
-        self.assertIsNone(self.json('/api/basic/session?name=cycle3-worker1-cccc')['session']['schedule'])
+        self.assertEqual((got['role'], got['kind']), ('backup', None))             # a schedule's run: its role
+        self.assertNotIn('schedule', self.json('/api/basic/session?name=cycle3-worker1-cccc')['session'])
 
     def test_schedules_on_an_older_10km(self):
         """A loop's 10km without schedules (0.4): the page says it needs an update; nothing else changes."""
@@ -807,9 +809,9 @@ class TestServer(Tmp):
         self.assertEqual(self.calls('schedules.update')[-1]['arguments'],
                          {'name': 'backup', 'enabled': True, 'times': ['@hourly']})
         got = self.json('/api/basic/schedule?name=backup')
-        self.assertEqual((got['enabled'], got['times'], got['run']), (True, ['@hourly'], 'script make backup'))
+        self.assertEqual((got['enabled'], got['times'], got['prompt']), (True, ['@hourly'], 'prompts/backup.md'))
         for name, body in (('schedule-update', {'name': 'backup', 'run': 'script rm -rf /'}),
-                           ('schedule-create', {'name': 'x', 'times': ['@daily'], 'run': 'script id'}),
+                           ('schedule-create', {'name': 'x', 'times': ['@daily'], 'prompt': 'p.md'}),
                            ('schedule-update', {'name': 'backup'})):                  # changes nothing
             self.assertEqual(self.post(name, body)[0], 400, body)
         self.assertEqual(self.calls('schedules.create'), [])
@@ -820,6 +822,8 @@ class TestServer(Tmp):
                                                                            'timeout': None})
         got = self.json('/api/basic/schedule?name=backup')
         self.assertEqual((got['timezone'], got['timeout']), (None, None))
+        self.assertEqual(self.post('schedule-update', {'name': 'backup', 'prompt': 'prompts/other.md'})[1]['code'], 0)
+        self.assertEqual(self.json('/api/basic/schedule?name=backup')['prompt'], 'prompts/other.md')
         code, r = self.post('schedule-run', {'name': 'nope'})                  # 10km refuses: isError
         self.assertEqual(code, 200)
         self.assertIsNone(r['code'])
@@ -829,7 +833,8 @@ class TestServer(Tmp):
         with open(os.path.join(self.state, 'actions.jsonl')) as f:
             log = [json.loads(l) for l in f]
         self.assertEqual([l['argv'][:3] for l in log], [['10km', 'schedule', 'run'], ['msm', 'schedule', 'update'],
-                                                        ['msm', 'schedule', 'update'], ['10km', 'schedule', 'run']])
+                                                        ['msm', 'schedule', 'update'], ['msm', 'schedule', 'update'],
+                                                        ['10km', 'schedule', 'run']])
 
     def test_schedules_without_their_write_tools(self):
         """A server that reads schedules but lacks schedules.update: no schedule actions, the others stay."""
