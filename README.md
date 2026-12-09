@@ -115,16 +115,17 @@ if the two versions differ, the loop's 10km was upgraded after its server starte
 says to restart mtv to reconnect. The sidebar shows mtv's version and the loop's 10km; the
 settings page shows mtv's under *Versions*, and each loop's 10km with that loop under *Loops*.
 
-Issues: from the 10km release after 0.3, an issue's id is a number and its type any label.
+Issues: from 10km 0.4, an issue's id is a number and its type any label.
 mtv refers to an issue as `issue<id>` (`issue12`, in the status view and a session's open
 issues; its page is `#/issue/12`) and heads its page, box and row, and its line in the sidebar's
 *Needs you*, with `Issue 12`. It shows a type other
 than `escalation` as a label, and the issues page filters by `all`, `escalation`, `backlog` and
-each other type the loop has. Your escalations, in the sidebar's *Needs you*, the tab, the
-dashboard's boxes and the list of loops, are `loop.live`'s open escalations assigned to the
-operator (only escalations go to the operator, by the loop's convention). The status view reads
+each other type the loop has. The sidebar's *Needs you*, the tab, the dashboard's boxes and the
+list of loops show `loop.live`'s open escalations (type `escalation`) assigned to the operator,
+so an issue of another type assigned to the operator appears only in the status view, the
+issues page and the page of a session it names. The status view reads
 `10km status --json` format 2, which lists every open issue assigned to the operator and counts
-the other open issues by role and type. On a 10km 0.3.x loop or older, issue ids are uuids, an
+the other open issues by role and type. On a loop before 10km 0.4, issue ids are uuids, an
 escalation is named by the `ESCn` in its title, and the status view reads format 1, as before.
 
 A stopped loop is shown in green when its reason is `done`, and in red for any other reason or
@@ -311,8 +312,6 @@ Because mtv runs the loop's own code, it belongs in the loop's sandbox:
   the loop already has. This is the recommended setup. Note that anything running as that user,
   including the loop's agents, can read mtv's environment (`/proc/<pid>/environ` on Linux), so
   treat `$MTV_TOKEN` as readable by the loop.
-- **Inside the loop's container** (`docker exec -d myloop mtv /home/monkey/loop --host 0.0.0.0`,
-  with the port published to `127.0.0.1`): the same, plus the container's limits.
 - **On the host, for a container loop:** give the loop an `exec` prefix
   (`["docker", "exec", "-i", "myloop"]`, see [Container and remote loops](#container-and-remote-loops)), so its
   `10km mcp` runs in the container, with no bind mount. mtv's user then needs access to the
@@ -320,6 +319,10 @@ Because mtv runs the loop's own code, it belongs in the loop's sandbox:
 - **On another machine, for a remote loop:** an `ssh` prefix runs its `10km mcp` on the loop's
   host as the ssh user; nothing is installed or opened there beyond ssh.
 - **A separate sidecar container** is a different sandbox from the loop's. Keep it read-only.
+  The image has no docker CLI or ssh client, so it watches a bind-mounted local loop:
+  `docker run -v <loop>:<loop> -p 127.0.0.1:8710:8710 ghcr.io/pingdynasty/mtv:0.4.0 <loop> --host 0.0.0.0`
+  It is read-only by default, and the generated token is in `docker logs`. Its user, uid 1000,
+  must be able to write the loop's `.10km/` (see below).
 
 SQLite in WAL mode needs write access to `.10km/` even for reading (for its `-shm` file), so the
 user that runs a loop's `10km mcp` (mtv's user, the ssh user, or the `docker exec` user) must be
@@ -399,16 +402,17 @@ Layout:
 
 mtv's version is `__version__` in `mtv/__init__.py`, `X.Y.Z` in [semantic
 versioning](https://semver.org/). Its major and minor follow the 10km release whose MCP
-interface it reads (mtv 0.3.x reads 10km 0.3's); the patch is mtv's own fixes and features. Between releases it is the next release's version, and `CHANGELOG.md` collects the
-changes under `## [Unreleased] (X.Y.Z)`. The page shows it in the sidebar and on the settings
-page; `mtv --version` prints it.
+interface it reads (mtv 0.4.x reads 10km 0.4's); the patch is mtv's own fixes and features.
+Between releases it stays the last release's version, and `CHANGELOG.md` collects the changes
+under `## [Unreleased]`. The page shows it in the sidebar and on the settings page;
+`mtv --version` prints it.
 
 To release `X.Y.Z`:
 
-1. On a branch, set `__version__ = 'X.Y.Z'` (if it isn't already), and in `CHANGELOG.md`
-   rename `## [Unreleased] (X.Y.Z)` to `## [X.Y.Z] - YYYY-MM-DD`, checking it lists what
-   changed. Run `scripts/check-release vX.Y.Z`, then merge the branch into `main` once CI
-   passes.
+1. On a branch, set `__version__ = 'X.Y.Z'`, and in `CHANGELOG.md` rename `## [Unreleased]`
+   to `## [X.Y.Z] - YYYY-MM-DD`, checking it lists what changed, and add an empty
+   `## [Unreleased]` above it. Run `scripts/check-release vX.Y.Z`, then merge the branch into
+   `main` once CI passes.
 2. Tag that commit on `main` and push the tag:
    `git tag -a vX.Y.Z -m "mtv X.Y.Z" && git push origin vX.Y.Z`.
 3. The image workflow (`.github/workflows/image.yml`) runs `scripts/check-release vX.Y.Z` and
@@ -426,8 +430,6 @@ To release `X.Y.Z`:
    pushing a tag for a patch to an older release moves it there, and so does re-running an
    older tag's run; a manual run on a tag doesn't. Image names are lower-cased for the
    registry.
-4. Start the next version: on `main`, set `__version__` to the next version and add an empty
-   `## [Unreleased] (X.Y.Z)` section to `CHANGELOG.md`.
 
 Builds of `main` (each push, a manual run) publish `:main` and `:sha-<commit>`, never
 `:latest`; a manual run on another branch publishes nothing. Runs of one ref are one at a

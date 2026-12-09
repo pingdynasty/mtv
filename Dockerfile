@@ -1,4 +1,4 @@
-# mtv image. Recommended use: run mtv inside the loop's own container or on the loop's host
+# mtv image. Recommended use: run mtv on the loop's host
 # (see README, "Where to run it"). As a separate container it is a different sandbox: keep it
 # read-only there.
 FROM python:3.12-slim
