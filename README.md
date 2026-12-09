@@ -192,7 +192,8 @@ With `--allow-actions`, the page can answer or resolve escalations, stop, kill, 
 dispatch the loop, stop or cancel an operator session, and on the Schedules page run a schedule
 once, now (*run now*, `10km schedule run`), and change its times, timezone, time-out and whether
 it is enabled (*edit*, `msm schedule update`, sending only the fields that changed: a change of
-times or timezone sets when it is next due from now). Each asks for confirmation first. It doesn't
+times or timezone sets when it is next due from now; a blank timezone is UTC, and a blank
+time-out clears it, so runs take their role's). Each asks for confirmation first. It doesn't
 create schedules or change what one runs (a prompt for an agent, or a shell command): the page
 points to an operator session for that, which runs `msm schedule create` or `update`. A loop
 whose server lacks `schedules.run` or `schedules.update` has these two off, with the reason, and

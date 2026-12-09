@@ -183,14 +183,17 @@ def check_schedules(p, tmp, fails, ro_port):
            and page.locator('#schform input#sf-run, #schform textarea#sf-run').count() == 0)
         page.fill('#sf-times', '@hourly')
         page.check('#sf-en')
+        page.fill('#sf-tz', '')
+        page.fill('#sf-timeout', '')
         dialogs.clear()
         page.click('#sf-save')
         page.wait_for_selector('#toast:has-text("changed")', timeout=10000)
-        ok('edit: asks first, sending only what changed', len(dialogs) == 1 and 'Change schedule backup?' in dialogs[0]
+        ok('edit: asks first, sending only what changed; blank timezone and time-out clear them (null)', len(dialogs) == 1 and 'Change schedule backup?' in dialogs[0]
            and '"enabled":true' in dialogs[0] and '"times":["@hourly"]' in dialogs[0] and 'run' not in dialogs[0].split('Runs:')[0]
-           and 'next due from now' in dialogs[0], dialogs)
+           and 'next due from now' in dialogs[0] and '"timezone":null' in dialogs[0]
+           and '"timeout":null' in dialogs[0] and "timeout: none (the role's)" in dialogs[0], dialogs)
         page.wait_for_function("() => { const r = document.querySelector('#schtab tr[data-n=\"backup\"]'); "
-                               "return r && r.innerText.includes('@hourly') && r.innerText.includes('enabled') }", timeout=10000)
+                               "return r && r.innerText.includes('@hourly') && r.innerText.includes('enabled') && r.innerText.includes('UTC') }", timeout=10000)
         ok('edit: the row shows the change, the form is gone', page.locator('#schform').count() == 0)
         page.click('#schnew a')
         page.wait_for_function("() => location.hash === '#/launch'", timeout=10000)

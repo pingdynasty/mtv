@@ -481,17 +481,16 @@ function schEdit(n){const o=schRows().find(r=>r.name===n);if(!o)return;
 function schForm(){const e=SED,o=e.orig;
  return `<div id="schform"><h2>EDIT SCHEDULE ${esc(o.name)}</h2>
  <label>TIMES, ONE PER LINE (ANY OF THEM FIRES)</label><textarea id="sf-times" style="min-height:60px" oninput="SED.times=this.value" placeholder="0 7 * * 1 (5-field cron), @daily, @hourly, @weekly, @monthly, @cycles 5">${esc(e.times)}</textarea>
- <label>TIMEZONE</label><input id="sf-tz" value="${esc(e.tz)}" placeholder="UTC, or an IANA name such as Europe/Oslo" oninput="SED.tz=this.value">
- <label>TIME-OUT, SECONDS</label><input id="sf-timeout" type="number" min="1" step="1" value="${esc(e.timeout)}" placeholder="none (the role's)" oninput="SED.timeout=this.value" style="max-width:220px">
+ <label>TIMEZONE</label><input id="sf-tz" value="${esc(e.tz)}" placeholder="UTC when blank, or an IANA name such as Europe/Oslo" oninput="SED.tz=this.value">
+ <label>TIME-OUT, SECONDS</label><input id="sf-timeout" type="number" min="1" step="1" value="${esc(e.timeout)}" placeholder="blank: none (the role's)" oninput="SED.timeout=this.value" style="max-width:220px">
  <label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" id="sf-en" style="width:auto" ${e.enabled?'checked':''} onchange="SED.enabled=this.checked">ENABLED</label>
- <label>RUN</label><div class="mono" id="sf-run" style="word-break:break-all">${esc(o.run)}</div><div class="dim" style="font-size:12px;margin-top:4px">To change what it runs, or remove its time-out, use an <a href="#/launch" style="color:inherit" onclick="if(event.metaKey||event.ctrlKey)return true;go('launch');return false">operator session</a>.</div>
+ <label>RUN</label><div class="mono" id="sf-run" style="word-break:break-all">${esc(o.run)}</div><div class="dim" style="font-size:12px;margin-top:4px">To change what it runs, use an <a href="#/launch" style="color:inherit" onclick="if(event.metaKey||event.ctrlKey)return true;go('launch');return false">operator session</a>.</div>
  <div style="margin-top:14px"><button class="b p" id="sf-save" onclick="schSave()">save</button><button class="b" onclick="SED=null;render()">cancel</button></div></div>`}
 async function schSave(){const e=SED,o=e.orig,times=e.times.split('\n').map(x=>x.trim()).filter(Boolean),tz=e.tz.trim(),to=String(e.timeout).trim();
  if(!times.length){toast('Give it at least one time');return}if(to&&!/^[1-9]\d*$/.test(to)){toast('The time-out is a whole number of seconds');return}
- if(!to&&o.timeout!=null){toast('A time-out can\'t be removed here: use an operator session');return}
- const f={};if(times.join('\n')!==o.times.join('\n'))f.times=times;if(tz!==(o.timezone||''))f.timezone=tz;if(to&&+to!==o.timeout)f.timeout=+to;if(!!e.enabled!==!!o.enabled)f.enabled=!!e.enabled;
+  const f={};if(times.join('\n')!==o.times.join('\n'))f.times=times;if(tz!==(o.timezone||''))f.timezone=tz||null;if((to?+to:null)!==(o.timeout??null))f.timeout=to?+to:null;if(!!e.enabled!==!!o.enabled)f.enabled=!!e.enabled;
  if(!Object.keys(f).length){toast('Nothing changed');return}
- const what=Object.entries(f).map(([k,v])=>`${k}: ${k==='times'?v.join(', '):k==='timezone'&&!v?'UTC':v}`).join('\n');
+ const what=Object.entries(f).map(([k,v])=>`${k}: ${k==='times'?v.join(', '):v==null?(k==='timezone'?'UTC':"none (the role's)"):v}`).join('\n');
  if(!confirm(`Change schedule ${o.name}?\n\n${what}${f.times||'timezone' in f?'\n\nA change of times or timezone sets when it is next due from now.':''}\n\nThe previous values are not kept.\n\nRuns: msm schedule update ${shq(o.name)} ${shq(JSON.stringify(f))}`))return;
  const r=await act('schedule-update',Object.assign({name:o.name},f),'schedule '+o.name+' changed');
  if(r.error)return;if(r.code===0){SED=null;delete C[LOOP+'|sch'];render()}else showOut('output',(r.out||'')+(r.err||''))}

@@ -11,7 +11,8 @@ Auditor's sessions, and the Auditor one schedule among any number.
   timezone, its run, whether it is enabled, when it is next due, and its last run, linking to
   its session, with its status and duration; *its sessions* lists its runs on the Sessions page.
   With `--allow-actions`, *run now* (`schedules.run`) and *edit* (times, timezone, time-out,
-  enabled: `schedules.update`, only what changed), each asking first, and a line pointing to an
+  enabled: `schedules.update`, only what changed; a blank timezone or time-out clears it, to UTC
+  or the role's time-out), each asking first, and a line pointing to an
   operator session for a new schedule. mtv doesn't create schedules or change what they run. On
   a loop whose 10km has no schedules, the page says it needs a 10km update.
 - A session's page shows its schedule and its report, and a script run's page says it has no

@@ -199,14 +199,17 @@ def _terminal(cmd, p):
 
 def _schedule_fields(p, names):
     """The schedule fields of `p` among `names`, checked as the page sends them: times a list of
-    non-empty strings (blank ones dropped; at least one), timezone a string ('' for UTC), timeout
-    a whole number of seconds from 1, enabled a boolean. None when one is malformed; 10km checks
-    the rest (cron expressions, zones)."""
+    non-empty strings (blank ones dropped; at least one), timezone a string, or null or '' for UTC
+    (sent as null), timeout a whole number of seconds from 1, or null to clear it (its role's then),
+    enabled a boolean. None when one is malformed; 10km checks the rest (cron expressions, zones)."""
     out = {}
     for k in names:
-        if k not in p or p[k] is None:
+        if k not in p or (p[k] is None and k not in ('timezone', 'timeout')):
             continue
         v = p[k]
+        if v is None:                                   # R58: null clears timezone and timeout
+            out[k] = None
+            continue
         if k == 'times':
             if not isinstance(v, list) or not all(isinstance(t, str) for t in v):
                 return None
@@ -216,7 +219,7 @@ def _schedule_fields(p, names):
         elif k == 'timezone':
             if not isinstance(v, str):
                 return None
-            v = v.strip()
+            v = v.strip() or None                       # UTC
         elif k == 'timeout':
             if isinstance(v, bool) or not isinstance(v, int) or v < 1:
                 return None

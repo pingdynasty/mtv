@@ -403,7 +403,7 @@ class Sessions:
                 else:
                     for k in ('times', 'run', 'timezone', 'timeout', 'enabled'):
                         if k in args:
-                            r[k] = (args[k] or None) if k == 'timezone' else args[k]
+                            r[k] = (args[k] or None) if k == 'timezone' else args[k]   # null clears (R58)
                     if 'times' in args or 'timezone' in args:
                         r['due_at'] = CHANGED_DUE
             self.save(d)

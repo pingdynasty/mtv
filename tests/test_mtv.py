@@ -261,7 +261,7 @@ class TestActions(unittest.TestCase):
                          ('schedules.run', {'name': 'backup'}, ['10km', 'schedule', 'run', 'backup'], True, False))
         u = build('schedule-update', {'name': 'backup', 'times': ['0 7 * * 1', ' ', '@cycles 5 '], 'timezone': '',
                                       'timeout': 60, 'enabled': True, 'operator': 'alice'})   # operator: not passed
-        want = {'times': ['0 7 * * 1', '@cycles 5'], 'timezone': '', 'timeout': 60, 'enabled': True}
+        want = {'times': ['0 7 * * 1', '@cycles 5'], 'timezone': None, 'timeout': 60, 'enabled': True}   # '': UTC
         self.assertEqual((u.tool, u.arguments, u.drives), ('schedules.update', dict(want, name='backup'), False))
         self.assertEqual(u.argv[:4], ['msm', 'schedule', 'update', 'backup'])
         self.assertEqual(json.loads(u.argv[4]), want)
@@ -270,7 +270,7 @@ class TestActions(unittest.TestCase):
                        ('schedule-update', {'name': 'x', 'run': 'script id'}),                       # never the run
                        ('schedule-update', {'name': 'x', 'enabled': True, 'run': 'script id'}),
                        ('schedule-update', {'times': ['@daily']}),                                   # no name
-                       ('schedule-update', {'name': 'x'}),                                           # changes nothing
+                       ('schedule-update', {'name': 'x'}), ('schedule-update', {'name': 'x', 'enabled': None}),  # nothing
                        ('schedule-update', {'name': 'x', 'times': [' ']}), ('schedule-update', {'name': 'x', 'times': '@daily'}),
                        ('schedule-update', {'name': 'x', 'timeout': 0}), ('schedule-update', {'name': 'x', 'timeout': True}),
                        ('schedule-update', {'name': 'x', 'timeout': '60'}), ('schedule-update', {'name': 'x', 'enabled': 1}),
@@ -814,6 +814,12 @@ class TestServer(Tmp):
             self.assertEqual(self.post(name, body)[0], 400, body)
         self.assertEqual(self.calls('schedules.create'), [])
         self.assertEqual(len(self.calls('schedules.update')), 1)
+        code, r = self.post('schedule-update', {'name': 'backup', 'timezone': None, 'timeout': None})   # R58: clear
+        self.assertEqual((code, r['code']), (200, 0))
+        self.assertEqual(self.calls('schedules.update')[-1]['arguments'], {'name': 'backup', 'timezone': None,
+                                                                           'timeout': None})
+        got = self.json('/api/basic/schedule?name=backup')
+        self.assertEqual((got['timezone'], got['timeout']), (None, None))
         code, r = self.post('schedule-run', {'name': 'nope'})                  # 10km refuses: isError
         self.assertEqual(code, 200)
         self.assertIsNone(r['code'])
@@ -823,7 +829,7 @@ class TestServer(Tmp):
         with open(os.path.join(self.state, 'actions.jsonl')) as f:
             log = [json.loads(l) for l in f]
         self.assertEqual([l['argv'][:3] for l in log], [['10km', 'schedule', 'run'], ['msm', 'schedule', 'update'],
-                                                        ['10km', 'schedule', 'run']])
+                                                        ['msm', 'schedule', 'update'], ['10km', 'schedule', 'run']])
 
     def test_schedules_without_their_write_tools(self):
         """A server that reads schedules but lacks schedules.update: no schedule actions, the others stay."""
