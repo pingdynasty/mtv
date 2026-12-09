@@ -767,14 +767,14 @@ class TestServer(Tmp):
         self.assertEqual([(r['name'], r['enabled']) for r in live['schedules']], [('auditor', True), ('backup', False)])
         self.assertNotIn('audits', live)
         self.assertNotIn('audits', live['counts'])
-        run = {'name': 'backup-0001', 'role': 'scheduled', 'cycle': None, 'status': 'done', 'kind': 'script',
+        run = {'name': 'backup1-x7k2', 'role': 'scheduled', 'cycle': None, 'status': 'done', 'kind': 'script',
                'schedule': 'backup', 'report': '# Backup\n\nDone.', 'handle': None, 'working_directory': None,
                'started_at': '2024-03-01T02:30:00Z', 'ended_at': '2024-03-01T02:31:00Z'}
-        self.add_to_file(sessions={'backup-0001': {'row': run, 'removed': True}},
-                         schedules={'backup': dict(rows[1], last_session='backup-0001', last_status='done',
+        self.add_to_file(sessions={'backup1-x7k2': {'row': run, 'removed': True}},
+                         schedules={'backup': dict(rows[1], last_session='backup1-x7k2', last_status='done',
                                                    last_started_at=run['started_at'], last_ended_at=run['ended_at'])})
         self.assertEqual(self.json('/api/basic/schedules')['rows'][1]['last_status'], 'done')
-        got = self.json('/api/basic/session?name=backup-0001')['session']
+        got = self.json('/api/basic/session?name=backup1-x7k2')['session']
         self.assertEqual((got['schedule'], got['report'], got['kind']), ('backup', '# Backup\n\nDone.', 'script'))
         self.assertIsNone(self.json('/api/basic/session?name=cycle3-worker1-cccc')['session']['schedule'])
 

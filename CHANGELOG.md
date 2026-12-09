@@ -15,8 +15,8 @@ Auditor's sessions, and the Auditor one schedule among any number.
   or the role's time-out), each asking first, and a line pointing to an
   operator session for a new schedule. mtv doesn't create schedules or change what they run. On
   a loop whose 10km has no schedules, the page says it needs a 10km update.
-- A session's page shows its schedule and its report, and a script run's page says it has no
-  agent.log. The Sessions page filters by schedule, its role filter has `scheduled`, and the
+- A session's page shows its schedule and its report (a script run's agent.log holds the
+  script's output, shown like any session's). The Sessions page filters by schedule, its role filter has `scheduled`, and the
   timeline has a lane for scheduled sessions.
 - The status view reads `10km status --json` format 3, which lists the schedules (when each is
   next due and its last run) where format 2 counted audits.
