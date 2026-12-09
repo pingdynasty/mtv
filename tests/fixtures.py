@@ -9,7 +9,8 @@ usage.jsonl and dispatch.json. Kinds cover what real loops showed:
   'full'     'basic', plus central/: the loop repo with GOALS/PLAN/LEARNINGS and a project
              repo with commits, a branch tracking another, and uncommitted changes
 
-The loops are brought to 10km's schema by to_v3 and to_v4 (schema=3 stops at 10km 0.3's).
+The loops are brought to 10km's schema by to_v3, to_v4 and to_v5 (schema=3 stops at 10km 0.3's,
+schema=4 at 0.4's).
 
 Git repos are deterministic (fixed names, emails, dates and messages; no host or global git
 config while building), so their commit hashes, and the golden files, are the same everywhere.
@@ -161,8 +162,45 @@ PRAGMA user_version = 4;
     con.commit()
 
 
-def make_loop(root, kind='basic', schema=4):
-    """schema 3: the loop as 10km 0.3.x has it, before to_v4."""
+# The schedules to_v5 adds besides the `auditor` row every loop has (10km's msm init), per fixture:
+# (name, times, timezone, run, timeout, enabled, due_at), created when the loop was last updated.
+SCHEDULES = {
+    'basic': [('backup', '["30 2 * * *", "@cycles 5"]', 'Europe/Oslo', 'script make backup', 600, 0, None)],
+}
+SCHEDULES['full'] = SCHEDULES['basic']
+
+
+def to_v5(con, kind=None):
+    """The loop database as 10km creates it after 0.4 (schema 5, R414; as 10km's
+    tests/mtvfixtures.py to_v5): the loop without last_audit, sessions with schedule (`auditor`
+    for Auditor sessions) and report, the schedules table with msm init's `auditor` row (and
+    the fixture's SCHEDULES), and no audits table."""
+    con.executescript("""
+CREATE TABLE loop_v5 (id INTEGER PRIMARY KEY CHECK (id = 1), current_cycle INTEGER NOT NULL,
+  last_issue INTEGER NOT NULL DEFAULT 0, phase TEXT NOT NULL, stopped INTEGER NOT NULL, reason TEXT,
+  updated_at TEXT NOT NULL);
+INSERT INTO loop_v5 SELECT id, current_cycle, last_issue, phase, stopped, reason, updated_at FROM loop;
+DROP TABLE loop;
+ALTER TABLE loop_v5 RENAME TO loop;
+ALTER TABLE sessions ADD COLUMN schedule TEXT;
+ALTER TABLE sessions ADD COLUMN report TEXT;
+UPDATE sessions SET schedule = 'auditor' WHERE role = 'auditor';
+CREATE TABLE schedules (name TEXT PRIMARY KEY, times TEXT NOT NULL, timezone TEXT, run TEXT NOT NULL,
+  timeout INTEGER, enabled INTEGER NOT NULL DEFAULT 1, due_at TEXT, last_session TEXT,
+  created_at TEXT NOT NULL);
+INSERT INTO schedules (name, times, run, due_at, created_at) SELECT 'auditor', '["0 7 * * *"]',
+  'prompt prompts/auditor.md', '2026-11-24T07:00:00Z', updated_at FROM loop;
+DROP TABLE audits;
+PRAGMA user_version = 5;
+""")
+    for row in SCHEDULES.get(kind, ()):
+        con.execute('INSERT INTO schedules (name, times, timezone, run, timeout, enabled, due_at, created_at) '
+                    'SELECT ?, ?, ?, ?, ?, ?, ?, updated_at FROM loop', row)
+    con.commit()
+
+
+def make_loop(root, kind='basic', schema=5):
+    """schema 3 or 4: the loop as 10km 0.3.x or 0.4 has it, before to_v4 or to_v5."""
     dot = os.path.join(root, '.10km')
     os.makedirs(dot, exist_ok=True)
     con = sqlite3.connect(os.path.join(dot, 'loop.db'))
@@ -209,8 +247,6 @@ def make_loop(root, kind='basic', schema=4):
           "'operator', 'planner', 'low', null, 'open', null, '2026-11-19T13:00:00Z', null, null, null)")
         x("insert into issues values ('b2-0000', 'backlog', 'Old item', null, null, 'worker', 'planner', 'high', null, "
           "'resolved', null, '2026-11-18T13:00:00Z', null, '2026-11-19T08:00:00Z', 'Done in cycle 2.')")
-        x("insert into audits values (1, '{\"from\": \"2026-11-18T00:00:00Z\", \"to\": \"2026-11-19T00:00:00Z\"}', "
-          "'# Audit 1\n\nGREEN. Two cycles.', '2026-11-19T08:30:00Z')")
         with open(os.path.join(dot, 'dispatch.json'), 'w') as f:
             json.dump({'started_at': '2026-11-20T12:00:00Z', 'finished_at': '2026-11-20T12:00:01Z', 'result': 'ok'}, f)
     elif kind == 'mixed':
@@ -244,6 +280,8 @@ def make_loop(root, kind='basic', schema=4):
     to_v3(con)
     if schema >= 4:
         to_v4(con)
+    if schema >= 5:
+        to_v5(con, kind)
     con.close()
     _write_usage(dot, usage)
     if kind == 'full':

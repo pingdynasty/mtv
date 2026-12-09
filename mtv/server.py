@@ -4,7 +4,9 @@
     GET  /static/...                bundled assets (ECharts, xterm.js and its fit addon)
     GET  /api/loops                 watched loops and their state in one line each
     GET  /api/<loop>/live           small live state, with an ETag (304 when unchanged)
-    GET  /api/<loop>/{cycles,issues,cycle,task,issue,audit,audits,session,metrics,timeline,docs,log}
+    GET  /api/<loop>/{cycles,issues,cycle,task,issue,sessions,session,metrics,timeline,docs,log}
+    GET  /api/<loop>/schedules      schedules.list's rows (loops.schedule), or `unsupported` with why
+    GET  /api/<loop>/schedule?name= schedules.get
     GET  /api/<loop>/status         status.get's object as `status` (10km 0.2), else status.report's text
     GET  /api/<loop>/worktrees?name=<session>    sessions.worktrees, with explicit limits (M84)
     GET  /api/<loop>/opsession?name=<session>    an operator session's page: state and worktrees
@@ -16,7 +18,7 @@
     POST /api/<loop>/action/terminal-lease   become the one tab that types into a terminal
 
 Every /api/<loop>/... route is a call of the loop's MCP tools (mtv/loops.py), with
-the limits mtv 0.1's page relied on passed explicitly (pages of 50, every audit, a
+the limits mtv 0.1's page relied on passed explicitly (pages of 50, a
 3000-span timeline, a 2 MB agent.log tail, all metrics), so routes return 0.1's
 shapes. The live view is rebuilt when loop.changes says the loop changed (M37-M39);
 its ETag is a hash of the body. A loop whose server can't be used answers 503
@@ -41,16 +43,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 from . import __version__
-from .actions import Actions, build, issue_id
+from .actions import SCHEDULE_ACTIONS, Actions, build, issue_id
 from .client import ToolError
-from .loops import STATUS_TOOL, TERMINAL_TOOLS, LoopUnavailable
+from .loops import SCHEDULE_TOOLS, SCHEDULE_WRITE_TOOLS, STATUS_TOOL, TERMINAL_TOOLS, LoopUnavailable, schedule
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
 # The explicit limits of mtv 0.1's data layer (10km's tests/mcpcalls.py MTV_LIMITS).
 PAGE = 50                  # cycles and issues: pages of 50, at most 500
 PAGE_MAX = 500
-AUDITS_LIMIT = 500         # 0.1 listed every audit
 TIMELINE_LIMIT = 3000      # 0.1 kept the last 3000 spans
 LOG_TAIL = 2_000_000       # 0.1 read the last 2 MB of agent.log
 BUCKETS = ('cycle', 'hour', 'day', 'month')
@@ -64,8 +65,9 @@ TERM_POLL = 65536          # sessions.terminal_read's max_bytes for the page's p
 TERM_REPLAY = 1 << 20      # opening the page replays the last 1 MB of terminal.log (spec §4 task B)
 TERM_CHUNK = 256 * 1024    # ... in chunks of this size
 LEASE_TOKEN = re.compile(r'[A-Za-z0-9_-]{16,64}')   # a tab's proposed lease token
-STATUS_FORMATS = (1, 2)     # the `10km status --json` formats the page reads (10km's docs/usage.md):
-                            # 1 from 10km 0.2 and 0.3, 2 (R394, other_issues) from the next
+STATUS_FORMATS = (1, 2, 3)  # the `10km status --json` formats the page reads (10km's docs/usage.md):
+                            # 1 from 10km 0.2 and 0.3, 2 (R394, other_issues) from 0.4, 3 (R431,
+                            # schedules for audits) from the next
 LEASE_TTL = 15.0           # seconds a terminal's writer lease lasts unless renewed
 XTERM = ('xterm.js', 'xterm.css')    # in static/vendor/, with XTERM-LICENSE and XTERM-NOTICE (README)
 FIT = 'addon-fit.js'                 # xterm.js's fit addon, in static/vendor/ with ADDON-FIT-LICENSE
@@ -173,7 +175,20 @@ class App:
         st = self._actions_state(loop)
         st['sessions'] = self.sessions_state(loop, st)
         st['terminal'] = self.terminal_state(loop, st['sessions'])
+        st['schedules'] = self.schedules_state(loop, st)
         return st
+
+    def schedules_state(self, loop, st):
+        """{enabled, reason}: whether the Schedules page may run schedules now and change their
+        times, timezone, time-out and enabled (actions on, and the loop's server has the schedule
+        write tools, M117; a server without them keeps every other action)."""
+        if not st['enabled']:
+            return {'enabled': False, 'reason': st['reason']}
+        missing = loop.missing_write_tools(SCHEDULE_WRITE_TOOLS) if loop is not None else None
+        if missing:
+            return {'enabled': False, 'reason': f"The loop's MCP server lacks {', '.join(missing)}: "
+                                                'it needs a 10km update.'}
+        return {'enabled': True, 'reason': ''}
 
     def terminal_state(self, loop, sessions):
         """{enabled, reason, xterm, fit}: whether the page may start interactive sessions and
@@ -283,13 +298,20 @@ class App:
                 if a.get(k):
                     args[k] = a[k]
             return self.get(loop, 'issues.list', args)
-        if path == 'audits':                                         # M49
-            return self.get(loop, 'audits.list', {'limit': AUDITS_LIMIT})
-        if path in ('cycle', 'audit'):                               # M46
+        if path == 'schedules':                                      # M115
+            if not loop.has_tool(SCHEDULE_TOOLS[0]):
+                return {'rows': [], 'unsupported': "This loop's 10km has no schedules (schedules.list): it "
+                                                   'needs a 10km update.'}
+            return {'rows': [schedule(r) for r in self.get(loop, 'schedules.list').get('rows') or []]}
+        if path == 'schedule':                                       # M115: unknown name is isError
+            if not a.get('name') or not loop.has_tool(SCHEDULE_TOOLS[1]):
+                raise NotFound('not found')
+            return schedule(self.get(loop, 'schedules.get', {'name': a['name']}))
+        if path == 'cycle':                                          # M46
             i = _int(a.get('id'))
             if i is None:
                 raise NotFound('not found')
-            return self.get(loop, path + 's.get', {'id': i})
+            return self.get(loop, 'cycles.get', {'id': i})
         if path == 'issue':                                          # M46; R409: an integer
             i = issue_id(a.get('id'))
             if i is None:
@@ -302,7 +324,7 @@ class App:
         if path == 'sessions':                                       # M113: the History page
             off, lim = _page(a)
             args = {'offset': off, 'limit': lim}
-            for k in ('role', 'status', 'q'):
+            for k in ('role', 'status', 'schedule', 'q'):            # schedule: M116
                 if a.get(k):
                     args[k] = a[k]
             if a.get('closed') in ('true', 'false'):
@@ -709,6 +731,9 @@ def make_handler(app):
                 return self.send(403, {'error': st['reason'], 'argv': action.argv})
             if action.drives and not st['sessions']['enabled']:      # spec §4: allow_sessions
                 return self.send(403, {'error': st['sessions']['reason'], 'argv': action.argv})
+            if action.cmd in SCHEDULE_ACTIONS:                       # M117
+                if not st['schedules']['enabled']:
+                    return self.send(403, {'error': st['schedules']['reason'], 'argv': action.argv})
             if action.cmd in TERMINAL_CMDS and not st['terminal']['enabled']:
                 return self.send(403, {'error': st['terminal']['reason'], 'argv': action.argv})
             if action.cmd in LEASED and not app.holds(loop, p.get('name'), p.get('lease')):

@@ -23,6 +23,12 @@ sessions.restart_interactive(name) (M96); `terminal-write` (base64 `data`) and
 All four drive a session. The two terminal actions aren't logged (`logged` false): the
 action log never holds keystrokes; the server logs that a terminal was opened instead.
 
+Schedules (10km after 0.4, M117): `schedule-run` is schedules.run(name), run once now, and
+`schedule-update` schedules.update(name, <the fields to change>: times, timezone, timeout,
+enabled). mtv never sets what a schedule runs (its `run`, a prompt for an agent or a shell
+command) nor creates one (schedules.create): an operator session does that, with msm. Both
+actions need allow_actions only. SCHEDULE_ACTIONS maps each to its tool.
+
 Actions mtv 0.1 had that no tool serves (`doctor`, `stop`, `metrics`) answer "not
 available"; the page shows 10km metrics' figures from sessions.search and metrics.buckets.
 """
@@ -64,6 +70,14 @@ class Action:
 
     def __repr__(self):
         return f'Action({self.cmd!r}, {self.tool!r}, {self.arguments!r})'
+
+
+# Schedule actions: name -> the write tool (M117). The commands they run are 10km's (mcpwrite.py).
+SCHEDULE_ACTIONS = {
+    'schedule-run': 'schedules.run',
+    'schedule-update': 'schedules.update',
+}
+SCHEDULE_CHANGES = ('times', 'timezone', 'timeout', 'enabled')   # what an update may give (never run)
 
 
 def _s(p, k):
@@ -127,6 +141,8 @@ def build(cmd, p):
             return None
         return Action(cmd, 'sessions.start_one_shot', {'user': user, 'message': message},
                       ['10km', 'session', 'start', user, '--detach', '--', message], drives=True)
+    if cmd in SCHEDULE_ACTIONS:                         # M117
+        return _schedule(cmd, p)
     if cmd in TERMINAL_COMMANDS:                        # spec §4 task B (M96, M98, M99)
         return _terminal(cmd, p)
     if cmd in ('answer', 'resolve'):                    # M58, M59, M60, M62
@@ -179,6 +195,49 @@ def _terminal(cmd, p):
         return None
     return Action(cmd, 'sessions.terminal_resize', {'name': name, 'cols': cols, 'rows': rows},
                   ['sessions.terminal_resize', name, str(cols), str(rows)], drives=True, logged=False)
+
+
+def _schedule_fields(p, names):
+    """The schedule fields of `p` among `names`, checked as the page sends them: times a list of
+    non-empty strings (blank ones dropped; at least one), timezone a string ('' for UTC), timeout
+    a whole number of seconds from 1, enabled a boolean. None when one is malformed; 10km checks
+    the rest (cron expressions, zones)."""
+    out = {}
+    for k in names:
+        if k not in p or p[k] is None:
+            continue
+        v = p[k]
+        if k == 'times':
+            if not isinstance(v, list) or not all(isinstance(t, str) for t in v):
+                return None
+            v = [t.strip() for t in v if t.strip()]
+            if not v:
+                return None
+        elif k == 'timezone':
+            if not isinstance(v, str):
+                return None
+            v = v.strip()
+        elif k == 'timeout':
+            if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+                return None
+        elif k == 'enabled':
+            if not isinstance(v, bool):
+                return None
+        out[k] = v
+    return out
+
+
+def _schedule(cmd, p):
+    name = _s(p, 'name').strip()
+    if not name:
+        return None
+    tool = SCHEDULE_ACTIONS[cmd]
+    if cmd == 'schedule-run':
+        return Action(cmd, tool, {'name': name}, ['10km', 'schedule', 'run', name])
+    fields = _schedule_fields(p, SCHEDULE_CHANGES)
+    if fields is None or not fields or p.get('run') is not None:   # changes something, never the run
+        return None
+    return Action(cmd, tool, {'name': name, **fields}, ['msm', 'schedule', 'update', name, json.dumps(fields)])
 
 
 def _result(action, data):

@@ -27,7 +27,7 @@ sys.path.insert(0, HERE)
 from mtv import __version__ as mtv_version, client, config, loops   # noqa: E402
 from mtv.actions import Actions, build, issue_id                    # noqa: E402
 from mtv.client import Backoff                                      # noqa: E402
-from mtv.loops import Loop, LoopUnavailable, from_config, server_env, unwrap  # noqa: E402
+from mtv.loops import Loop, LoopUnavailable, from_config, schedule, server_env, unwrap  # noqa: E402
 from mtv.server import STATE_LABELS, App, op_state, op_user, serve  # noqa: E402
 
 # Never the operator's own settings (~/.config/mtv/config.json): a path that can't exist.
@@ -254,10 +254,43 @@ class TestActions(unittest.TestCase):
             self.assertIsNone(build(cmd, p), (cmd, p))
 
 
+    def test_schedule_actions(self):
+        """M117: run now and changes, each one tool call; never create, nor change what one runs."""
+        r = build('schedule-run', {'name': ' backup '})
+        self.assertEqual((r.tool, r.arguments, r.argv, r.writes, r.drives),
+                         ('schedules.run', {'name': 'backup'}, ['10km', 'schedule', 'run', 'backup'], True, False))
+        u = build('schedule-update', {'name': 'backup', 'times': ['0 7 * * 1', ' ', '@cycles 5 '], 'timezone': '',
+                                      'timeout': 60, 'enabled': True, 'operator': 'alice'})   # operator: not passed
+        want = {'times': ['0 7 * * 1', '@cycles 5'], 'timezone': '', 'timeout': 60, 'enabled': True}
+        self.assertEqual((u.tool, u.arguments, u.drives), ('schedules.update', dict(want, name='backup'), False))
+        self.assertEqual(u.argv[:4], ['msm', 'schedule', 'update', 'backup'])
+        self.assertEqual(json.loads(u.argv[4]), want)
+        for cmd, p in (('schedule-run', {}), ('schedule-run', {'name': ' '}),
+                       ('schedule-create', {'name': 'x', 'times': ['@daily'], 'run': 'prompt p'}),   # no such action
+                       ('schedule-update', {'name': 'x', 'run': 'script id'}),                       # never the run
+                       ('schedule-update', {'name': 'x', 'enabled': True, 'run': 'script id'}),
+                       ('schedule-update', {'times': ['@daily']}),                                   # no name
+                       ('schedule-update', {'name': 'x'}),                                           # changes nothing
+                       ('schedule-update', {'name': 'x', 'times': [' ']}), ('schedule-update', {'name': 'x', 'times': '@daily'}),
+                       ('schedule-update', {'name': 'x', 'timeout': 0}), ('schedule-update', {'name': 'x', 'timeout': True}),
+                       ('schedule-update', {'name': 'x', 'timeout': '60'}), ('schedule-update', {'name': 'x', 'enabled': 1}),
+                       ('schedule-update', {'name': 'x', 'timezone': 3})):
+            self.assertIsNone(build(cmd, p), (cmd, p))
+
+
 class TestLoops(Tmp):
+    def test_schedule_row(self):
+        """loops.schedule: the one place that reads 10km's schedule fields (M115)."""
+        r = schedule({'name': 'backup', 'times': '["@daily"]', 'enabled': 0, 'extra': 1})
+        self.assertEqual(r, dict(dict.fromkeys(loops.SCHEDULE_FIELDS), name='backup', times=['@daily'], enabled=False))
+        self.assertEqual(schedule({'times': ['@hourly'], 'enabled': True})['times'], ['@hourly'])
+        self.assertEqual(schedule({'times': 'not json'})['times'], ['not json'])
+        self.assertEqual(schedule({'times': None})['times'], [])
+        self.assertEqual(schedule(None)['enabled'], False)
+
     def test_unwrap(self):                                                   # M41
         self.assertEqual(unwrap('loop.schema', {'user_version': 2, 'supported': True, 'missing': {}}), [2, True, {}])
-        self.assertEqual(unwrap('audits.list', {'rows': [1]}), [1])
+        self.assertEqual(unwrap('schedules.list', {'rows': [1]}), {'rows': [1]})  # a new tool: as it is
         self.assertEqual(unwrap('docs.get', {'name': 'GOALS', 'text': 'g'}), 'g')
         self.assertEqual(unwrap('repos.status', {'repos': []}), [])
         self.assertEqual(unwrap('loop.live', {'a': 1}), {'a': 1})
@@ -545,7 +578,7 @@ class TestServer(Tmp):
         ls = self.json('/api/loops')['loops']
         self.assertEqual([l['id'] for l in ls], ['basic', 'mixed', 'gone'])
         self.assertEqual(ls[0]['escalations'], 2)        # loop.live's open escalations to the operator
-        self.assertEqual(ls[0]['schema'], {'version': 4, 'supported': True, 'missing': {}})   # M41 unwrapped
+        self.assertEqual(ls[0]['schema'], {'version': 5, 'supported': True, 'missing': {}})   # M41 unwrapped
         self.assertEqual((ls[0]['current_cycle'], ls[0]['phase']), (3, 'execute'))
         self.assertIn('error', ls[2])
         self.assertEqual(self.req('/api/basic/cycle?id=999')[0], 404)        # isError: unknown id (M46)
@@ -560,14 +593,14 @@ class TestServer(Tmp):
     def test_routes_return_01_shapes(self):
         """Routes give what mtv 0.1 gave (the golden files), M41 wrappers removed."""
         self.start()
-        self.assertEqual(self.json('/api/basic/audits'), self.golden('basic', 'audits.list'))
+        self.assertEqual(self.req('/api/basic/audits')[0], 404)              # gone: schedules replace them
+        self.assertEqual(self.req('/api/basic/audit?id=1')[0], 404)
         self.assertEqual(self.json('/api/mixed/cycle?id=2'),
                          dict(self.golden('mixed', 'cycles.get-2'), imported=True))   # M73
         self.assertEqual(self.json('/api/basic/task?id=1-1-0000-0000'), self.golden('basic', 'tasks.get-1-1-0000-0000'))
         self.assertEqual(self.json('/api/basic/issue?id=2'),                 # R409: numbered, ESC1 is 2
                          dict(self.golden('basic', 'issues.get-e1-0000'), id=2))
         self.assertEqual(self.json('/api/basic/issue?id=issue2')['id'], 2)   # as 10km names it in text
-        self.assertIn('GREEN', self.json('/api/basic/audit?id=1')['summary'])
         self.assertIsNone(self.json('/api/basic/session?name=cycle1-worker1-cccc')['session'])   # usage only
         log = self.json('/api/basic/log?session=cycle3-worker1-cccc')
         self.assertEqual([e['k'] for e in log['events']], ['text', 'say', 'tool', 'result'])
@@ -602,12 +635,12 @@ class TestServer(Tmp):
              {'type': 'escalation', 'status': 'open', 'assignee_role': 'operator', 'offset': 0, 'limit': 50}),
             ('issues?assigner_role=operator&severity=high&q=lic', 'issues.list',
              {'assigner_role': 'operator', 'severity': 'high', 'q': 'lic', 'offset': 0, 'limit': 50}),
-            ('audits', 'audits.list', {'limit': 500}),
+            ('schedules', 'schedules.list', {}),                                     # M115
+            ('schedule?name=backup', 'schedules.get', {'name': 'backup'}),
             ('cycle?id=2', 'cycles.get', {'id': 2}),
             ('task?id=1-1-0000-0000', 'tasks.get', {'id': '1-1-0000-0000'}),
             ('issue?id=2', 'issues.get', {'id': 2}),                              # R409: an integer
             ('issue?id=issue2', 'issues.get', {'id': 2}),
-            ('audit?id=1', 'audits.get', {'id': 1}),
             ('session?name=cycle3-worker1-cccc', 'sessions.get', {'name': 'cycle3-worker1-cccc'}),
             ('log?session=cycle3-worker1-cccc', 'sessions.log', {'name': 'cycle3-worker1-cccc', 'tail_bytes': 2000000}),
             ('timeline', 'sessions.timeline', {'from': 0, 'limit': 3000}),
@@ -615,6 +648,8 @@ class TestServer(Tmp):
             ('sessions?role=worker&status=done&closed=true&q=w1&cycle=3&offset=50', 'sessions.search',
              {'role': 'worker', 'status': 'done', 'closed': True, 'q': 'w1', 'cycle': 3, 'offset': 50, 'limit': 50}),
             ('sessions?closed=bogus&cycle=x', 'sessions.search', {'offset': 0, 'limit': 50}),
+            ('sessions?schedule=backup&role=scheduled', 'sessions.search',                # M116
+             {'schedule': 'backup', 'role': 'scheduled', 'offset': 0, 'limit': 50}),
             ('timeline?from=10&to=20', 'sessions.timeline', {'from': 10, 'to': 20, 'limit': 3000}),
             ('metrics', 'metrics.buckets', {'by': 'cycle', 'from': 0}),
             ('metrics?by=hour', 'metrics.buckets', {'by': 'hour', 'from': 0}),
@@ -709,6 +744,105 @@ class TestServer(Tmp):
         """A server without sessions.done or issues.create_backlog keeps its actions: mtv calls neither."""
         self.start(allow=True, extra=('--drop', 'sessions.done', '--drop', 'issues.create_backlog'))
         self.assertTrue(self.json('/api/basic/live')['actions']['enabled'])
+
+    def add_to_file(self, **kw):
+        """Add to the fake's --sessions file: sessions (name -> entry) and schedules (name -> row)."""
+        with open(self.sessions) as f:
+            d = json.load(f)
+        for k, v in kw.items():
+            d.setdefault(k, {}).update(v)
+        with open(self.sessions, 'w') as f:
+            json.dump(d, f)
+
+    def test_schedules(self):
+        """M115: the Schedules page's rows, loop.live's schedules, and a schedule's run on its session."""
+        self.start()
+        rows = self.json('/api/basic/schedules')['rows']
+        self.assertEqual([r['name'] for r in rows], ['auditor', 'backup'])
+        self.assertEqual(rows[1], self.golden('basic', 'schedules.get-backup'))
+        self.assertEqual(self.json('/api/basic/schedule?name=auditor'), self.golden('basic', 'schedules.get-auditor'))
+        self.assertEqual(self.req('/api/basic/schedule?name=nope')[0], 404)      # isError: unknown
+        self.assertEqual(self.req('/api/basic/schedule')[0], 404)
+        live = self.json('/api/basic/live')
+        self.assertEqual([(r['name'], r['enabled']) for r in live['schedules']], [('auditor', True), ('backup', False)])
+        self.assertNotIn('audits', live)
+        self.assertNotIn('audits', live['counts'])
+        run = {'name': 'backup-0001', 'role': 'scheduled', 'cycle': None, 'status': 'done', 'kind': 'script',
+               'schedule': 'backup', 'report': '# Backup\n\nDone.', 'handle': None, 'working_directory': None,
+               'started_at': '2024-03-01T02:30:00Z', 'ended_at': '2024-03-01T02:31:00Z'}
+        self.add_to_file(sessions={'backup-0001': {'row': run, 'removed': True}},
+                         schedules={'backup': dict(rows[1], last_session='backup-0001', last_status='done',
+                                                   last_started_at=run['started_at'], last_ended_at=run['ended_at'])})
+        self.assertEqual(self.json('/api/basic/schedules')['rows'][1]['last_status'], 'done')
+        got = self.json('/api/basic/session?name=backup-0001')['session']
+        self.assertEqual((got['schedule'], got['report'], got['kind']), ('backup', '# Backup\n\nDone.', 'script'))
+        self.assertIsNone(self.json('/api/basic/session?name=cycle3-worker1-cccc')['session']['schedule'])
+
+    def test_schedules_on_an_older_10km(self):
+        """A loop's 10km without schedules (0.4): the page says it needs an update; nothing else changes."""
+        self.start(allow=True, extra=('--drop', 'schedules.list', '--drop', 'schedules.get', '--drop', 'schedules.run'))
+        r = self.json('/api/basic/schedules')
+        self.assertEqual(r['rows'], [])
+        self.assertIn('needs a 10km update', r['unsupported'])
+        self.assertEqual(self.req('/api/basic/schedule?name=backup')[0], 404)
+        st = self.json('/api/basic/live')['actions']
+        self.assertTrue(st['enabled'])                                     # the other actions stay
+        self.assertFalse(st['schedules']['enabled'])
+        self.assertIn('schedules.run', st['schedules']['reason'])
+        code, d = self.post('schedule-run', {'name': 'backup'})
+        self.assertEqual(code, 403)
+        self.assertIn('schedules.run', d['error'])
+        self.assertEqual(self.calls('schedules.run'), [])
+
+    def test_schedule_actions(self):
+        """M117 with --allow-actions: run now and changes; no create, no change of what one runs."""
+        self.start(allow=True)
+        self.assertEqual(self.json('/api/basic/live')['actions']['schedules'], {'enabled': True, 'reason': ''})
+        code, r = self.post('schedule-run', {'name': 'backup'})
+        self.assertEqual((code, r['code'], r['argv']), (200, 0, ['10km', 'schedule', 'run', 'backup']))
+        self.assertEqual(self.calls('schedules.run')[-1]['arguments'], {'name': 'backup'})
+        self.assertEqual(self.json('/api/basic/schedule?name=backup')['due_at'], '2024-03-01T12:30:00Z')
+        code, r = self.post('schedule-update', {'name': 'backup', 'enabled': True, 'times': ['@hourly']})
+        self.assertEqual((code, r['code']), (200, 0))
+        self.assertEqual(self.calls('schedules.update')[-1]['arguments'],
+                         {'name': 'backup', 'enabled': True, 'times': ['@hourly']})
+        got = self.json('/api/basic/schedule?name=backup')
+        self.assertEqual((got['enabled'], got['times'], got['run']), (True, ['@hourly'], 'script make backup'))
+        for name, body in (('schedule-update', {'name': 'backup', 'run': 'script rm -rf /'}),
+                           ('schedule-create', {'name': 'x', 'times': ['@daily'], 'run': 'script id'}),
+                           ('schedule-update', {'name': 'backup'})):                  # changes nothing
+            self.assertEqual(self.post(name, body)[0], 400, body)
+        self.assertEqual(self.calls('schedules.create'), [])
+        self.assertEqual(len(self.calls('schedules.update')), 1)
+        code, r = self.post('schedule-run', {'name': 'nope'})                  # 10km refuses: isError
+        self.assertEqual(code, 200)
+        self.assertIsNone(r['code'])
+        self.assertIn('no schedule', r['err'])
+        self.assertEqual(self.post('schedule-run', {'name': 'backup'},
+                                   {'Origin': 'http://evil.example'})[0], 403)        # cross-origin
+        with open(os.path.join(self.state, 'actions.jsonl')) as f:
+            log = [json.loads(l) for l in f]
+        self.assertEqual([l['argv'][:3] for l in log], [['10km', 'schedule', 'run'], ['msm', 'schedule', 'update'],
+                                                        ['10km', 'schedule', 'run']])
+
+    def test_schedules_without_their_write_tools(self):
+        """A server that reads schedules but lacks schedules.update: no schedule actions, the others stay."""
+        self.start(allow=True, extra=('--drop', 'schedules.update'))
+        st = self.json('/api/basic/live')['actions']
+        self.assertTrue(st['enabled'])
+        self.assertEqual(st['schedules'], {'enabled': False, 'reason': "The loop's MCP server lacks schedules.update: "
+                                                                       'it needs a 10km update.'})
+        self.assertEqual(len(self.json('/api/basic/schedules')['rows']), 2)
+        self.assertEqual(self.post('schedule-run', {'name': 'backup'})[0], 403)
+        self.assertEqual(self.post('resume', {})[0], 200)
+        self.assertEqual(self.calls('schedules.run'), [])
+
+    def test_schedule_actions_off(self):
+        self.start()
+        st = self.json('/api/basic/live')['actions']['schedules']
+        self.assertFalse(st['enabled'])
+        self.assertEqual(self.post('schedule-run', {'name': 'backup'})[0], 403)
+        self.assertEqual(self.calls('schedules.run'), [])
 
     def test_actions_off_and_allow_list(self):
         self.start()
@@ -846,8 +980,8 @@ class TestTenkm03(Tmp):
 
 class TestStatusAndVersions(Tmp):
     """10km 0.2's status.get (M114) and the loops' 10km versions (M12), feature-detected in
-    tools/list: 'new' is a loop with status.get (tests/golden_status/rich.json, format 2, as 10km
-    after 0.3 gives it; its serverInfo version is the fake's 0.2.0), 'old' a 10km 0.1.0
+    tools/list: 'new' is a loop with status.get (tests/golden_status/rich.json, format 3, as 10km
+    after 0.4 gives it; its serverInfo version is the fake's 0.2.0), 'old' a 10km 0.1.0
     one, without status.get and with a git describe as its serverInfo version."""
     STATUS = os.path.join(HERE, 'golden_status')
     OLD_VERSION = 'v0.1.0-4-g1a2b3c4'
@@ -903,10 +1037,10 @@ class TestStatusAndVersions(Tmp):
         self.assertIn('no database', st['err'])
 
     def test_unknown_status_format_falls_back_to_text(self):
-        self.start(status=self.status_file(dict(self.rich(), format=3)))
+        self.start(status=self.status_file(dict(self.rich(), format=4)))
         st = self.json('/api/new/status')
         self.assertEqual(st['out'], 'loop: running\n')
-        self.assertIn('format 3', st['note'])
+        self.assertIn('format 4', st['note'])
 
     def settle(self, name='new'):
         """Wait for the loop's background status.get (one per server start), if one started."""

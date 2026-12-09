@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+This release reads the next 10km's schedules (schema 5): audits become the reports of the
+Auditor's sessions, and the Auditor one schedule among any number.
+
+### Added
+
+- A Schedules page (the sidebar's *Schedules*, `#/schedules`): each schedule's times and
+  timezone, its run, whether it is enabled, when it is next due, and its last run, linking to
+  its session, with its status and duration; *its sessions* lists its runs on the Sessions page.
+  With `--allow-actions`, *run now* (`schedules.run`) and *edit* (times, timezone, time-out,
+  enabled: `schedules.update`, only what changed), each asking first, and a line pointing to an
+  operator session for a new schedule. mtv doesn't create schedules or change what they run. On
+  a loop whose 10km has no schedules, the page says it needs a 10km update.
+- A session's page shows its schedule and its report, and a script run's page says it has no
+  agent.log. The Sessions page filters by schedule, its role filter has `scheduled`, and the
+  timeline has a lane for scheduled sessions.
+- The status view reads `10km status --json` format 3, which lists the schedules (when each is
+  next due and its last run) where format 2 counted audits.
+
+### Removed
+
+- The Audits page, its sidebar section, the dashboard's audit count and the status view's, and
+  `/api/<loop>/audits` and `/api/<loop>/audit`: mtv no longer calls `audits.list` or
+  `audits.get`, nor needs them (10km removes them). An audit is now the report on an Auditor
+  session's page.
+
 ## [0.4.0] - 2026-12-06
 
 This release reads 10km 0.4.0's MCP interface (generic issues, integer issue ids, status

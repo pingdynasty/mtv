@@ -21,6 +21,7 @@ the prefix's command sees it: mtv never reads it on the host. The same environme
 rules apply to the prefix's command (docker passes none of it into the container),
 and an old 10km, a crash and the restarts work the same through it.
 """
+import json
 import os
 import shlex
 import sys
@@ -33,7 +34,7 @@ from .client import Client, ClientError, Reconnector, Backoff, ToolError  # noqa
 # What server.py's routes call (spec §2's read-tool table): a server without one
 # of them needs a 10km update (client.MissingToolsError).
 READ_TOOLS = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get',
-              'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.log',
+              'issues.list', 'issues.get', 'sessions.get', 'sessions.log',
               'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
               'status.report')
 # The write tools mtv's actions call (M58-M60, M62-M65, M83); absent with --read-only (M31).
@@ -48,6 +49,16 @@ SESSION_TOOLS = ('sessions.start_one_shot',)
 # terminal, everything else works. sessions.terminal_read is the one read tool.
 TERMINAL_TOOLS = ('sessions.start_interactive', 'sessions.restart_interactive', 'sessions.terminal_write',
                   'sessions.terminal_resize', 'sessions.terminal_read')
+# Schedules (10km after 0.4, M115-M117), optional: a loop on an older 10km has none, and the
+# Schedules page says it needs a 10km update. The read tools serve the page; the write tools
+# its buttons (spec: actions), each refused on its own when the loop's server lacks it.
+SCHEDULE_TOOLS = ('schedules.list', 'schedules.get')
+SCHEDULE_WRITE_TOOLS = ('schedules.update', 'schedules.run')   # mtv doesn't create schedules
+# A schedule as mtv's page reads it (schedules.list's rows and schedules.get, M115): the one place
+# that knows 10km's field names. schedule() maps a row to these, tolerating 10km's raw columns
+# (times as a JSON string, enabled as 0 or 1); fields a row lacks are null.
+SCHEDULE_FIELDS = ('name', 'times', 'timezone', 'run', 'timeout', 'enabled', 'due_at', 'last_session',
+                   'created_at', 'last_started_at', 'last_ended_at', 'last_status')
 # 10km 0.2's status report as data (M114), optional: mtv feature-detects it in tools/list and
 # falls back to status.report's text on a 10km 0.1.0 loop. Its `version` gives the loop's 10km.
 STATUS_TOOL = 'status.get'
@@ -71,13 +82,26 @@ def unwrap(tool, data):
     """M41: the 0.1 value for a tool whose 0.1 value isn't an object."""
     if tool == 'loop.schema':
         return [data.get('user_version'), data.get('supported'), data.get('missing')]
-    if tool == 'audits.list':
-        return data.get('rows')
     if tool == 'docs.get':
         return data.get('text')
     if tool == 'repos.status':
         return data.get('repos')
     return data
+
+
+def schedule(row):
+    """A schedule row in SCHEDULE_FIELDS: times a list of strings, enabled a boolean, the others
+    as 10km gives them (null when missing)."""
+    r = {k: row.get(k) for k in SCHEDULE_FIELDS} if isinstance(row, dict) else dict.fromkeys(SCHEDULE_FIELDS)
+    times = r['times']
+    if isinstance(times, str):
+        try:
+            times = json.loads(times)
+        except ValueError:
+            times = [times]
+    r['times'] = [str(t) for t in times] if isinstance(times, list) else []
+    r['enabled'] = bool(r['enabled'])
+    return r
 
 
 def version_of(status):
@@ -163,7 +187,7 @@ class Loop:
         be used; client.ToolError when the tool returns isError."""
         c = self.client()
         if timeout is None:
-            timeout = (WRITE_TIMEOUT if tool in WRITE_TOOLS + SESSION_TOOLS + TERMINAL_TOOLS[:4]
+            timeout = (WRITE_TIMEOUT if tool in WRITE_TOOLS + SESSION_TOOLS + TERMINAL_TOOLS[:4] + SCHEDULE_WRITE_TOOLS
                        else SLOW.get(tool, READ_TIMEOUT))
         try:
             return unwrap(tool, c.call(tool, arguments, timeout))

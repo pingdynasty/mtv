@@ -11,8 +11,11 @@ mtv 0.1's value (to_mtv01) and normalised with generate.normalise(), then compar
 JSON with the golden file.
 
 - The 10km: `$TENKM` if set, else the sibling checkout `../10km` of this repo. Without a 10km
-  that has `mcp`, exits 2 saying so. The fixture loops are schema 4 (fixtures.to_v4: issues
-  numbered, R409), so it must be a 10km after 0.3; 0.3.x refuses them.
+  that has `mcp`, exits 2 saying so. The fixture loops are schema 5 (fixtures.to_v5: schedules,
+  R414, on top of to_v4's numbered issues, R409), so it must be a 10km after 0.4; 0.4 refuses them.
+- Schedules (M115) have no mtv 0.1 source: their golden files (schedules.list, schedules.get-<name>,
+  tests/golden/<fixture>/) were made from the real server's answer on the fixtures, checked by
+  hand, and are compared the same way; loop.live's `schedules` must list the same schedules.
 - The server runs with LOOP_ROOT=<fixture root> and TZ=generate.FROZEN_TZ, and without the
   caller's loop variables (LOOP_*, MSM_*, TENKM_*, USAGE_LOG, PYTHONPATH, SESSION).
 - A real server can't freeze time, so metrics.buckets by=hour passes from=0: the golden file
@@ -57,17 +60,18 @@ ISSUE_NUMBERS = {v: k for k, v in MTV01_ISSUE_IDS.items()}
 
 # Read tools with an mtv 0.1 source (generate.py's docstring; spec §2 Tools).
 READ_TOOLS = ('loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list',
-              'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.log',
-              'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status')
+              'issues.get', 'sessions.get', 'sessions.log',
+              'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status',
+              'schedules.list', 'schedules.get')          # these two: no 0.1 source, hand-checked
 # The argument a golden file's name carries, per tool (`<tool>-<arg>.json`).
-ARG_KEYS = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'audits.get': 'id',
+ARG_KEYS = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'schedules.get': 'name',
             'sessions.get': 'name', 'sessions.log': 'name', 'metrics.buckets': 'by',
             'docs.get': 'name'}
-INT_IDS = ('cycles.get', 'audits.get')
+INT_IDS = ('cycles.get',)
 MISSING_ISSUE = 999999     # the number issues.get-missing.json stands for (M46: an unknown id)
 # The parameters generate.py's calls stand for (its docstring).
 RECORDED = {'cycles.list': {'offset': 0, 'limit': 20}, 'issues.list': {'offset': 0, 'limit': 20},
-            'audits.list': {'limit': 20}, 'sessions.log': {'tail_bytes': 65536}}
+            'sessions.log': {'tail_bytes': 65536}}
 # Caller variables kept out of the server's environment.
 LEAKY = re.compile(r'^(LOOP_|MSM_|TENKM_)|^(SESSION|USAGE_LOG|PYTHONPATH)$')
 DIFF_LINES = 40
@@ -136,7 +140,7 @@ def _session_to_mtv01(r):
     r['created_at'] = r.pop('started_at')
     ended = r.pop('ended_at')
     r['updated_at'] = ended if ended is not None else r['created_at']
-    for k in ('kind', 'closed', 'cost_usd', 'credits'):
+    for k in ('kind', 'closed', 'cost_usd', 'credits', 'schedule', 'report'):
         r.pop(k, None)
     order = ('name', 'role', 'cycle', 'status', 'handle', 'working_directory', 'created_at', 'updated_at', 'alive')
     return {k: r[k] for k in order if k in r}
@@ -149,12 +153,15 @@ def to_mtv01(tool, out):
     - M41's wrappers, for tools whose 0.1 value isn't an object, are unwrapped;
     - M41's loop.live `loop` without `empty_cycles` (10km no longer keeps it) is checked for its
       absence (AssertionError if present) and given 0.1's back as 0;
+    - loop.live has `schedules` (M115) where it had `audits` (and no `audits`, `last_audit` or
+      counts' `audits` and `last_audit_at`, which the golden files no longer have either): checked
+      to be a list of objects with names (AssertionError if not, or if audits are there) and removed;
     - M73's `imported` on cycles.list rows and cycles.get is checked against 0.1's page rule
       (AssertionError if wrong or missing) and removed;
     - M85's `kind` and `commits` on sessions.get (operator sessions) are removed when present;
     - 10km's session fields (R96: started_at, ended_at, kind, closed, cost_usd, credits) go back to
-      0.1's, and loop.schema's version 3 is 0.1's 2 with closed sessions (R359), 4 with issues
-      numbered (R409);
+      0.1's, as does schedule and report (schema 5), and loop.schema's version 3 is 0.1's 2 with
+      closed sessions (R359), 4 with issues numbered (R409), 5 with schedules (R414);
     - issue ids, integers (M41, R409), go back to the fixtures' 0.1 ids (fixtures.MTV01_ISSUE_IDS;
       AssertionError for one that isn't an integer), and issues.get's argument the other way.
     """
@@ -166,6 +173,13 @@ def to_mtv01(tool, out):
         if tool == 'loop.live' and 'sessions' in out:
             if out.get('loop') and 'empty_cycles' in out['loop']:
                 raise AssertionError('loop.live: loop has empty_cycles (M41)')
+            if 'audits' in out or 'last_audit' in (out.get('loop') or {}) or \
+                    {'audits', 'last_audit_at'} & set(out.get('counts') or {}):
+                raise AssertionError('loop.live: audits are still there (M115: schedules replace them)')
+            sch = out.get('schedules')
+            if not isinstance(sch, list) or not all(isinstance(r, dict) and isinstance(r.get('name'), str) for r in sch):
+                raise AssertionError(f'loop.live: schedules is not a list of schedules (M115): {sch!r:.80}')
+            out = {k: v for k, v in out.items() if k != 'schedules'}
             loop = {**out['loop'], 'empty_cycles': 0} if out.get('loop') else out.get('loop')
             counts = {k: v for k, v in (out.get('counts') or {}).items() if k != 'sessions'}  # M43's new count
             return dict(out, loop=loop, counts=counts, sessions=[_session_to_mtv01(r) for r in out['sessions']],
@@ -181,9 +195,7 @@ def to_mtv01(tool, out):
             return {k: v for k, v in out.items()
                     if k not in ('kind', 'commits', 'exit_code', 'cancelled', 'cancelled_at', 'user', 'branches')}
         if tool == 'loop.schema':
-            return [2 if out['user_version'] in (3, 4) else out['user_version'], out['supported'], out['missing']]
-        if tool == 'audits.list':
-            return out['rows']
+            return [2 if out['user_version'] in (3, 4, 5) else out['user_version'], out['supported'], out['missing']]
         if tool == 'docs.get':
             return out['text']
         if tool == 'repos.status':
@@ -353,6 +365,14 @@ def check_fixture(kind, root, argv, golden, say):
             for problem in problems:
                 failures += 1
                 say(f'FAIL {kind}: status.get: {problem}')
+        if c.alive:
+            try:
+                problem = check_live_schedules(c.call)
+            except (client.ClientError, client.ToolError) as e:
+                problem = str(e)
+            if problem:
+                failures += 1
+                say(f'FAIL {kind}: loop.live schedules: {problem}')
         live = golden.get((kind, 'loop.live'))
         if live is not None and c.alive:
             for args in SEARCHES:
@@ -371,7 +391,8 @@ def check_fixture(kind, root, argv, golden, say):
 # M113 has no mtv 0.1 source: the fake server's sessions.search (tests/fake_loop_server.py), which
 # mtv's tests run against, must answer as the real 10km does, here on each fixture's sessions.
 SEARCHES = ({}, {'limit': 1}, {'offset': 1, 'limit': 2}, {'role': 'worker'}, {'status': 'active'},
-            {'closed': False}, {'closed': True}, {'q': 'WORKER1'}, {'cycle': 3}, {'role': 'all', 'status': 'all'})
+            {'closed': False}, {'closed': True}, {'q': 'WORKER1'}, {'cycle': 3}, {'role': 'all', 'status': 'all'},
+            {'role': 'scheduled'}, {'schedule': 'auditor'})
 
 
 # Closed sessions with costs, and ties on started_at, added to the 'basic' loop for check_history.
@@ -382,8 +403,14 @@ HISTORY = (
     ('operator-alice-cncl', 'operator', None, 'cancelled', '2026-11-19T08:00:00Z', '2026-11-19T08:30:00Z',
      0.125, 3.5),
 )
+# Schedules' runs (schema 5) added likewise: (name, role, schedule, status, started_at, ended_at).
+HISTORY_RUNS = (
+    ('auditor1-aaaa', 'auditor', 'auditor', 'done', '2026-11-19T07:00:00Z', '2026-11-19T07:20:00Z'),
+    ('backup1-bbbb', 'scheduled', 'backup', 'done', '2026-11-19T02:30:00Z', '2026-11-19T02:31:00Z'),
+)
 HISTORY_SEARCHES = SEARCHES + ({'closed': True, 'role': 'worker'}, {'status': 'cancelled'}, {'cycle': 1},
-                               {'q': 'AAAA'}, {'offset': 2, 'limit': 2}, {'status': 'expired', 'closed': True})
+                               {'q': 'AAAA'}, {'offset': 2, 'limit': 2}, {'status': 'expired', 'closed': True},
+                               {'schedule': 'backup'}, {'role': 'auditor'}, {'schedule': 'nope'})
 
 
 def check_history(root, argv, say):
@@ -397,10 +424,13 @@ def check_history(root, argv, say):
     con.executemany('insert into sessions (name, role, cycle, status, handle, working_directory, started_at, '
                     'ended_at, closed, cost_usd, credits) values (?, ?, ?, ?, null, ?, ?, ?, 1, ?, ?)',
                     [(n, r, c, st, os.path.join(root, n), a, b, cost, cr) for n, r, c, st, a, b, cost, cr in HISTORY])
+    con.executemany('insert into sessions (name, role, cycle, status, handle, working_directory, started_at, '
+                    'ended_at, closed, schedule) values (?, ?, null, ?, null, ?, ?, ?, 1, ?)',
+                    [(n, r, st, os.path.join(root, n), a, b, sch) for n, r, sch, st, a, b in HISTORY_RUNS])
     con.commit()
     con.row_factory = sqlite3.Row
     rows = [dict(r) for r in con.execute('select name, role, cycle, status, handle, working_directory, kind, '
-                                         'started_at, ended_at, closed, cost_usd, credits from sessions')]
+                                         'started_at, ended_at, closed, cost_usd, credits, schedule from sessions')]
     con.close()
     for r in rows:                     # as 10km's LoopData._row, then normalise()d
         r['closed'] = bool(r['closed'])
@@ -445,6 +475,17 @@ def check_search(args, live, call, root):
     if got != want:
         return short_diff(want, got)
     return None
+
+
+LIVE_SCHEDULE = ('name', 'enabled', 'due_at', 'last_session', 'last_started_at', 'last_ended_at', 'last_status')
+
+
+def check_live_schedules(call):
+    """None when loop.live's schedules (M115) are schedules.list's rows, in their fields, as the
+    fake server (tests/fake_loop_server.py LIVE_SCHEDULE) gives them."""
+    want = [{k: r.get(k) for k in LIVE_SCHEDULE} for r in call('schedules.list', {})['rows']]
+    got = call('loop.live', {}).get('schedules')
+    return None if got == want else short_diff(want, got)
 
 
 def check_file(tool, args, want, call, root):

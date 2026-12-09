@@ -1,7 +1,7 @@
 # mtv, the monkey televisor
 
 A web console for [10km](https://github.com/pingdynasty/10km) loops: escalations, the current
-cycle, sessions, repositories, history, cost and metrics, with a small set of operator actions
+cycle, sessions, schedules, repositories, history, cost and metrics, with a small set of operator actions
 and operator sessions (an agent working on the loop's repos, started and watched from the page).
 
 mtv is an MCP client of every loop it watches: each loop's own `10km mcp` serves its state and
@@ -124,9 +124,23 @@ each other type the loop has. The sidebar's *Needs you*, the tab, the dashboard'
 list of loops show `loop.live`'s open escalations (type `escalation`) assigned to the operator,
 so an issue of another type assigned to the operator appears only in the status view, the
 issues page and the page of a session it names. The status view reads
-`10km status --json` format 2, which lists every open issue assigned to the operator and counts
-the other open issues by role and type. On a loop before 10km 0.4, issue ids are uuids, an
-escalation is named by the `ESCn` in its title, and the status view reads format 1, as before.
+`10km status --json` format 3, which lists every open issue assigned to the operator, counts
+the other open issues by role and type, and lists the schedules; and format 2 (10km 0.4), the same
+with audits for schedules (mtv no longer shows audits). On a loop before 10km 0.4, issue ids are
+uuids, an escalation is named by the `ESCn` in its title, and the status view reads format 1, as before.
+
+Schedules: from the 10km after 0.4, a loop runs scheduled sessions, the Auditor among them (the
+built-in `auditor` schedule), and its audits are the reports of the Auditor's sessions. The
+sidebar's *Schedules* page (`#/schedules`; `#/schedules/<name>` marks one) lists each schedule
+(`schedules.list`): its name, times and timezone (UTC when none), what it runs (`prompt <file>`
+or `script <command>`), whether it is enabled, when it is next due (or *after cycles*, for
+`@cycles N` only), and its last run, linking to that session's page, with its status and how
+long it took. *Its sessions* opens the Sessions page (History) filtered by the schedule
+(`sessions.search`'s `schedule`). A session's page shows its schedule, linking to the Schedules
+page, and its report when it has one (a schedule's run's outcome; for a script, the end of its
+output). The Sessions page's role filter has `scheduled`, and the timeline a lane for it. On a
+loop on an older 10km, the page says the loop needs a 10km update; everything else works as
+before. mtv doesn't create schedules or change what they run: see [Actions](#actions).
 
 A stopped loop is shown in green when its reason is `done`, and in red for any other reason or
 none (the dashboard's LOOP box, the status view's state, the sidebar's cycle); a running one in
@@ -175,7 +189,14 @@ as the prefix's last word. The settings page and mtv's startup lines show the pr
 ## Actions
 
 With `--allow-actions`, the page can answer or resolve escalations, stop, kill, start, resume and
-dispatch the loop, and stop or cancel an operator session. It doesn't add backlog items or mark
+dispatch the loop, stop or cancel an operator session, and on the Schedules page run a schedule
+once, now (*run now*, `10km schedule run`), and change its times, timezone, time-out and whether
+it is enabled (*edit*, `msm schedule update`, sending only the fields that changed: a change of
+times or timezone sets when it is next due from now). Each asks for confirmation first. It doesn't
+create schedules or change what one runs (a prompt for an agent, or a shell command): the page
+points to an operator session for that, which runs `msm schedule create` or `update`. A loop
+whose server lacks `schedules.run` or `schedules.update` has these two off, with the reason, and
+its other actions on. It doesn't add backlog items or mark
 sessions done: the loop's agents do. Each is a call of one of the loop server's write
 tools (`issues.answer`, `loop.kill`, `sessions.cancel`, ...), which runs the loop's own `msm` or
 `10km` command, so the commands' own checks apply (for example, resume is refused while a blocking
@@ -288,9 +309,11 @@ in mtv's environment. Run mtv inside the same sandbox as the loop, not outside i
 - **`allow_actions` and `allow_sessions`.** `allow_sessions` is a separate switch, off by
   default, because a session's agent runs unattended with its harness's permission checks off:
   anyone who can use the console with it on can have an agent change the loop's repos. The
-  server refuses (403), not only the page, any request that starts a session or an agent, or
-  types into one, unless both `allow_actions` and `allow_sessions` are on; with `allow_actions`
-  alone it can still stop and cancel sessions. The same token and same-origin checks
+  server refuses (403), not only the page, any request that starts an operator session or its
+  agent, or types into one, unless both `allow_actions` and `allow_sessions` are on; with
+  `allow_actions` alone it can still stop and cancel sessions. A schedule's *run now* needs
+  `allow_actions` only, like *dispatch* and *resume*: the loop then starts its own scheduled
+  session, running what the schedule already says (mtv never sets that). The same token and same-origin checks
   apply as to other actions.
 - **Terminals.** A terminal is a shell-like channel into an agent with its permission checks off.
   Typing, resizing, *restart agent*, starting an interactive session and taking the writer lease
