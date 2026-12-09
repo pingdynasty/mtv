@@ -447,8 +447,14 @@ def check_terminal(page, browser, port, ok):
         page.wait_for_function(f'({SCREEN})().includes("helloecho hi")', timeout=10000)   # after the log's "$ hello"
         page.wait_for_function(f'/echo hi\\n\\$/.test(({SCREEN})())', timeout=10000)      # Enter: the next prompt
         ok('terminal: typing shows the echo', 'helloecho hi' in page.evaluate(SCREEN))
-        fit = page.evaluate("""() => { const d = TERM.fit && TERM.fit.proposeDimensions();
-            return d && {cols: TERM.x.cols, rows: TERM.x.rows, want: [d.cols, d.rows]}; }""")
+        fitted = """() => { const d = TERM && TERM.fit && TERM.fit.proposeDimensions();
+            return d ? {cols: TERM.x.cols, rows: TERM.x.rows, want: [d.cols, d.rows]} : null; }"""
+        try:      # the fit lands once the renderer has measured the box: wait for it, don't read it once
+            page.wait_for_function(f'(() => {{ const f = ({fitted})(); return !!f && f.cols === f.want[0] && f.rows === f.want[1] }})()',
+                                   timeout=10000)
+        except Exception:
+            pass
+        fit = page.evaluate(fitted)
         ok('terminal: fitted by the fit addon', bool(fit) and [fit['cols'], fit['rows']] == fit['want'], repr(fit))
         page.reload()
         wait_writer(page, 4000)    # well inside LEASE_TTL (15 s)
