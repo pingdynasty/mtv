@@ -648,8 +648,8 @@ class TestServer(Tmp):
             ('sessions?role=worker&status=done&closed=true&q=w1&cycle=3&offset=50', 'sessions.search',
              {'role': 'worker', 'status': 'done', 'closed': True, 'q': 'w1', 'cycle': 3, 'offset': 50, 'limit': 50}),
             ('sessions?closed=bogus&cycle=x', 'sessions.search', {'offset': 0, 'limit': 50}),
-            ('sessions?schedule=backup&role=scheduled', 'sessions.search',                # M116
-             {'schedule': 'backup', 'role': 'scheduled', 'offset': 0, 'limit': 50}),
+            ('sessions?schedule=backup&role=script', 'sessions.search',                   # M116; roles: any
+             {'schedule': 'backup', 'role': 'script', 'offset': 0, 'limit': 50}),
             ('timeline?from=10&to=20', 'sessions.timeline', {'from': 10, 'to': 20, 'limit': 3000}),
             ('metrics', 'metrics.buckets', {'by': 'cycle', 'from': 0}),
             ('metrics?by=hour', 'metrics.buckets', {'by': 'hour', 'from': 0}),
@@ -767,14 +767,14 @@ class TestServer(Tmp):
         self.assertEqual([(r['name'], r['enabled']) for r in live['schedules']], [('auditor', True), ('backup', False)])
         self.assertNotIn('audits', live)
         self.assertNotIn('audits', live['counts'])
-        run = {'name': 'backup1-x7k2', 'role': 'scheduled', 'cycle': None, 'status': 'done', 'kind': 'script',
+        run = {'name': 'schedule-backup-1-x7k2', 'role': 'script', 'cycle': None, 'status': 'done', 'kind': 'script',
                'schedule': 'backup', 'report': '# Backup\n\nDone.', 'handle': None, 'working_directory': None,
                'started_at': '2024-03-01T02:30:00Z', 'ended_at': '2024-03-01T02:31:00Z'}
-        self.add_to_file(sessions={'backup1-x7k2': {'row': run, 'removed': True}},
-                         schedules={'backup': dict(rows[1], last_session='backup1-x7k2', last_status='done',
+        self.add_to_file(sessions={'schedule-backup-1-x7k2': {'row': run, 'removed': True}},
+                         schedules={'backup': dict(rows[1], last_session='schedule-backup-1-x7k2', last_status='done',
                                                    last_started_at=run['started_at'], last_ended_at=run['ended_at'])})
         self.assertEqual(self.json('/api/basic/schedules')['rows'][1]['last_status'], 'done')
-        got = self.json('/api/basic/session?name=backup1-x7k2')['session']
+        got = self.json('/api/basic/session?name=schedule-backup-1-x7k2')['session']
         self.assertEqual((got['schedule'], got['report'], got['kind']), ('backup', '# Backup\n\nDone.', 'script'))
         self.assertIsNone(self.json('/api/basic/session?name=cycle3-worker1-cccc')['session']['schedule'])
 

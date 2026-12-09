@@ -138,7 +138,11 @@ or `script <command>`), whether it is enabled, when it is next due (or *after cy
 long it took. *Its sessions* opens the Sessions page (History) filtered by the schedule
 (`sessions.search`'s `schedule`). A session's page shows its schedule, linking to the Schedules
 page, and its report when it has one (a schedule's run's outcome; for a script, the end of its
-output, which its agent.log holds, shown as for any session). The Sessions page's role filter has `scheduled`, and the timeline a lane for it. On a
+output, which its agent.log holds, shown as for any session). A session's role is a fixed one (planner, worker, curator, operator), a prompt schedule's
+name for its runs (the Auditor's, `auditor`), or `script` for a script's runs, which are named
+`schedule-<name>-<n>-<random>`. The Sessions page's role filter and the timeline's lanes list the
+fixed roles, then the loop's prompt schedules, then `script` when it has a script schedule; a
+session of any other role still shows, its lane last. On a
 loop on an older 10km, the page says the loop needs a 10km update; everything else works as
 before. mtv doesn't create schedules or change what they run: see [Actions](#actions).
 

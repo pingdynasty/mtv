@@ -350,9 +350,9 @@ cycles(){const qs=new URLSearchParams({q:CF.q,offset:CF.off,limit:50});const R=g
  <input id="q" placeholder="Search headlines and reports" value="${esc(CF.q)}" oninput="clearTimeout(window.__qt);window.__qt=setTimeout(()=>{CF.q=this.value;CF.off=0;render()},300)" style="max-width:520px;margin-bottom:14px">
  ${!R?LOADING:`<table><tr><th>id</th><th>status</th>${thT('planned')}<th>duration</th><th>tasks</th><th>cost</th><th>headline</th></tr>${R.rows.map(c=>`<tr class="r" tabindex="0" data-a="${esc(c.id)}" onclick="go('cycle',this.dataset.a)"><td>${esc(c.id)}</td><td>${esc(c.status)}</td><td>${when(c.planned_at)}</td><td class="n">${cycDur(c)}</td><td class="n">${esc(c.ntasks)}</td><td class="n">${c.cost||c.credits?money(c.cost,c.credits):'<span class="dim">—</span>'}</td><td style="font-family:var(--page-sans);white-space:normal">${esc(clip(c.headline,160))}</td></tr>`).join('')}</table>${pager(R,'CF')}`}`},
 sessions(){const f=SF,qs=new URLSearchParams({q:f.q,offset:f.off,limit:50});if(f.role!=='all')qs.set('role',f.role);if(f.status!=='all')qs.set('status',f.status);if(f.closed!=='all')qs.set('closed',f.closed==='closed'?'true':'false');if(f.schedule)qs.set('schedule',f.schedule);const R=get('ses:'+qs,'/api/sessions?'+qs);
- const fb=(k,v)=>`<button class="b ${f[k]===v?'on':''}" onclick="SF.${k}='${v}';SF.off=0;render()">${v}</button>`,seg=(k,vs)=>`<div class="seg" style="max-width:560px;margin-bottom:8px">${vs.map(v=>fb(k,v)).join('')}</div>`;
+ const fb=(k,v)=>`<button class="b ${f[k]===v?'on':''}" data-v="${esc(v)}" onclick="SF.${k}=this.dataset.v;SF.off=0;render()">${esc(v)}</button>`,seg=(k,vs)=>`<div class="seg" style="max-width:${vs.length>7?'none':'560px'};flex-wrap:wrap;margin-bottom:8px">${vs.map(v=>fb(k,v)).join('')}</div>`;
  return `<div class="crumb">HISTORY / SESSIONS</div><h1>${R?`${Number(R.total)} session${R.total===1?'':'s'}`:'Sessions'}</h1>
- ${f.schedule?`<div class="ro" id="sfsch">Runs of schedule ${link('schedules',f.schedule)} only. <button class="lnk" onclick="SF.schedule='';SF.off=0;render()">show every session</button></div>`:''}${seg('role',['all','planner','worker','curator','auditor',...(Array.isArray(S.schedules)?['scheduled']:[]),'operator'])}${seg('status',['all','active','done','expired','cancelled'])}${seg('closed',['all','open','closed'])}
+ ${f.schedule?`<div class="ro" id="sfsch">Runs of schedule ${link('schedules',f.schedule)} only. <button class="lnk" onclick="SF.schedule='';SF.off=0;render()">show every session</button></div>`:''}${seg('role',['all',...new Set([...ROLES(),...(f.role!=='all'?[f.role]:[])])])}${seg('status',['all','active','done','expired','cancelled'])}${seg('closed',['all','open','closed'])}
  <input id="q" placeholder="Search session names" value="${esc(f.q)}" oninput="clearTimeout(window.__qt);window.__qt=setTimeout(()=>{SF.q=this.value;SF.off=0;render()},300)" style="max-width:520px;margin-bottom:14px">
  ${!R?LOADING:R.error||!R.rows?`<div class="warn">${esc(R.error||'No answer from the loop.')}</div>`:`${(R.totals||{}).cost_usd!=null||(R.totals||{}).credits!=null?`<div class="dim" style="margin-bottom:10px">Cost of these sessions: ${money(R.totals.cost_usd,R.totals.credits)}</div>`:''}${sessTable(R.rows)}${pager(R,'SF')}`}`},
 cycSessions(id){const R=get('cs:'+id,'/api/sessions?cycle='+id+'&limit=50');if(!R)return LOADING;if(R.error||!R.rows)return `<div class="dim" style="margin-top:18px">Sessions: ${esc(R.error||'no answer from the loop')}</div>`;if(!R.rows.length)return '';
@@ -464,6 +464,12 @@ const sessSt=()=>(S.actions.sessions)||{enabled:false,reason:S.actions.reason||'
 const shq=t=>/^[A-Za-z0-9._\/=:@%+-]+$/.test(t)?t:"'"+String(t).replace(/'/g,"'\\''")+"'";
 /* Schedules (10km after 0.4): whether the page may run them now and change their times, timezone, time-out and
    enabled (actions on and the loop's schedule tools). It never creates one or sets what one runs: an operator session does. */
+/* A session's role (10km after 0.4) is a fixed role, a prompt schedule's name for its runs, or `script` for script runs.
+   ROLES(): the fixed roles, then the loop's prompt schedules, then script if it has a script schedule; on a loop whose
+   10km has no schedules, the fixed roles and its Auditor's role. */
+const FIXED_ROLES=['planner','worker','curator','operator'],isScript=r=>/^script\b/.test(r.run||'');
+function ROLES(){const R=get('sch','/api/schedules'),rows=(R&&R.rows)||[];
+ return [...new Set([...FIXED_ROLES,...(R&&R.unsupported?['auditor']:rows.filter(r=>!isScript(r)).map(r=>r.name)),...(rows.some(isScript)?['script']:[])])]}
 const schSt=()=>S.actions.schedules||{enabled:false,reason:S.actions.reason||'Read-only.'};
 let SED=null;  /* the schedule being edited: {orig: its row; the form's fields} */
 function schRow(r,a,on){const tz=r.timezone?esc(r.timezone):'UTC',st=r.last_status;
@@ -745,8 +751,9 @@ function charts(){if(!window.echarts||!$('#chTasks'))return;const M=C[LOOP+'|m:'
     label:{show:true,position:'right',formatter:p=>money(roles[p.dataIndex][1],roles[p.dataIndex][2]),color:o.tx,fontFamily:o.mono,fontSize:11}}]:[])]}));
  timeChart(o)}
 function laneOf(r){if(r.role!=='worker')return r.role;const m=/worker(\d+)/.exec(r.n||'');return m?'worker '+m[1]:'worker'}
-function lanes(R){const order=['planner','worker','curator','auditor','scheduled','operator'];const L=[...new Set(R.map(laneOf))];
- return L.sort((a,b)=>{const ra=order.indexOf(a.split(' ')[0]),rb=order.indexOf(b.split(' ')[0]);return ra-rb||((+a.split(' ')[1]||0)-(+b.split(' ')[1]||0))})}
+function lanes(R){const order=ROLES(),at=l=>{const i=order.indexOf(l.startsWith('worker ')?'worker':l);return i<0?order.length:i};
+ const L=[...new Set(R.map(laneOf))];   /* known roles in ROLES()'s order, then any other (by name) */
+ return L.sort((a,b)=>at(a)-at(b)||(at(a)===order.length?(a<b?-1:a>b?1:0):0)||((+a.split(' ')[1]||0)-(+b.split(' ')[1]||0)))}
 function timeChart(o){drawDensity();const T=C[LOOP+'|tl:'+twKey()]&&C[LOOP+'|tl:'+twKey()].data;if(!window.echarts||!T||!T.rows||!T.rows.length||!$('#chTime'))return;o=o||hc();const R=T.rows,byRole=true;
  const roles=lanes(R);const cats=byRole?roles:R.map(r=>r.n);
  const now=Date.now(),end=tuCur()*1000,lo=tfCur()*1000,hi=end+Math.max(30e3,(end-lo)*.01);

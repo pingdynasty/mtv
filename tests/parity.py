@@ -392,7 +392,7 @@ def check_fixture(kind, root, argv, golden, say):
 # mtv's tests run against, must answer as the real 10km does, here on each fixture's sessions.
 SEARCHES = ({}, {'limit': 1}, {'offset': 1, 'limit': 2}, {'role': 'worker'}, {'status': 'active'},
             {'closed': False}, {'closed': True}, {'q': 'WORKER1'}, {'cycle': 3}, {'role': 'all', 'status': 'all'},
-            {'role': 'scheduled'}, {'schedule': 'auditor'})
+            {'role': 'auditor'}, {'role': 'script'}, {'schedule': 'auditor'})
 
 
 # Closed sessions with costs, and ties on started_at, added to the 'basic' loop for check_history.
@@ -403,14 +403,18 @@ HISTORY = (
     ('operator-alice-cncl', 'operator', None, 'cancelled', '2026-11-19T08:00:00Z', '2026-11-19T08:30:00Z',
      0.125, 3.5),
 )
-# Schedules' runs (schema 5) added likewise: (name, role, schedule, status, started_at, ended_at).
+# Schedules' runs (schema 5) added likewise: (name, role, schedule, status, started_at, ended_at). A prompt
+# schedule's run has its name as its role, a script's `script`; runs are named schedule-<name>-<n>-<random>,
+# older Auditor sessions auditor<n>-<random>.
 HISTORY_RUNS = (
-    ('auditor1-aaaa', 'auditor', 'auditor', 'done', '2026-11-19T07:00:00Z', '2026-11-19T07:20:00Z'),
-    ('backup1-bbbb', 'scheduled', 'backup', 'done', '2026-11-19T02:30:00Z', '2026-11-19T02:31:00Z'),
+    ('auditor1-aaaa', 'auditor', 'auditor', 'done', '2026-11-18T07:00:00Z', '2026-11-18T07:20:00Z'),
+    ('schedule-auditor-2-cccc', 'auditor', 'auditor', 'done', '2026-11-19T07:00:00Z', '2026-11-19T07:20:00Z'),
+    ('schedule-backup-1-bbbb', 'script', 'backup', 'done', '2026-11-19T02:30:00Z', '2026-11-19T02:31:00Z'),
 )
 HISTORY_SEARCHES = SEARCHES + ({'closed': True, 'role': 'worker'}, {'status': 'cancelled'}, {'cycle': 1},
                                {'q': 'AAAA'}, {'offset': 2, 'limit': 2}, {'status': 'expired', 'closed': True},
-                               {'schedule': 'backup'}, {'role': 'auditor'}, {'schedule': 'nope'})
+                               {'schedule': 'backup'}, {'role': 'auditor'}, {'role': 'script'}, {'schedule': 'nope'},
+                               {'q': 'schedule-auditor'})
 
 
 def check_history(root, argv, say):

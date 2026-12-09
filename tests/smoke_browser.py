@@ -72,16 +72,16 @@ def ops_loop(path):
 
 # A schedule's run with a report, and schedules with last runs and markup in their fields, for
 # check_schedules (the fake's --sessions file: tests/fake_loop_server.py).
-RUN = {'name': 'nightly3-q8w1', 'role': 'scheduled', 'cycle': None, 'status': 'done', 'kind': 'script',
+RUN = {'name': 'schedule-nightly-3-q8w1', 'role': 'script', 'cycle': None, 'status': 'done', 'kind': 'script',
        'schedule': 'nightly', 'report': '# Nightly\n\n**All green.**', 'handle': None, 'working_directory': None,
        'started_at': '2024-03-01T02:30:00Z', 'ended_at': '2024-03-01T02:31:05Z', 'cost_usd': None, 'credits': None}
 SCHEDULES = {
     'nightly': {'name': 'nightly', 'times': ['30 2 * * *'], 'timezone': 'Europe/Oslo',
                 'run': 'script echo "<img src=x onerror=window.PWNED=1>"', 'timeout': 600, 'enabled': True,
-                'due_at': '2099-03-02T01:30:00Z', 'last_session': 'nightly3-q8w1', 'created_at': '2024-02-01T00:00:00Z',
+                'due_at': '2099-03-02T01:30:00Z', 'last_session': 'schedule-nightly-3-q8w1', 'created_at': '2024-02-01T00:00:00Z',
                 'last_started_at': RUN['started_at'], 'last_ended_at': RUN['ended_at'], 'last_status': 'done'},
     'gone-run': {'name': 'gone-run', 'times': ['@cycles 5'], 'timezone': None, 'run': 'prompt prompts/review.md',
-                 'timeout': None, 'enabled': True, 'due_at': None, 'last_session': 'gone-run1-z9z9',
+                 'timeout': None, 'enabled': True, 'due_at': None, 'last_session': 'schedule-gone-run-1-z9z9',
                  'created_at': '2024-02-01T00:00:00Z', 'last_started_at': None, 'last_ended_at': None,
                  'last_status': None},
 }
@@ -94,7 +94,7 @@ def check_schedules(p, tmp, fails, ro_port):
     path = op_sessions.write(os.path.join(tmp, 'sched.json'))
     with open(path, encoding='utf-8') as f:
         d = json.load(f)
-    d['sessions']['nightly3-q8w1'] = {'row': RUN, 'removed': True, 'log': {   # a script's output (R426)
+    d['sessions']['schedule-nightly-3-q8w1'] = {'row': RUN, 'removed': True, 'log': {   # a script's output (R426)
         'exists': True, 'truncated': False, 'events': [{'k': 'text', 't': 'backup: 12 files'}, {'k': 'text', 't': 'ok'}]}}
     d['schedules'] = SCHEDULES
     with open(path, 'w', encoding='utf-8') as f:
@@ -145,11 +145,11 @@ def check_schedules(p, tmp, fails, ro_port):
         ok('schedules: markup in a run is text', page.evaluate('!window.PWNED') and n.locator('img').count() == 0
            and '<img' in n.inner_text(), n.inner_html()[:300])
         ok('schedules: the last run links to its session, with its status and duration',
-           n.locator('a[href="#/session/nightly3-q8w1"]').count() == 1 and 'done' in n.inner_text()
+           n.locator('a[href="#/session/schedule-nightly-3-q8w1"]').count() == 1 and 'done' in n.inner_text()
            and '1m' in n.inner_text(), n.inner_text())
         ok('schedules: a last run whose record is gone', 'record removed' in row('gone-run').inner_text()
            and 'after cycles' in row('gone-run').inner_text(), row('gone-run').inner_text())
-        page.goto(f'http://127.0.0.1:{port}/#/session/nightly3-q8w1')
+        page.goto(f'http://127.0.0.1:{port}/#/session/schedule-nightly-3-q8w1')
         page.wait_for_selector('#sreport', timeout=10000)
         ok('session page: its schedule and its report', page.locator('main a[href="#/schedules/nightly"]').count() == 1
            and 'All green.' in page.inner_text('#sreport') and page.locator('#sreport b').count() == 1
@@ -162,10 +162,18 @@ def check_schedules(p, tmp, fails, ro_port):
         row('nightly').locator('a:has-text("its sessions")').click()
         page.wait_for_selector('#sfsch', timeout=10000)
         ok('schedules: its sessions, on the sessions page filtered by schedule',
-           page.evaluate('SF.schedule') == 'nightly' and page.locator('main .seg button:has-text("scheduled")').count() == 1)
+           page.evaluate('SF.schedule') == 'nightly'
+           and page.evaluate("[...document.querySelectorAll('main .seg')][0].innerText.split(/\\s+/)")
+           == ['all', 'planner', 'worker', 'curator', 'operator', 'auditor', 'gone-run', 'script'],
+           page.evaluate("[...document.querySelectorAll('main .seg')][0].innerText"))
 
         page.goto(f'http://127.0.0.1:{port}/#/schedules')
         page.wait_for_selector('#schtab', timeout=10000)
+        lanes = page.evaluate("""lanes([{role: 'zeta', n: 'z'}, {role: 'script', n: 's'}, {role: 'worker', n: 'cycle1-worker2-a'},
+            {role: 'operator', n: 'operator-alice-x'}, {role: 'gone-run', n: 'g'}, {role: 'planner', n: 'p'},
+            {role: 'auditor', n: 'auditor1-x'}, {role: 'alpha', n: 'a'}, {role: 'worker', n: 'cycle1-worker1-a'}])""")
+        ok('timeline lanes: fixed roles, prompt schedules, script, then other roles by name',
+           lanes == ['planner', 'worker 1', 'worker 2', 'operator', 'auditor', 'gone-run', 'script', 'alpha', 'zeta'], lanes)
         asked = page.evaluate("""async () => { const c = window.confirm, f = window.fetch, seen = [], posts = [];
             window.confirm = m => { seen.push(m); return false };
             window.fetch = (u, o) => { if (o && o.method === 'POST') posts.push(u); return f(u, o) };
