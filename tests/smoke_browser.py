@@ -798,6 +798,9 @@ def check_search(page, port, fails):
     ok('search: an empty box, an empty search page', page.evaluate('location.hash') == '#/search')
 
 
+# Counts the page's requests of /api/<loop>/status, as they are made (window.STATUS_ASKED).
+COUNT_STATUS = """(() => { window.STATUS_ASKED = 0; const f = window.fetch;
+  window.fetch = (u, o) => { if (/^\\/api\\/[^/]+\\/status$/.test(String(u))) STATUS_ASKED++; return f(u, o) } })()"""
 BUDGET = {'valid': True, 'error': None, 'source': 'config.json', 'total': 40, 'spent': 24, 'unit': 'dollars',
           'percent': 60, 'dollars_not_counted': False}
 
@@ -825,6 +828,7 @@ def check_budget(p, tmp, fails, port):
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     b = p.chromium.launch()
     page = b.new_page()
+    page.add_init_script(COUNT_STATUS)
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     try:
@@ -854,12 +858,9 @@ def check_budget(p, tmp, fails, port):
         ok('budget: a failed hourly metrics request shows its error', box.count('metrics: boom') == 2, box)
         page.goto(f'http://127.0.0.1:{port}/?loop=mixed#/metrics')
         page.wait_for_selector('#budno', timeout=10000)
-        asked = []
-        page.on('request', lambda r: '/api/' in r.url and r.url.endswith('/status') and asked.append(r.url))
-        page.evaluate("() => { BUD.k = null; render() }")
-        page.wait_for_selector('#budno', timeout=10000)
+        asked = page.evaluate("() => { const n = STATUS_ASKED; BUD.k = null; render(); return [n, STATUS_ASKED] }")
         ok("budget: a loop whose 10km has no status.get, asked once", 'needs a 10km update' in page.inner_text('#budno')
-           and asked == [], asked)
+           and asked == [1, 1], asked)
         page.goto(f'http://127.0.0.1:{port}/?loop=fresh#/metrics')
         page.wait_for_selector('#budno', timeout=10000)
         ok('budget: a loop without status.get, the same', 'needs a 10km update' in page.inner_text('#budno'))

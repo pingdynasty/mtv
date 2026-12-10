@@ -227,7 +227,7 @@ function unavailable(msg){plainTab((LOOPS.find(l=>l.id===LOOP)||{}).name);$('#tr
 async function load(force){try{if(!LOOPS)await loops();if(!LOOP){$('#main').innerHTML='<h1>No loops configured.</h1>';return}const lp=LOOP;
   const r=await fetch(A('/live'),{cache:'no-store',headers:ETAG&&!force?{'If-None-Match':ETAG}:{}});if(lp!==LOOP)return;   /* switched meanwhile */
   if(r.status===304){$('#live').textContent='updated '+hm(new Date())+(S&&S.actions.enabled?' · actions on':' · read-only');tickT();return}
-  if(r.status===503||r.status===500){const d=await r.json().catch(()=>({}));ETAG='';S=null;unavailable(d.error||('HTTP '+r.status));return}
+  if(r.status===503||r.status===500){const d=await r.json().catch(()=>({}));if(lp!==LOOP)return;ETAG='';S=null;unavailable(d.error||('HTTP '+r.status));return}
   if(!r.ok)throw new Error('HTTP '+r.status);
   const d_=await r.json();if(lp!==LOOP)return;   /* switched meanwhile: another loop's state */
   ETAG=r.headers.get('ETag')||'';S=d_;GEN++;notice(LOOP,S);
@@ -450,7 +450,7 @@ function searchPage(q){q=q==null?'':String(q);const el=$('#gsearch');if(el&&docu
    never added): per cycle over the last BUD_CYCLES closed cycles with spend, and per day over the last 24 hours and 7 days
    (hour buckets from 7 days ago, the window cut to the loop's age), and when the budget runs out at the 7 days' rate (else
    the 24 hours'). Read-only. */
-const BUD_CYCLES=5,HOUR=3600,DAY=86400;let BUD={no:{}};
+const BUD_CYCLES=5,HOUR=3600,DAY=86400;let BUD={no:{}};   /* BUD.no: loops without status.get, per page load (a loop upgraded since shows its budget after a reload) */
 function budStatus(){const k=LOOP+'|'+S.counts.cost+'|'+S.counts.credits,lp=LOOP;if(BUD.no[LOOP])return BUD.no[LOOP];
  if(BUD.k!==k&&!BUD.busy){BUD.busy=true;BUD.k=k;const redo=()=>{const el=$('#budget');if(el&&view==='metrics')el.outerHTML=budgetBox()};
   api('/api/status').then(d=>{BUD.busy=false;if(d&&!d.status&&!d.error&&!(d.err&&d.code===null))BUD.no[lp]=d;   /* no status.get (its text fallback is slow): not asked again */
