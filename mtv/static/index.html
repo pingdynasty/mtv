@@ -220,12 +220,12 @@ function urlLoop(){return new URLSearchParams(location.search).get('loop')}
 function loopURL(id,hash){const q=new URLSearchParams(location.search);q.set('loop',id);q.delete('token');return '?'+q.toString()+hash}
 function switcher(){const el=$('#loopsw');if(!el||!LOOPS)return;if(LOOPS.length<2){el.innerHTML='';return}
  el.innerHTML=`<select id="loopsel" aria-label="Loop" onchange="switchLoop(this.value)">${LOOPS.map(l=>`<option value="${esc(l.id)}" ${l.id===LOOP?'selected':''}>${esc(l.name)}${l.error?' · unavailable':''}</option>`).join('')}</select>`}
-function switchLoop(id,fromURL){if(id===LOOP)return;LOOP=id;LS.set('mtv-loop',id);switcher();ETAG='';S=null;SED=null;STATUS_R=null;TU=null;TSP=null;
+function switchLoop(id,fromURL){if(id===LOOP)return;clearTimeout(GS_T);LOOP=id;LS.set('mtv-loop',id);switcher();ETAG='';S=null;SED=null;STATUS_R=null;TU=null;TSP=null;
  if(!fromURL){history.pushState(null,'',loopURL(id,'#/'));view='dash';arg=null}$('#main').innerHTML=LOADING;load('init')}
 function unavailable(msg){plainTab((LOOPS.find(l=>l.id===LOOP)||{}).name);$('#tree').innerHTML='';$('#ver').textContent='';$('#lname').textContent=' / '+(LOOPS.find(l=>l.id===LOOP)||{}).name;
  $('#main').innerHTML=`<div class="crumb">LOOP UNAVAILABLE</div><h1>mtv can't read this loop.</h1><div class="warn">${esc(msg)}</div>`;$('#live').textContent='unavailable'}
 async function load(force){try{if(!LOOPS)await loops();if(!LOOP){$('#main').innerHTML='<h1>No loops configured.</h1>';return}const lp=LOOP;
-  const r=await fetch(A('/live'),{cache:'no-store',headers:ETAG&&!force?{'If-None-Match':ETAG}:{}});
+  const r=await fetch(A('/live'),{cache:'no-store',headers:ETAG&&!force?{'If-None-Match':ETAG}:{}});if(lp!==LOOP)return;   /* switched meanwhile */
   if(r.status===304){$('#live').textContent='updated '+hm(new Date())+(S&&S.actions.enabled?' · actions on':' · read-only');tickT();return}
   if(r.status===503||r.status===500){const d=await r.json().catch(()=>({}));ETAG='';S=null;unavailable(d.error||('HTTP '+r.status));return}
   if(!r.ok)throw new Error('HTTP '+r.status);
@@ -423,8 +423,8 @@ settings(){return `<div class="crumb">SETTINGS</div><h1>Appearance</h1><h2>LIGHT
    cycles.list: headline or report), so the loop's server does the matching. A kind is {k, h, url, cols, row, all}: another
    kind, or another way to match one, is another entry. */
 const SEARCH_N=10;let GS_T=null;
-function hl(t,q){t=String(t??'');const lo=t.toLowerCase(),ql=String(q||'').toLowerCase();if(!ql)return esc(t);let o='',i=0,j;   /* text with q marked, escaped */
- while((j=lo.indexOf(ql,i))>=0){o+=esc(t.slice(i,j))+'<mark>'+esc(t.slice(j,j+ql.length))+'</mark>';i=j+ql.length}return o+esc(t.slice(i))}
+function hl(t,q){t=String(t??'');q=String(q||'');if(!q)return esc(t);let o='',i=0;   /* text with q marked (case-insensitive, at its own positions), escaped */
+ for(const m of t.matchAll(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'giu'))){o+=esc(t.slice(i,m.index))+'<mark>'+esc(m[0])+'</mark>';i=m.index+m[0].length}return o+esc(t.slice(i))}
 const SEARCH_KINDS=[
  {k:'issues',h:'ISSUES',url:q=>'/api/issues?'+new URLSearchParams({q,offset:0,limit:SEARCH_N}),cols:'<th>id</th><th>type</th><th>status</th><th>title</th>',
   row:(i,q)=>`<tr class="r" tabindex="0" data-a="${esc(i.id)}" onclick="go('issue',this.dataset.a)"><td class="mono">${numId(i)?esc(i.id):escId(i)}</td><td>${esc(i.type)}</td><td><span class="tag ${esc(i.severity)}">${esc(i.severity)}</span> ${esc(i.status)}</td><td style="font-family:var(--page-sans);white-space:normal">${hl(title(i),q)}</td></tr>`,
@@ -450,10 +450,11 @@ function searchPage(q){q=q==null?'':String(q);const el=$('#gsearch');if(el&&docu
    never added): per cycle over the last BUD_CYCLES closed cycles with spend, and per day over the last 24 hours and 7 days
    (hour buckets from 7 days ago, the window cut to the loop's age), and when the budget runs out at the 7 days' rate (else
    the 24 hours'). Read-only. */
-const BUD_CYCLES=5,HOUR=3600,DAY=86400;let BUD={};
-function budStatus(){const k=LOOP+'|'+S.counts.cost+'|'+S.counts.credits,lp=LOOP;
+const BUD_CYCLES=5,HOUR=3600,DAY=86400;let BUD={no:{}};
+function budStatus(){const k=LOOP+'|'+S.counts.cost+'|'+S.counts.credits,lp=LOOP;if(BUD.no[LOOP])return BUD.no[LOOP];
  if(BUD.k!==k&&!BUD.busy){BUD.busy=true;BUD.k=k;const redo=()=>{const el=$('#budget');if(el&&view==='metrics')el.outerHTML=budgetBox()};
-  api('/api/status').then(d=>{BUD.busy=false;if(lp===LOOP){BUD.d=d;BUD.dk=k}redo()}).catch(()=>{BUD.busy=false;BUD.k=null})}
+  api('/api/status').then(d=>{BUD.busy=false;if(d&&!d.status&&!d.error&&!(d.err&&d.code===null))BUD.no[lp]=d;   /* no status.get (its text fallback is slow): not asked again */
+   if(lp===LOOP){BUD.d=d;BUD.dk=k}redo()}).catch(()=>{BUD.busy=false;BUD.k=null})}
  return BUD.dk&&BUD.dk.split('|')[0]===LOOP?BUD.d:null}
 /* B: status.get's budget; cyc, hr: metrics.buckets by cycle and by hour; o: {now, first: the loop's first activity (epoch s),
    open: the current cycle while it is open}. Rates are per day; eta in seconds (0: reached), null without enough data. */
@@ -474,12 +475,13 @@ function budgetBox(){const R=budStatus(),G=R&&R.status,B=G&&G.budget,box=b=>`<di
  const now=Date.now()/1000,c=S.cycle||{},from=Math.floor(now/HOUR)*HOUR-7*DAY;
  const cyc=get('m:cycle','/api/metrics?by=cycle'),hr=get('bud:h','/api/metrics?by=hour&from='+from);
  const X=budgetCalc(B,cyc,hr,{now,first:Math.min(S.first_session_at||Infinity,S.first_at||Infinity)<Infinity?Math.min(S.first_session_at||Infinity,S.first_at||Infinity):null,open:c.status==='open'?c.id:null}),u=X.unit,a=x=>budAmt(x,u);
- const per=(s,r)=>s==null?'…':r==null?a(s)+' <span class="dim">(not enough data for a rate)</span>':`${a(s)} · ${a(r)} a day`;
+ const bad=x=>x&&!x.keys?`<span class="amber">${esc(x.error||'No answer from the loop.')}</span>`:null,hErr=bad(hr);
+ const per=(s,r)=>s==null?hErr||'…':r==null?a(s)+' <span class="dim">(not enough data for a rate)</span>':`${a(s)} · ${a(r)} a day`;
  const eta=X.eta===0?'<span class="red">reached</span>':X.eta==null?`<span class="dim">not enough data${hr&&!X.week?': nothing spent in the last 7 days':''}</span>`
   :`in about ${secs(X.eta)}, ${dt(now+X.eta)} <span class="dim">(at the last ${X.rateFrom==='7d'?'7 days\'':'24 hours\''} rate${S.loop.stopped?'; the loop is stopped':''})</span>`;
  return box(`<div class="big" id="budspent">${a(X.spent)} <span class="dim" style="font-size:20px">of ${a(X.total)}</span></div>
   <div class="bar"><i class="${X.spent>=X.total?'over':''}" style="width:${Math.min(100,Math.max(0,X.percent||0)).toFixed(1)}%"></i></div>
-  ${kv({spent:esc(Math.round(X.percent||0)+'%'),left:a(X.left),'per cycle':X.perCycle==null?(cyc?'<span class="dim">no closed cycle with spend yet</span>':'…'):`${a(X.perCycle)} <span class="dim">(the last ${X.cycles} closed cycle${X.cycles===1?'':'s'} with spend)</span>`,
+  ${kv({spent:esc(Math.round(X.percent||0)+'%'),left:a(X.left),'per cycle':X.perCycle==null?bad(cyc)||(cyc?'<span class="dim">no closed cycle with spend yet</span>':'…'):`${a(X.perCycle)} <span class="dim">(the last ${X.cycles} closed cycle${X.cycles===1?'':'s'} with spend)</span>`,
    'last 24 hours':per(X.day,X.r24),'last 7 days':per(X.week,X.r7),'runs out':eta,...(X.cyclesLeft!=null&&X.eta!==0?{'cycles left':'about '+esc(String(Math.floor(X.cyclesLeft)))+' <span class="dim">at the per-cycle rate</span>'}:{})})}
   ${B.dollars_not_counted?'<div class="cap">Some runs report credits: only credits count, and dollars are not counted.</div>':''}<div class="cap">From 10km status (budget.total, from ${esc(B.source||'?')}) and the usage log. Read-only: change it with <span class="mono">10km config set budget.total N</span>.</div>`)}
 /* Desktop notifications (Settings; off by default, kept per browser): while the page is open, one when a loop it watches
@@ -488,7 +490,7 @@ function budgetBox(){const R=budStatus(),G=R&&R.status,B=G&&G.budget,box=b=>`<di
    loop's (load()) and, every refresh interval, the others' (/api/<loop>/live with their ETags). Clicking one focuses
    the tab and opens that loop (its escalation's page). */
 let NOTIFY=LS.get('mtv-notify')==='on',NSEEN={},NETAG={},NBUSY=null;const NDONE=new Set();
-const nPerm=()=>'Notification' in window?Notification.permission:'unsupported';
+const nPerm=()=>'Notification' in window&&window.isSecureContext?Notification.permission:'unsupported';   /* browsers allow them over https or from localhost */
 function nState(){const p=nPerm();if(p==='unsupported')return 'not available in this browser (it needs https or localhost)';if(!NOTIFY)return 'off';
  return p==='granted'?'on':p==='denied'?'on, but blocked by the browser: allow notifications for this site':'on, waiting for the browser\'s permission'}
 function setNotify(on){NOTIFY=!!on;LS.set('mtv-notify',NOTIFY?'on':'off');NSEEN={};NETAG={};
@@ -506,7 +508,7 @@ function notify(t,body,tag,id,v,a){if(!NOTIFY||nPerm()!=='granted')return;
 function openFrom(id,v,a){if(id===LOOP){go(v,a);return}if(!LOOPS||!LOOPS.some(l=>l.id===id))return;
  history.pushState(null,'',loopURL(id,hashOf(v,a)));view=v;arg=a;switchLoop(id,true)}
 /* The other loops' live state, one after the other (each a 304 while unchanged). */
-function notePoll(){if(!NOTIFY||!LOOPS)return Promise.resolve();return NBUSY||(NBUSY=notePoll_())}   /* one at a time: a call meanwhile gets the running one */
+function notePoll(){if(!NOTIFY||!LOOPS||nPerm()!=='granted')return Promise.resolve();return NBUSY||(NBUSY=notePoll_())}   /* one at a time: a call meanwhile gets the running one */
 async function notePoll_(){await null;   /* NBUSY is set before this ends */
  try{for(const l of LOOPS){if(l.id===LOOP)continue;try{const r=await fetch('/api/'+encodeURIComponent(l.id)+'/live',{cache:'no-store',headers:NETAG[l.id]?{'If-None-Match':NETAG[l.id]}:{}});
   if(r.status!==200)continue;const d=await r.json();if(l.id===LOOP)continue;   /* shown meanwhile: load() has it */

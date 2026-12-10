@@ -790,6 +790,9 @@ def check_search(page, port, fails):
     h1 = page.inner_text('main h1')
     ok('search: the query is text, never markup', hostile in h1 and page.locator('main img').count() == 0
        and not page.evaluate('!!window.PWNED'), h1)
+    marks = page.evaluate("[hl('İstanbul cycle', 'CYCLE'), hl('a.b A.B ab', '.b'), hl('x<y', '<')]")
+    ok('search: marks at the text\'s own positions, the query taken literally, escaped',
+       marks == ['İstanbul <mark>cycle</mark>', 'a<mark>.b</mark> A<mark>.B</mark> ab', 'x<mark>&lt;</mark>y'], marks)
     page.fill('#gsearch', '')
     page.wait_for_selector('#srnone', timeout=10000)
     ok('search: an empty box, an empty search page', page.evaluate('location.hash') == '#/search')
@@ -847,9 +850,16 @@ def check_budget(p, tmp, fails, port):
            and c['cycles'] == 1 and c['week'] == 2 and abs(c['r7'] - 24) < 1e-9 and abs(c['eta'] - 50 / 24 * 86400) < 1e-6, calc)
         if SHOTS:
             page.screenshot(path=os.path.join(SHOTS, 'budget.png'))
+        box = page.evaluate("() => { C[LOOP + '|bud:h'] = {data: {error: 'metrics: boom'}, gen: GEN}; return budgetBox() }")
+        ok('budget: a failed hourly metrics request shows its error', box.count('metrics: boom') == 2, box)
         page.goto(f'http://127.0.0.1:{port}/?loop=mixed#/metrics')
         page.wait_for_selector('#budno', timeout=10000)
-        ok("budget: a loop whose 10km has no status.get", 'needs a 10km update' in page.inner_text('#budno'))
+        asked = []
+        page.on('request', lambda r: '/api/' in r.url and r.url.endswith('/status') and asked.append(r.url))
+        page.evaluate("() => { BUD.k = null; render() }")
+        page.wait_for_selector('#budno', timeout=10000)
+        ok("budget: a loop whose 10km has no status.get, asked once", 'needs a 10km update' in page.inner_text('#budno')
+           and asked == [], asked)
         page.goto(f'http://127.0.0.1:{port}/?loop=fresh#/metrics')
         page.wait_for_selector('#budno', timeout=10000)
         ok('budget: a loop without status.get, the same', 'needs a 10km update' in page.inner_text('#budno'))
