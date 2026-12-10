@@ -228,7 +228,7 @@ async function load(force){try{if(!LOOPS)await loops();if(!LOOP){$('#main').inne
   ETAG=r.headers.get('ETag')||'';S=await r.json();GEN++;
   $('#live').textContent='updated '+hm(new Date())+(S.actions.enabled?' · actions on':' · read-only');$('#lname').textContent=' / '+S.name;flag();$('#ver').textContent='mtv '+S.version+' · '+tkv(S.tenkm);
   if(force==='init'&&!LS.get('mtv-mb')&&S.counts.cycles>150)MB='day';
-  if(force==='init'){const [v,a]=fromHash();view=V[v]?v:'dash';arg=a}tree();if(force||!ISSBUSY&&!document.querySelector(PAUSE)){const y=scrollY;ANIM=!!force;render();scrollTo(0,y)}}catch(e){if(String(e.message)==='401')return;$('#live').textContent='server unreachable';if(!S)$('#main').innerHTML=`<div class="crumb">mtv</div><h1>Can't reach server.</h1><div class="warn">${esc(String(e&&e.message||e))}</div><p class="dim">mtv retries every few seconds.</p>`}}
+  if(force==='init'){const [v,a]=fromHash();view=V[v]?v:'dash';arg=a}tree();if(force||!document.querySelector('#main textarea:focus, #main input:focus, #rng.drag')){const y=scrollY;ANIM=!!force;render();scrollTo(0,y)}}catch(e){if(String(e.message)==='401')return;$('#live').textContent='server unreachable';if(!S)$('#main').innerHTML=`<div class="crumb">mtv</div><h1>Can't reach server.</h1><div class="warn">${esc(String(e&&e.message||e))}</div><p class="dim">mtv retries every few seconds.</p>`}}
 async function act(cmd,body,label){const r=await api('/api/action/'+cmd,body||{});if(r.error){toast(r.error+(r.argv?' — '+r.argv.join(' '):''));return r}toast((r.code===0?'✓ ':'✗ ')+(label||r.argv.join(' ')));setTimeout(()=>load(true),800);return r}
 const curC=()=>S.cycle||{};const openEsc=()=>S.escalations.filter(x=>x.assignee_role==='operator');const otherEsc=()=>S.escalations.filter(x=>x.assignee_role!=='operator');
 // The tab shows escalations waiting for you: a count in the title and a dot on the icon,
@@ -307,42 +307,36 @@ const ROmsg=()=>esc(S.actions.reason||'Read-only.');const RO_='';
 function planningCycle(c){const p=S.sessions.find(x=>x.role==='planner'&&x.status==='active');return p&&p.cycle!=null&&p.cycle>c.id?p.cycle:c.id+1}
 /* A cycle's duration: planned to curated; so far while open; — for a closed cycle never curated (an imported one). */
 const cycDur=c=>!c.planned_at?'—':c.curated_at?dur(c.planned_at,c.curated_at):c.status==='open'?dur(c.planned_at)+' so far':'—';
-function escCard(x){const op=x.assignee_role==='operator';const ro=!S.actions.enabled;return `<div class="escb ${esc(sevCls(x))}"><div class="m"><span class="tag ${esc(sevCls(x))}">${esc(x.severity)}</span> ${typeTag(x)}<b>${escHead(x)}</b> · ${esc(x.assigner_role)} → ${esc(x.assignee_role)} · ${ago(x.created_at)} ago</div><div class="t">${link('issue',x.id,title(x))}</div><div class="d" style="cursor:pointer" data-a="${esc(x.id)}" onclick="if(!event.target.closest('a')&&!event.metaKey&&!event.ctrlKey&&!String(getSelection()))go('issue',this.dataset.a)">${esc((x.description||'').slice(0,420))}${(x.description||'').length>420?'… ':' '}${link('issue',x.id,'read in full')}</div>${op?`${ro?`<div class="ro">${ROmsg()}</div>`:''}<textarea id="ans-${esc(x.id)}" ${ro?'disabled':''} placeholder="Your decision, as an instruction for the loop"></textarea><button class="b p" ${ro?'disabled':''} data-id="${esc(x.id)}" onclick="answerI(this.dataset.id)">answer</button>${!x.assigner_session?`<button class="b" data-id="${esc(x.id)}" onclick="answerI(this.dataset.id,1)">resolve</button>`:''}`:`<div class="dim" style="font-size:12px">Assigned to the ${esc(x.assignee_role)}; shown for information.</div>`}</div>`}
+function escCard(x){const op=x.assignee_role==='operator';const ro=!S.actions.enabled;return `<div class="escb ${esc(sevCls(x))}"><div class="m"><span class="tag ${esc(sevCls(x))}">${esc(x.severity)}</span> ${typeTag(x)}<b>${escHead(x)}</b> · ${esc(x.assigner_role)} → ${esc(x.assignee_role)} · ${ago(x.created_at)} ago</div><div class="t">${link('issue',x.id,title(x))}</div><div class="d" style="cursor:pointer" data-a="${esc(x.id)}" onclick="if(!event.target.closest('a')&&!event.metaKey&&!event.ctrlKey&&!String(getSelection()))go('issue',this.dataset.a)">${esc((x.description||'').slice(0,420))}${(x.description||'').length>420?'… ':' '}${link('issue',x.id,'read in full')}</div>${op?`${ro?`<div class="ro">${ROmsg()}</div>`:''}<textarea id="ans-${esc(x.id)}" ${ro?'disabled':''} placeholder="Your decision, as an instruction for the loop"></textarea><button class="b p" ${ro||pend(x.id)?'disabled':''} data-id="${esc(x.id)}" onclick="answerI(this.dataset.id)">answer</button>${!x.assigner_session?`<button class="b" ${pend(x.id)?'disabled':''} data-id="${esc(x.id)}" onclick="answerI(this.dataset.id,1)">resolve</button>`:''}`:`<div class="dim" style="font-size:12px">Assigned to the ${esc(x.assignee_role)}; shown for information.</div>`}</div>`}
 /* The record of an issue the page shows: its page's, else the live view's escalation. */
 const issueRec=id=>{const e=C[LOOP+'|i:'+id];return e&&e.data&&!e.data.error?e.data:(S.escalations||[]).find(x=>sameId(x.id,id))};
 const issueName=id=>/^\d+$/.test(String(id))?'issue'+id:String(id);
 /* Answer (open) or resolve (open or answered) an issue with the text of its box: issues.answer and
    issues.resolve, mtv passing its operator. Resolving asks first; so does answering an issue that is
    assigned to another role than the operator (you answer for it). */
-async function answerI(id,res){const v=document.getElementById('ans-'+id).value.trim();if(!v){toast(res?'Write the resolution first':'Write your decision first');return}
+async function answerI(id,res){if(pend(id))return;const v=document.getElementById('ans-'+id).value.trim();if(!v){toast(res?'Write the resolution first':'Write your decision first');return}
  const x=issueRec(id)||{},n=issueName(id);
  if(res&&!confirm(`Resolve ${n}?\n\nIt is closed, with your text as its resolution.${x.status==='open'&&x.assigner_session?`\n\nIt is still open: the ${x.assigner_role||'session'} that raised it gets no answer to act on.`:''}`))return;
  if(!res&&x.assignee_role&&x.assignee_role!=='operator'&&!confirm(`Answer ${n} for the ${x.assignee_role}?\n\nYour text is recorded as its answer, ${x.assigner_role&&x.assigner_role!=='operator'?`for the ${x.assigner_role} that raised it to act on`:'and it comes back to you, who raised it, to resolve'}. An answer can't be withdrawn.`))return;
  const r=await issueAct(id,res?'resolve':'answer',{id:issueArg(id),resolution:v},res?n+' resolved':n+' answered; the assigner will act on it');
  if(r.code===0){const t=document.getElementById('ans-'+id);if(t)t.value=''}}   /* else the answer would stay, as the resolution */
-/* What keeps a periodic refresh from re-rendering: typing, the range being dragged, an open severity menu,
-   or an issue's action in flight (ISSBUSY). Other dropdowns (the settings page's) don't. */
-const PAUSE='#main textarea:focus, #main input:focus, #main select.sevsel:focus, #rng.drag';let ISSBUSY=0;
-/* An issue's action, its controls (buttons and severity) disabled while it runs; enabled again when it
-   fails or changed the severity, else (answered, resolved) the refresh that follows draws them anew. */
-async function issueAct(id,cmd,body,label){const sel=`#main button[data-id="${CSS.escape(String(id))}"]:not([disabled]), #main select.sevsel[data-id="${CSS.escape(String(id))}"]:not([disabled])`,els=[...document.querySelectorAll(sel)];
- els.forEach(e=>e.disabled=true);ISSBUSY++;let r;try{r=await act(cmd,body,label)}finally{ISSBUSY--}
- if(r.error||r.code!==0||cmd==='issue-severity')els.forEach(e=>{if(e.isConnected)e.disabled=false});return r}
+/* Issue actions waiting for their answer, by `${LOOP}:${id}`: that issue's controls are drawn disabled,
+   and a second submission is ignored. When the answer comes (or the request fails), the page reloads
+   and shows what the loop now holds. */
+const PENDING=new Set(),pend=id=>PENDING.has(LOOP+':'+id);
+async function issueAct(id,cmd,body,label){const k=LOOP+':'+id;if(PENDING.has(k))return {error:'pending'};PENDING.add(k);render();
+ try{return await act(cmd,body,label)}catch(e){const m=String(e&&e.message||e);toast(m);return {error:m}}
+ finally{PENDING.delete(k);const f=document.activeElement;if(f&&f.matches('select.sevsel'))f.blur();load(true)}}
 
 /* An issue's severity as a control (issues.update, M117): with actions on, for an open or answered issue;
    disabled, with the reason, on a loop whose server lacks the tool. Clicks stay off the row it is in. */
 const SEVS=['low','high','blocking'];const sevSt=()=>S.actions.severity||{enabled:false,reason:S.actions.reason||'Read-only.'};
 function sevSel(i){const sv=sevSt(),opts=SEVS.includes(i.severity)?SEVS:[i.severity].concat(SEVS);
- return `<select class="sevsel ${esc(i.severity)}" data-id="${esc(i.id)}" data-was="${esc(i.severity)}" aria-label="Severity of ${esc(issueName(i.id))}" ${sv.enabled?'':`disabled title="${esc(sv.reason)}"`} onclick="event.stopPropagation()" onkeydown="event.stopPropagation()" onchange="sevSet(this)">${opts.map(v=>`<option value="${esc(v)}" ${v===i.severity?'selected':''}>${esc(v)}</option>`).join('')}</select>`}
-/* Change a severity, asking first. Declined or failed: the control goes back and loses focus (so refreshes
-   resume). Done: the control and the cached issue rows take the new one at once, before the refresh. */
+ return `<select class="sevsel ${esc(i.severity)}" data-id="${esc(i.id)}" data-was="${esc(i.severity)}" aria-label="Severity of ${esc(issueName(i.id))}" ${sv.enabled?pend(i.id)?'disabled':'':`disabled title="${esc(sv.reason)}"`} onclick="event.stopPropagation()" onkeydown="event.stopPropagation()" onchange="sevSet(this)">${opts.map(v=>`<option value="${esc(v)}" ${v===i.severity?'selected':''}>${esc(v)}</option>`).join('')}</select>`}
+/* Change a severity, asking first; declined, the control goes back. */
 async function sevSet(el){const id=el.dataset.id,was=el.dataset.was,v=el.value,n=issueName(id);if(v===was)return;
  if(!confirm(`Change the severity of ${n} from ${was} to ${v}?\n\nThe previous severity is not kept.\n\nRuns: msm issue update ${shq(String(id))} ${shq(JSON.stringify({severity:v}))}`)){el.value=was;el.blur();return}
- const r=await issueAct(id,'issue-severity',{id:issueArg(id),severity:v},n+': severity '+v);
- if(r.error||r.code!==0){el.value=was;el.blur();return}
- el.dataset.was=v;el.className='sevsel '+v;el.blur();sevCache(id,v)}
-function sevCache(id,v){Object.keys(C).filter(k=>k.startsWith(LOOP+'|')).forEach(k=>{const d=C[k].data;if(!d)return;
- if(k===LOOP+'|i:'+id&&!d.error)d.severity=v;if(k.startsWith(LOOP+'|iss:')&&Array.isArray(d.rows))d.rows.forEach(i=>{if(sameId(i.id,id))i.severity=v})})}
+ await issueAct(id,'issue-severity',{id:issueArg(id),severity:v},n+': severity '+v)}
 const manageable=i=>S.actions.enabled&&(i.status==='open'||i.status==='answered');
 /* The issue page's controls: with actions on, for any open or answered issue (its severity, and a text to
    answer an open one or resolve it); with actions off, an open escalation to you shows its box disabled. */
@@ -352,7 +346,7 @@ function issueCtl(i){const mine=i.status==='open'&&i.assignee_role==='operator',
  if(!manageable(i))return '';const sv=sevSt();
  return `<div id="ictl"><label>SEVERITY</label><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${numId(i)?sevSel(i):`<span class="tag ${esc(i.severity)}">${esc(i.severity)}</span>`}${sv.enabled?'':`<span class="ro" style="margin:0">${esc(sv.reason)}</span>`}</div>
  <label>${lab}</label><textarea id="ans-${esc(i.id)}" placeholder="${i.status==='open'?'Required: the answer, for the role that raised it to act on, or the resolution':'Required: the resolution'}"></textarea>
- ${i.status==='open'?`<button class="b p" data-id="${esc(i.id)}" onclick="answerI(this.dataset.id)">answer</button>`:''}<button class="b${i.status==='open'?'':' p'}" data-id="${esc(i.id)}" onclick="answerI(this.dataset.id,1)">resolve</button></div>`}
+ ${i.status==='open'?`<button class="b p" ${pend(i.id)?'disabled':''} data-id="${esc(i.id)}" onclick="answerI(this.dataset.id)">answer</button>`:''}<button class="b${i.status==='open'?'':' p'}" ${pend(i.id)?'disabled':''} data-id="${esc(i.id)}" onclick="answerI(this.dataset.id,1)">resolve</button></div>`}
 async function loopCtl(k){const ph=S.loop.phase,act_=S.sessions.filter(x=>x.status==='active'&&x.role!=='operator').length;const m={
  stop:['pause',{reason:'operator'},`Stop the loop?\n\nNo new agents are launched. ${act_?act_+' running agent'+(act_>1?'s':'')+' will finish '+(act_>1?'their':'its')+' work.':'No agents are running.'}\n\nRuns: 10km pause operator`],
  kill:['pause',{reason:'operator',now:1},`Kill the loop now?\n\n${act_?act_+' running agent'+(act_>1?'s':'')+' and '+(act_>1?'their':'its')+' gate runs will be stopped and '+(act_>1?'their sessions':'its session')+' expired. Unfinished work in '+(act_>1?'them':'it')+' is not merged.':'No agents are running; the loop is stopped.'}\n\nRuns: 10km pause --now operator`],
