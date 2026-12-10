@@ -12,6 +12,12 @@
   has the severity control in each open or answered row. A loop whose 10km lacks `issues.update`
   has the severity control off on the issue page, with the reason (the issues page shows the
   severity as text); everything else works.
+- New issues with `--allow-actions` (`issues.create`, `msm issue create`): *+ backlog* under *+
+  launch session* in the sidebar, *new issue* on the issues page and *follow up* on an issue's page
+  open the New issue page (`#/newissue`): type (backlog, escalation or any label), for the Planner,
+  the Curator or one of the loop's schedules, severity, title (required), description and an
+  optional `urgent_if`. It asks first, then opens the new issue's page. A loop whose 10km lacks
+  `issues.create` has these off, with the reason.
 
 ### Changed
 

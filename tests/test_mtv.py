@@ -214,6 +214,28 @@ class TestActions(unittest.TestCase):
                   {'id': 'e1-0000', 'severity': 'low'}, {'id': 1.5, 'severity': 'low'}):
             self.assertIsNone(build('issue-severity', p), p)
 
+    def test_issue_create_action(self):
+        """issues.create: type, title and assignee_role required, severity of the enum (default low), optional
+        description and urgent_if; only those, within ISSUE_LIMITS; never the operator."""
+        a = build('issue-create', {'type': ' backlog ', 'title': ' Tidy ', 'assignee_role': 'planner', 'severity': 'high',
+                                   'description': 'Line 1\n', 'urgent_if': ' ', 'operator': 'alice', 'status': 'resolved',
+                                   'assigner_role': 'worker'})
+        want = {'type': 'backlog', 'title': 'Tidy', 'assignee_role': 'planner', 'description': 'Line 1\n', 'severity': 'high'}
+        self.assertEqual((a.tool, a.arguments, a.writes, a.drives), ('issues.create', want, True, False))
+        self.assertEqual(a.argv[:3], ['msm', 'issue', 'create'])
+        self.assertEqual(json.loads(a.argv[3]), want)
+        self.assertEqual(build('issue-create', {'type': 'question', 'title': 't', 'assignee_role': 'backup',
+                                                'urgent_if': 'the build fails'}).arguments,
+                         {'type': 'question', 'title': 't', 'assignee_role': 'backup', 'urgent_if': 'the build fails',
+                          'severity': 'low'})
+        ok = {'type': 'backlog', 'title': 't', 'assignee_role': 'planner'}
+        for bad in ({'title': ' '}, {'type': ''}, {'assignee_role': None}, {'title': 3}, {'severity': 'urgent'},
+                    {'severity': None}, {'description': ['x']}, {'urgent_if': 5}, {'title': 'x' * 301},
+                    {'type': 'x' * 65}, {'description': 'x' * 20001}, {'urgent_if': 'x' * 2001}):
+            self.assertIsNone(build('issue-create', dict(ok, **bad)), bad)
+        for k in ('type', 'title', 'assignee_role'):
+            self.assertIsNone(build('issue-create', {x: v for x, v in ok.items() if x != k}), k)
+
     def test_not_available(self):
         for cmd, p in (('doctor', {}), ('stop', {})):
             a = build(cmd, p)
@@ -757,8 +779,8 @@ class TestServer(Tmp):
         self.assertEqual(self.post('resume', {})[0], 403)
 
     def test_tools_mtv_no_longer_calls(self):
-        """A server without sessions.done or issues.create_backlog keeps its actions: mtv calls neither."""
-        self.start(allow=True, extra=('--drop', 'sessions.done', '--drop', 'issues.create_backlog'))
+        """A server without sessions.done keeps its actions: mtv doesn't call it (nor issues.create_backlog, gone)."""
+        self.start(allow=True, extra=('--drop', 'sessions.done'))
         self.assertTrue(self.json('/api/basic/live')['actions']['enabled'])
 
     def add_to_file(self, **kw):
@@ -906,6 +928,46 @@ class TestServer(Tmp):
                           {'status': 'resolved', 'resolution': 'Done'}])
         self.assertEqual({l['operator'] for l in log}, {'tester'})
 
+    def test_issue_create(self):
+        """issues.create from the page: the new issue, numbered after the loop's, read back by its page."""
+        self.start(allow=True)
+        self.assertEqual(self.json('/api/basic/live')['actions']['create'], {'enabled': True, 'reason': ''})
+        code, r = self.post('issue-create', {'type': 'backlog', 'title': 'Follow up', 'assignee_role': 'planner',
+                                             'description': 'Follow-up to issue10: tidy', 'severity': 'high',
+                                             'assigner_role': 'curator'})
+        self.assertEqual((code, r['code'], r['argv'][:3]), (200, 0, ['msm', 'issue', 'create']))
+        self.assertEqual(self.calls('issues.create')[-1]['arguments'],
+                         {'type': 'backlog', 'title': 'Follow up', 'assignee_role': 'planner',
+                          'description': 'Follow-up to issue10: tidy', 'severity': 'high'})   # whitelisted only
+        new = json.loads(r['out'])
+        got = self.json(f"/api/basic/issue?id={new['id']}")
+        self.assertEqual((got['title'], got['assigner_role'], got['assignee_role'], got['status'], got['severity']),
+                         ('Follow up', 'operator', 'planner', 'open', 'high'))
+        self.assertEqual(new['id'], 12)                                   # after the golden 1-4 and the file's 9-11
+        for body in ({'type': 'backlog', 'title': ' ', 'assignee_role': 'planner'},
+                     {'type': 'backlog', 'title': 't', 'assignee_role': 'planner', 'severity': 'urgent'}):
+            self.assertEqual(self.post('issue-create', body)[0], 400, body)
+        code, r = self.post('issue-create', {'type': 'backlog', 'title': 'FAIL', 'assignee_role': 'planner'})
+        self.assertEqual((code, r['code'], r['err']), (200, 1, 'msm: refused'))
+        self.assertEqual(self.post('issue-create', {'type': 'backlog', 'title': 't', 'assignee_role': 'planner'},
+                                   {'Origin': 'http://evil.example'})[0], 403)
+        self.assertEqual(len(self.calls('issues.create')), 2)
+        with open(os.path.join(self.state, 'actions.jsonl')) as f:
+            log = [json.loads(l) for l in f]
+        self.assertEqual([l['argv'][:3] for l in log], [['msm', 'issue', 'create']] * 2)
+
+    def test_issue_create_on_an_older_10km(self):
+        """A server without issues.create: creating is off with why; the other actions, severity included, stay."""
+        self.start(allow=True, extra=('--drop', 'issues.create'))
+        st = self.json('/api/basic/live')['actions']
+        self.assertTrue(st['enabled'] and st['severity']['enabled'])
+        self.assertEqual(st['create'], {'enabled': False, 'reason': "The loop's MCP server lacks issues.create: "
+                                                                    'it needs a 10km update.'})
+        code, r = self.post('issue-create', {'type': 'backlog', 'title': 't', 'assignee_role': 'planner'})
+        self.assertEqual(code, 403)
+        self.assertIn('issues.create', r['error'])
+        self.assertEqual(self.calls('issues.create'), [])
+
     def test_issue_severity_on_an_older_10km(self):
         """A server without issues.update (10km 0.5): the severity control is off with why; answer and resolve stay."""
         self.start(allow=True, extra=('--drop', 'issues.update'))
@@ -924,6 +986,8 @@ class TestServer(Tmp):
         st = self.json('/api/basic/live')['actions']
         self.assertFalse(st['severity']['enabled'])
         self.assertIn('--allow-actions', st['severity']['reason'])
+        self.assertFalse(st['create']['enabled'])
+        self.assertEqual(self.post('issue-create', {'type': 'backlog', 'title': 't', 'assignee_role': 'planner'})[0], 403)
         for name, body in (('issue-severity', {'id': op_sessions.BACKLOG_ISSUE, 'severity': 'high'}),
                            ('answer', {'id': op_sessions.BACKLOG_ISSUE, 'resolution': 'x'}),
                            ('resolve', {'id': op_sessions.BACKLOG_ISSUE, 'resolution': 'x'})):

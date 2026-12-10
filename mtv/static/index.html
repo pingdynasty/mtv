@@ -8,6 +8,7 @@
 .app{display:grid;grid-template-columns:280px minmax(0,1fr);min-height:1080px}
 .side{border-right:1px solid var(--page-line);background:var(--page-ink2);padding:14px 0;font-family:var(--page-mono);font-size:12px;overflow:auto}
 .brand{font-family:var(--page-serif);font-weight:600;font-size:21px;padding:0 16px 12px}.brand span{color:var(--page-dim);font-weight:400;font-size:12px}
+.launch.sec{background:transparent!important;color:var(--page-lime)!important;border:1px solid var(--page-lime);margin-top:-6px;padding:6px}.launch[disabled]{opacity:.45;cursor:not-allowed}
 .launch{color:var(--page-on)!important;border-radius:3px!important;font-family:var(--page-sans)!important;font-size:13px;margin:0 16px 14px;width:calc(100% - 32px);background:var(--page-lime);color:var(--page-ink);border:0;padding:9px;font-family:var(--page-mono);font-weight:600;cursor:pointer}
 .sec>summary{list-style:none;cursor:pointer;padding:8px 16px;color:var(--page-dim);display:flex;justify-content:space-between;border-top:1px solid var(--page-line);user-select:none}
 .sec>summary::-webkit-details-marker{display:none}.sec>summary:before{content:'▸';margin-right:8px}.sec[open]>summary:before{content:'▾'}.sec>summary b{margin-right:auto;font-weight:600;color:var(--page-bone)}
@@ -137,7 +138,7 @@ tr.on td{background:var(--page-ink2)}tr.on td:first-child{box-shadow:inset 2px 0
 @media(max-width:860px){.app.coll{grid-template-columns:1fr}.app.coll .side{padding:6px 10px}.app.coll .sidetog{margin:0}}
 </style></head><body>
 <div class="app"><aside class="side" id="side"><button class="sidetog" id="sidetog" aria-controls="side" onclick="sideTog()"></button><div class="brand">mtv<span id="lname"></span></div><div id="loopsw"></div>
-<button class="launch" onclick="go('launch')">+ launch session</button><div id="tree"></div><div class="live" id="live">connecting…</div><div class="ver" id="ver"></div></aside>
+<button class="launch" onclick="go('launch')">+ launch session</button><div id="newb"></div><div id="tree"></div><div class="live" id="live">connecting…</div><div class="ver" id="ver"></div></aside>
 <main id="main"><h1>Loading the loop…</h1></main></div><div class="toast" id="toast"></div>
 <script>
 const LS={get(k){try{return window.localStorage.getItem(k)}catch(e){return null}},set(k,v){try{window.localStorage.setItem(k,v)}catch(e){}}};
@@ -218,7 +219,7 @@ function switcher(){const el=$('#loopsw');if(!el||!LOOPS)return;if(LOOPS.length<
  el.innerHTML=`<select id="loopsel" aria-label="Loop" onchange="switchLoop(this.value)">${LOOPS.map(l=>`<option value="${esc(l.id)}" ${l.id===LOOP?'selected':''}>${esc(l.name)}${l.error?' · unavailable':''}</option>`).join('')}</select>`}
 function switchLoop(id,fromURL){if(id===LOOP)return;LOOP=id;LS.set('mtv-loop',id);switcher();ETAG='';S=null;SED=null;STATUS_R=null;TU=null;TSP=null;
  if(!fromURL){history.pushState(null,'',loopURL(id,'#/'));view='dash';arg=null}$('#main').innerHTML=LOADING;load('init')}
-function unavailable(msg){plainTab((LOOPS.find(l=>l.id===LOOP)||{}).name);$('#tree').innerHTML='';$('#ver').textContent='';$('#lname').textContent=' / '+(LOOPS.find(l=>l.id===LOOP)||{}).name;
+function unavailable(msg){plainTab((LOOPS.find(l=>l.id===LOOP)||{}).name);$('#tree').innerHTML='';$('#newb').innerHTML='';$('#ver').textContent='';$('#lname').textContent=' / '+(LOOPS.find(l=>l.id===LOOP)||{}).name;
  $('#main').innerHTML=`<div class="crumb">LOOP UNAVAILABLE</div><h1>mtv can't read this loop.</h1><div class="warn">${esc(msg)}</div>`;$('#live').textContent='unavailable'}
 async function load(force){try{if(!LOOPS)await loops();if(!LOOP){$('#main').innerHTML='<h1>No loops configured.</h1>';return}
   const r=await fetch(A('/live'),{cache:'no-store',headers:ETAG&&!force?{'If-None-Match':ETAG}:{}});
@@ -255,7 +256,7 @@ async function paint(want){if(want===ICONSET)return;ICONSET=want;
  setIcon(c.toDataURL('image/png'),'image/png')}
 function it(label,v,a,led,cls=''){const on=view===v&&String(arg)===String(a)?' on':'';return `<div class="it ${cls}${on}" role="link" tabindex="0" title="${esc(label)}" ${a===null?'':`data-a="${esc(a)}" `}onclick="go('${v}',${a===null?'null':'this.dataset.a'})">${led?`<i class="led ${esc(led)}"></i>`:''}${esc(label)}</div>`}
 function sec(k,t,cnt,body,ac,sel){if(sel&&SELK!==k+':'+arg){open[k]=true;SELK=k+':'+arg}return `<details class="sec" ${open[k]?'open':''} data-k="${k}"><summary><b>${t}</b><span class="cnt ${ac?'a':''}">${esc(cnt)}</span></summary>${body}</details>`}
-function tree(){const c=curC(),L=S.loop,e=openEsc(),N=S.counts;const ss=[...S.sessions].sort((a,b)=>(a.status!=='active')-(b.status!=='active')||(b.started_at>a.started_at?1:-1));
+function tree(){const c=curC(),L=S.loop,e=openEsc(),N=S.counts;newB();const ss=[...S.sessions].sort((a,b)=>(a.status!=='active')-(b.status!=='active')||(b.started_at>a.started_at?1:-1));
  const cst=c.status==='open'?(L.stopped?'open · loop stopped':({plan:'planning',execute:'executing',curate:'curating'}[L.phase])):'closed'+(L.stopped?' · loop stopped':L.phase==='plan'?' · planning '+planningCycle(c):'');
  const escH=e.length?`<div class="escside"><div class="eh">NEEDS YOU · ${e.length}</div>${e.map(x=>`<div class="it esci ${esc(sevCls(x))}${view==='issue'&&sameId(arg,x.id)?' on':''}" title="${esc(title(x))}" data-a="${esc(x.id)}" onclick="go('issue',this.dataset.a)"><i class="led ${esc(sevCls(x))}"></i><b>${escHead(x)}</b>&nbsp;${typeTag(x)}${esc(title(x))}</div>`).join('')}</div>`:`<div class="noesc">No escalations waiting</div>`;
  const more=(n,shown,v,a,lbl)=>n>shown?it(`all ${n} ${lbl}…`,v,a,null,'sub'):'';
@@ -337,6 +338,20 @@ function sevSel(i){const sv=sevSt(),opts=SEVS.includes(i.severity)?SEVS:[i.sever
 async function sevSet(el){const id=el.dataset.id,was=el.dataset.was,v=el.value,n=issueName(id);if(v===was)return;
  if(!confirm(`Change the severity of ${n} from ${was} to ${v}?\n\nThe previous severity is not kept.\n\nRuns: msm issue update ${shq(String(id))} ${shq(JSON.stringify({severity:v}))}`)){el.value=was;el.blur();return}
  await issueAct(id,'issue-severity',{id:issueArg(id),severity:v},n+': severity '+v)}
+/* Making an issue (issues.create): one form, the New issue page (#/newissue), opened by the sidebar's
+   + backlog, the issues page's new issue and an issue's follow up, each with its own presets (NI). */
+const crSt=()=>S.actions.create||{enabled:false,reason:S.actions.reason||'Read-only.'};let NI=null;
+const niBlank=()=>({type:'backlog',assignee:'planner',severity:'low',title:'',description:'',urgent_if:''});
+function newIssue(o){NI=Object.assign(niBlank(),o||{});go('newissue')}
+function newB(){const cr=crSt();$('#newb').innerHTML=S.actions.enabled?`<button class="launch sec" id="newbl" onclick="newIssue()"${cr.enabled?'':` disabled title="${esc(cr.reason)}"`}>+ backlog</button>`:''}
+async function niSave(){if(pend('new'))return;const f={type:NI.type.trim(),title:NI.title.trim(),assignee_role:NI.assignee,severity:NI.severity},u=NI.urgent_if.trim();
+ if(NI.description.trim())f.description=NI.description;if(u)f.urgent_if=u;
+ if(!f.type){toast('Give it a type');return}if(!f.title){toast('Give it a title');return}
+ if(!confirm(`Create ${/^[aeiou]/i.test(f.type)?'an':'a'} ${f.type} for the ${f.assignee_role}?\n\n${f.title}\n\nSeverity ${f.severity}. It can't be deleted, only resolved.\n\nRuns: msm issue create ${shq(JSON.stringify(f))}`))return;
+ const lp=LOOP,r=await issueAct('new','issue-create',f,'issue created');if(LOOP!==lp)return;
+ if(r.code!==0){if(!r.error)toast('✗ '+(r.err||r.out||'not created').trim().slice(-300));return}
+ let id=null;try{const o=JSON.parse(r.out);id=o.id!=null?o.id:(o.issue||{}).id}catch(e){}   /* stdout: the created issue, as JSON */
+ NI=null;if(id!=null)go('issue',String(id));else go('issues')}
 const manageable=i=>S.actions.enabled&&(i.status==='open'||i.status==='answered');
 /* The issue page's controls: with actions on, for any open or answered issue (its severity, and a text to
    answer an open one or resolve it); with actions off, an open escalation to you shows its box disabled. */
@@ -378,7 +393,7 @@ metrics(){const M=get('m:'+MB,'/api/metrics?by='+MB);const N=S.counts;
  <div class="g"><div class="c s12" id="sess">${sessBlock()}</div></div>`},
 issues(){const f=IF;const T0=['all','escalation','backlog'],types=T0.concat([...new Set(Object.keys(S.counts.issue_status||{}).map(k=>k.slice(0,k.lastIndexOf(':'))))].filter(t=>t&&!T0.includes(t)).sort());const qs=new URLSearchParams({type:f.type,status:f.status,q:f.q,offset:f.off,limit:50});if(f.op==='to')qs.set('assignee_role','operator');if(f.op==='from')qs.set('assigner_role','operator');const R=get('iss:'+qs,'/api/issues?'+qs);
  const fb=(k,v)=>`<button class="b ${f[k]===v?'on':''}" onclick="IF.${k}='${v}';IF.off=0;render()">${v}</button>`;
- return `<div class="crumb">HISTORY / ISSUES</div><h1>${R?`${Number(R.total)} issue${R.total===1?'':'s'}`:'Issues'}</h1>
+ return `<div class="crumb">HISTORY / ISSUES</div><div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><h1>${R?`${Number(R.total)} issue${R.total===1?'':'s'}`:'Issues'}</h1>${S.actions.enabled?`<button class="b" id="newiss" ${crSt().enabled?'':`disabled title="${esc(crSt().reason)}"`} onclick="newIssue()">new issue</button>`:''}</div>
  <div class="seg" id="itypes" style="max-width:${types.length>3?'none':'420px'};flex-wrap:wrap;margin-bottom:8px">${types.map(v=>`<button class="b ${f.type===v?'on':''}" data-v="${esc(v)}" onclick="IF.type=this.dataset.v;IF.off=0;render()">${esc(v)}</button>`).join('')}</div><div class="seg" style="max-width:420px;margin-bottom:10px">${['all','open','answered','resolved'].map(v=>fb('status',v)).join('')}</div><div class="seg" style="max-width:420px;margin-bottom:10px">${[['all','all'],['to','to operator'],['from','from operator']].map(([v,l])=>`<button class="b ${(f.op||'all')===v?'on':''}" onclick="IF.op='${v}';IF.off=0;render()">${l}</button>`).join('')}</div>
  <input id="q" placeholder="Search titles, descriptions and resolutions" value="${esc(f.q)}" oninput="clearTimeout(window.__qt);window.__qt=setTimeout(()=>{IF.q=this.value;IF.off=0;render()},300)" style="max-width:520px;margin-bottom:14px">
  ${!R?LOADING:`<table><tr><th>id</th><th>type</th><th>severity</th><th>status</th><th>from → to</th>${thT('created')}<th>title</th></tr>${R.rows.map(i=>`<tr class="r" tabindex="0" data-a="${esc(i.id)}" onclick="go('issue',this.dataset.a)"><td class="mono">${numId(i)?esc(i.id):escId(i)}</td><td>${esc(i.type)}</td><td>${manageable(i)&&sevSt().enabled&&numId(i)?sevSel(i):`<span class="tag ${esc(i.severity)}">${esc(i.severity)}</span>`}</td><td>${esc(i.status)}</td><td>${esc(i.assigner_role)} → ${esc(i.assignee_role)}</td><td>${when(i.created_at)}</td><td style="font-family:var(--page-sans);white-space:normal">${esc(title(i))}</td></tr>`).join('')}</table>${pager(R,'IF')}`}`},
@@ -426,7 +441,7 @@ issue(id){id=String(id).replace(/^issue(?=\d+$)/,'');const i=get('i:'+id,'/api/i
  return `<div class="crumb">${esc(String(i.type||'').toUpperCase())} ${escHead(i)} · ${esc(i.assigner_role)} → ${esc(i.assignee_role)}</div><h1>${esc(title(i))}</h1>${fsm(['open','answered','resolved'],i.status)}
  <div class="g"><div class="c s8"><h2>DESCRIPTION</h2><div class="md">${md(i.description)}</div>${i.resolution?`<h2 style="margin-top:16px">RESOLUTION</h2><div class="md">${md(i.resolution)}</div>`:''}</div>
  <div class="c s4"><h2>RECORD</h2>${kv({id:numId(i)?esc(i.id):esc(short(i.id)),severity:`<span class="tag ${esc(i.severity)}">${esc(i.severity)}</span>`,urgent_if:esc(i.urgent_if),assigner:link('session',i.assigner_session),created_at:dt(i.created_at)+' · '+ago(i.created_at)+' ago',answered_at:dt(i.answered_at),resolved_at:dt(i.resolved_at),branch:esc(i.branch)})}</div></div>
- ${issueCtl(i)}`},
+ ${issueCtl(i)}${S.actions.enabled?`<div style="margin-top:14px"><button class="b" id="followup" data-id="${esc(i.id)}" ${crSt().enabled?'':`disabled title="${esc(crSt().reason)}"`} onclick="newIssue({description:'Follow-up to '+issueName(this.dataset.id)+': '})">follow up</button></div>`:''}`},
 goals(){const d=get('docs','/api/docs');if(!d)return LOADING;return `<div class="crumb">central/loop</div><div class="g"><div class="c s6"><div class="md">${md(d.GOALS)}</div></div><div class="c s6"><div class="md">${md(d.PLAN)}</div></div><div class="c s12"><div class="md">${md(d.LEARNINGS)}</div></div></div>`},
 status(){const R=STATUS_R,G=R&&R.status,txt=R?(R.out||'')+((R.err||R.error)?(R.out?'\n':'')+(R.err||R.error):''):'';
  return `<div class="crumb">${G?'10km status --json':'10km status'}</div><h1>Status report${G&&G.project?' · '+esc(G.project):''}</h1><button class="b" id="stbtn" onclick="refreshStatus()"${STATUS_BUSY?' disabled':''}>refresh</button> <span class="mono dim" id="stat">${STATUS_BUSY&&R?'refreshing…':G&&G.generated_at?'as of '+dt(G.generated_at):STATUS_AT?'as of '+hm(STATUS_AT):''}</span>
@@ -437,6 +452,18 @@ launch(){const it=LK==='term',se=it?TT():sessSt();return `<div class="crumb">LAU
  ${it?'':`<label>INSTRUCTIONS (required)</label><textarea id="msg" oninput="lc()" placeholder="e.g. Merge origin/main into the loop branch, commit, then mark the session done"${se.enabled?'':' disabled'}></textarea>`}
  <div class="cmd" id="lcmd"></div><button class="b p" id="lb" onclick="doLaunch()"${se.enabled?'':` disabled title="${esc(se.reason)}"`}>${it?'start':'launch'}</button><button class="b" onclick="go('dash')">back</button>
  <p class="dim" style="font-size:13px" id="lnote">${it?"Creates the session (a worktree of every repo on its own branch) and runs your agent (OPERATOR_AGENT) interactively, with its permission checks off, on a terminal held in the background. You talk with it in the terminal on the session's page; closing the browser doesn't stop it, and its page replays what happened when you come back.":"Creates the session (a worktree of every repo on its own branch) and runs your agent (OPERATOR_AGENT) on these instructions, unattended and with its permission checks off, in the background: closing the browser doesn't stop it. Watch it on the session's page; stop it or cancel it there."}</p></div>`},
+newissue(){if(!NI)NI=niBlank();const cr=crSt(),on=S.actions.enabled&&cr.enabled,dis=on&&!pend('new')?'':' disabled';
+ const R=get('sch','/api/schedules'),sch=(R&&R.rows||[]).map(r=>r.name),who=[...new Set(['planner','curator'].concat(sch,[NI.assignee]))].filter(Boolean);
+ const types=[...new Set(['backlog','escalation'].concat(Object.keys(S.counts.issue_status||{}).map(k=>k.slice(0,k.lastIndexOf(':')))))].filter(Boolean);
+ return `<div class="crumb">ISSUES / NEW</div><h1>New issue</h1><div style="max-width:620px" id="niform">${on?'':`<div class="ro" id="niro">${esc(S.actions.enabled?cr.reason:S.actions.reason||'Read-only.')}</div>`}
+ <label>TYPE: BACKLOG, ESCALATION OR ANY LABEL</label><input id="ni-type" list="ni-types" maxlength="64" value="${esc(NI.type)}" oninput="NI.type=this.value"${dis}><datalist id="ni-types">${types.map(t=>`<option value="${esc(t)}">`).join('')}</datalist>
+ <label>FOR</label><select id="ni-who" onchange="NI.assignee=this.value"${dis}>${who.map(w=>`<option value="${esc(w)}" ${w===NI.assignee?'selected':''}>${esc(w)}${sch.includes(w)?' (schedule)':''}</option>`).join('')}</select>
+ <label>SEVERITY</label><select id="ni-sev" onchange="NI.severity=this.value"${dis}>${SEVS.map(v=>`<option value="${v}" ${v===NI.severity?'selected':''}>${v}</option>`).join('')}</select>
+ <label>TITLE (REQUIRED)</label><input id="ni-title" maxlength="300" value="${esc(NI.title)}" oninput="NI.title=this.value"${dis}>
+ <label>DESCRIPTION</label><textarea id="ni-desc" maxlength="20000" oninput="NI.description=this.value"${dis}>${esc(NI.description)}</textarea>
+ <label>URGENT IF (OPTIONAL: WHEN IT BECOMES URGENT)</label><input id="ni-urgent" maxlength="2000" value="${esc(NI.urgent_if)}" oninput="NI.urgent_if=this.value"${dis}>
+ <div style="margin-top:14px"><button class="b p" id="ni-go" onclick="niSave()"${dis}>create</button><button class="b" onclick="NI=null;go('issues')">cancel</button></div>
+ <p class="dim" style="font-size:13px">Runs <span class="mono">msm issue create</span> as the operator. An issue can't be deleted, only resolved.</p></div>`},
 settings(){return `<div class="crumb">SETTINGS</div><h1>Appearance</h1><h2>LIGHT THEMES</h2><div class="tgrid">${Object.entries(TH.light).map(([k,p])=>tcard(k,p)).join('')}</div>
  <h2>DARK THEMES</h2><div class="tgrid">${Object.entries(TH.dark).map(([k,p])=>tcard(k,p)).join('')}</div>
  <h2>GENERAL</h2><div class="setrow"><div>Follow system appearance</div><button class="b" onclick="autoTheme()">use system</button></div>

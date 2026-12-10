@@ -245,7 +245,7 @@ def check_issues(p, tmp, fails, ro_port):
     argv = lambda f, *x: [sys.executable, FAKE, 'mcp', '--golden', os.path.join(GOLDEN, 'basic'), '--sessions', f, *x]
     app = App({'allow_actions': True, 'operator': 'alice', 'state_dir': os.path.join(tmp, 'state-iss')},
               [Loop('iss', 'iss', '<ROOT>', argv=argv(path)),
-               Loop('old', 'old', '<ROOT>', argv=argv(old, '--drop', 'issues.update'))])
+               Loop('old', 'old', '<ROOT>', argv=argv(old, '--drop', 'issues.update', '--drop', 'issues.create'))])
     httpd = serve(app, '127.0.0.1', 0)
     port = httpd.server_address[1]
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -401,10 +401,83 @@ def check_issues(p, tmp, fails, ro_port):
         ok("an answer done after a loop switch clears its own box only, not the other loop's same-id issue",
            r == 0 and answered == 'answered' and page.input_value(f'textarea#ans-{q}') == 'kept in old',
            (r, answered, page.input_value(f'textarea#ans-{q}')))
+        page.goto(f'http://127.0.0.1:{ro_port}/?loop=basic#/issues')
+        page.wait_for_selector('main tr.r', timeout=10000)
+        ok('read-only: no + backlog, new issue or follow up', page.locator('#newbl, #newiss').count() == 0)
+        page.goto(f'http://127.0.0.1:{port}/?loop=iss#/')
+        page.wait_for_selector('#newbl', timeout=10000)
+        ok('sidebar: + backlog directly under + launch session, secondary',
+           page.evaluate("() => { const b = document.querySelector('#newbl'); return b.parentNode.previousElementSibling.matches('button.launch') "
+                         "&& b.classList.contains('sec') && !b.disabled }"))
+        page.click('#newbl')
+        page.wait_for_selector('#niform', timeout=10000)
+        page.wait_for_function("() => document.querySelectorAll('#ni-who option').length >= 4", timeout=10000)   # + schedules
+        who = page.locator('#ni-who option').evaluate_all('os => os.map(o => o.value)')
+        ok('+ backlog: the form, a backlog item for the planner, low; for planner, curator or a schedule',
+           page.evaluate('location.hash') == '#/newissue' and page.input_value('#ni-type') == 'backlog'
+           and page.input_value('#ni-who') == 'planner' and page.input_value('#ni-sev') == 'low'
+           and who[:2] == ['planner', 'curator'] and {'auditor', 'backup'} <= set(who), who)
+        dialogs.clear()
+        page.click('#ni-go')
+        page.wait_for_selector('#toast:has-text("Give it a title")', timeout=10000)
+        ok('new issue: a title is required, nothing asked', dialogs == [])
+        title = '<img src=x onerror=window.PWNED=3> licence'
+        page.fill('#ni-type', 'question')
+        page.select_option('#ni-who', 'curator')
+        page.select_option('#ni-sev', 'high')
+        page.fill('#ni-title', title)
+        page.fill('#ni-desc', 'Which one?')
+        page.fill('#ni-urgent', 'a release is due')
+        page.click('#ni-go')
+        page.wait_for_function("() => /^#\\/issue\\/\\d+$/.test(location.hash) && document.querySelector('main h1') !== null", timeout=10000)
+        with open(path, encoding='utf-8') as f:
+            made = json.load(f)['issues'][-1]
+        ok('new issue: asks first, naming the command, then opens the new issue\'s page',
+           len(dialogs) == 1 and dialogs[0].startswith('Create a question for the curator?') and 'msm issue create' in dialogs[0]
+           and page.evaluate('location.hash') == f"#/issue/{made['id']}"
+           and (made['type'], made['title'], made['assignee_role'], made['severity'], made['description'], made['urgent_if'])
+           == ('question', title, 'curator', 'high', 'Which one?', 'a release is due'), (dialogs, made))
+        ok('new issue: its title, with markup, is text', page.inner_text('main h1') == title and page.evaluate('!window.PWNED')
+           and page.locator('main img').count() == 0)
+        page.goto(f'http://127.0.0.1:{port}/?loop=iss#/issues')
+        page.wait_for_selector('#newiss', timeout=10000)
+        page.click('#newiss')
+        page.wait_for_selector('#niform', timeout=10000)
+        ok('issues page: new issue opens the form, fresh', page.input_value('#ni-title') == ''
+           and page.input_value('#ni-type') == 'backlog' and page.input_value('#ni-who') == 'planner')
+        page.fill('#ni-title', 'FAIL')
+        held = page.evaluate("""() => { const f = window.fetch, c = window.confirm; window.POSTS = 0; window.confirm = () => true;
+            window.fetch = (u, o) => { if (!(o && o.method === 'POST')) return f(u, o); window.POSTS++;
+                return new Promise(ok => { window.RELEASE = () => ok(f(u, o)) }) };
+            window.restore = () => { window.fetch = f; window.confirm = c };
+            window.P = niSave(); window.P2 = niSave();
+            return {posts: POSTS, disabled: document.querySelector('#ni-go').disabled && document.querySelector('#ni-title').disabled} }""")
+        ok('new issue: the form is disabled while it is made, and a second submission is ignored',
+           held == {'posts': 1, 'disabled': True}, held)
+        page.evaluate("async () => { RELEASE(); await Promise.all([P, P2]); restore() }")
+        page.wait_for_function("() => { const b = document.querySelector('#ni-go'); return b && !b.disabled }", timeout=10000)
+        ok('new issue refused: the form stays, enabled, with its fields', page.evaluate('location.hash') == '#/newissue'
+           and page.input_value('#ni-title') == 'FAIL' and 'refused' in page.inner_text('#toast'))
+        page.goto(f'http://127.0.0.1:{port}/?loop=iss#/issue/{op_sessions.QUESTION_ISSUE}')
+        page.wait_for_selector('#followup', timeout=10000)
+        page.click('#followup')
+        page.wait_for_selector('#niform', timeout=10000)
+        ok('follow up: a backlog item for the planner, its description naming the issue',
+           page.input_value('#ni-type') == 'backlog' and page.input_value('#ni-who') == 'planner'
+           and page.input_value('#ni-desc') == f'Follow-up to issue{op_sessions.QUESTION_ISSUE}: ' and page.input_value('#ni-title') == '')
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/issues')
+        page.wait_for_selector('#newiss', timeout=10000)
+        ok('an older 10km: + backlog and new issue disabled, with why',
+           page.is_disabled('#newbl') and 'issues.create' in (page.get_attribute('#newbl', 'title') or '')
+           and page.is_disabled('#newiss') and 'issues.create' in (page.get_attribute('#newiss', 'title') or ''))
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/newissue')
+        page.wait_for_selector('#niform', timeout=10000)
+        ok('an older 10km: the form says why, disabled', 'issues.create' in page.inner_text('#niro') and page.is_disabled('#ni-go'))
         page.goto(f'http://127.0.0.1:{port}/?loop=old#/issue/{item}')
         page.wait_for_selector('#ictl select.sevsel', timeout=10000)
         ok("an older 10km: the severity control is disabled with why; answer and resolve stay",
            page.is_disabled('#ictl select.sevsel') and 'issues.update' in page.inner_text('#ictl .ro')
+           and page.is_disabled('#followup')
            and 'issues.update' in (page.get_attribute('#ictl select.sevsel', 'title') or '')
            and buttons() == ['answer', 'resolve'] and page.is_enabled('#ictl button:has-text("resolve")'))
         page.goto(f'http://127.0.0.1:{port}/?loop=old#/issues')

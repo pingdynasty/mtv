@@ -213,8 +213,18 @@ escalation boxes answer and resolve as before. A resolved issue has no controls.
 server lacks `issues.update` (a 10km before it) has the severity control off on the issue page,
 with the reason (the issues page shows the severity as text), and its other actions on. Without
 `--allow-actions` there are no issue controls (an escalation to you shows its box, disabled, with
-why). It doesn't add backlog items or mark
-sessions done: the loop's agents do. Each is a call of one of the loop server's write
+why).
+
+New issues: *+ backlog*, under *+ launch session* in the sidebar, opens the New issue page
+(`#/newissue`) for a backlog item for the Planner, severity low; the issues page's *new issue*
+opens the same form, and an issue's *follow up* opens it with the description `Follow-up to
+issue<N>: `. The form takes the type (`backlog`, `escalation` or any label), whom it is for (the
+Planner, the Curator or one of the loop's schedules), the severity, a title (required), a
+description and, optionally, when it becomes urgent (`urgent_if`). *create* asks first, runs `msm
+issue create` through `issues.create` as the operator, then opens the new issue's page. A loop
+whose server lacks `issues.create` (a 10km before it) has these off, with the reason.
+
+mtv doesn't mark sessions done: the loop's agents do. Each is a call of one of the loop server's write
 tools (`issues.answer`, `loop.kill`, `sessions.cancel`, ...), which runs the loop's own `msm` or
 `10km` command, so the commands' own checks apply (for example, resume is refused while a blocking
 escalation is open). Answers and resolutions pass

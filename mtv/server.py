@@ -44,7 +44,7 @@ from urllib.parse import urlparse, parse_qs
 from . import __version__
 from .actions import ISSUE_ACTIONS, SCHEDULE_ACTIONS, Actions, build, issue_id
 from .client import ToolError
-from .loops import ISSUE_WRITE_TOOLS, SCHEDULE_TOOLS, SCHEDULE_WRITE_TOOLS, STATUS_TOOL, TERMINAL_TOOLS, LoopUnavailable, schedule
+from .loops import SCHEDULE_TOOLS, SCHEDULE_WRITE_TOOLS, STATUS_TOOL, TERMINAL_TOOLS, LoopUnavailable, schedule
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
@@ -145,6 +145,10 @@ def _page(a):
     return max(0, off), min(PAGE_MAX, max(1, lim))
 
 
+# The actions-state key of each optional issue action (the page reads S.actions.severity, .create).
+ISSUE_STATE = {'issue-severity': 'severity', 'issue-create': 'create'}
+
+
 class App:
     """loops: mtv.loops.Loop objects. actions: an actions.Actions (default: one
     logging to cfg['state_dir'])."""
@@ -175,7 +179,8 @@ class App:
         st['sessions'] = self.sessions_state(loop, st)
         st['terminal'] = self.terminal_state(loop, st['sessions'])
         st['schedules'] = self.schedules_state(loop, st)
-        st['severity'] = self.optional_state(loop, st, ISSUE_WRITE_TOOLS)
+        for cmd, tool in ISSUE_ACTIONS.items():          # M117 and issues.create: st['severity'], st['create']
+            st[ISSUE_STATE[cmd]] = self.optional_state(loop, st, (tool,))
         return st
 
     def optional_state(self, loop, st, tools):
@@ -735,8 +740,8 @@ def make_handler(app):
             if action.cmd in SCHEDULE_ACTIONS:                       # M116
                 if not st['schedules']['enabled']:
                     return self.send(403, {'error': st['schedules']['reason'], 'argv': action.argv})
-            if action.cmd in ISSUE_ACTIONS and not st['severity']['enabled']:      # M117
-                return self.send(403, {'error': st['severity']['reason'], 'argv': action.argv})
+            if action.cmd in ISSUE_ACTIONS and not st[ISSUE_STATE[action.cmd]]['enabled']:
+                return self.send(403, {'error': st[ISSUE_STATE[action.cmd]]['reason'], 'argv': action.argv})
             if action.cmd in TERMINAL_CMDS and not st['terminal']['enabled']:
                 return self.send(403, {'error': st['terminal']['reason'], 'argv': action.argv})
             if action.cmd in LEASED and not app.holds(loop, p.get('name'), p.get('lease')):
