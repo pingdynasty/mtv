@@ -6,7 +6,7 @@
 
 Read tools (spec §2) answer with tests/golden/<fixture>/ files, mtv 0.1's output,
 wrapped as 10km wraps non-object values (M41) and with cycles' `imported` (M73):
-list tools return their one golden file whatever the arguments; get tools the file
+list tools return their one golden file whatever the arguments (but q, below); get tools the file
 named by the id (`cycles.get-2.json`), an unknown or null record being isError
 (M46); metrics.buckets the file for `by`.
 
@@ -21,6 +21,7 @@ With --v03 it is a 10km 0.3.x loop instead: the golden files' string ids, versio
 plus the --sessions file's "issues" (ids as the loop's: integers but with --v03): issues.list
 filters them as 10km does (type, matched exactly, status, severity, assignee_role,
 assigner_role, `all` for any; q in title, description or resolution), newest first, one page;
+cycles.list keeps the cycles whose headline or report (cycles.get's) has q, case-insensitive, as one page;
 issues.get answers for each; loop.live adds the file's open escalations and counts them. loop.changes's token is the content of
 --token-file (default `t0`). status.report and the write tools (absent with
 --read-only, M31) return {code, stdout, stderr, secs}, stdout being the call as
@@ -319,6 +320,15 @@ def read(golden, tool, args, token_file, status_file=None, issues=(), schedules=
     if tool == 'cycles.list':
         for c in v['rows']:
             c['imported'] = imported(c)
+        if args.get('q'):                # M48: q in headline or report (cycles.get's), case-insensitive
+            q = args['q'].lower()
+            def report(c):
+                try:
+                    return load(golden, f"cycles.get-{c['id']}").get('report') or ''
+                except Missing:
+                    return ''
+            v['rows'] = [c for c in v['rows'] if q in (c.get('headline') or '').lower() or q in report(c).lower()]
+            v['total'], v['offset'] = len(v['rows']), 0
     if tool == 'loop.live':
         if not V03 and v.get('loop'):    # after 0.3 the loop has no empty_cycles (M41); 0.3.x's has
             v['loop'].pop('empty_cycles', None)

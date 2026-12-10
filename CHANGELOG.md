@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- Search: a box in the sidebar searches the shown loop's issues, sessions and cycles (each
+  kind by its read tool's `q`), with the results grouped by kind at `#/search/<q>`, each
+  linking to its page, and *all N matching …* opening the History page filtered by the same
+  text.
+- The budget on *Cost and metrics*: spent of `budget.total` (`status.get`), what is left, the
+  rate of spend per cycle (the last 5 closed cycles with spend) and per day (the last 24 hours
+  and 7 days, from `metrics.buckets`), and when it runs out at that rate; or *no budget*,
+  *not enough data*, *reached*. Read-only.
+- Desktop notifications, off by default (*Settings*): while the page is open, one for each new
+  blocking escalation to you, and one each time a running loop stops, with its reason, on any
+  loop mtv watches; none for the state at load. Clicking one opens that loop and escalation.
+
 ## [0.5.0] - 2026-12-10
 
 This release reads 10km 0.5.0's schedules (schema 5): the Auditor is one schedule among any
