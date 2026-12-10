@@ -1150,7 +1150,8 @@ HEALTH_NOW = 1795392000              # the page's clock in check_health: 2026-11
 BACKOFF = [{'role': 'worker', 'strikes': 3, 'held_until': '2026-11-23T00:05:00Z', 'limit': 8},   # held: 5 minutes left
            {'role': 'planner', 'strikes': 1, 'held_until': None, 'limit': 8}]
 LOW_DISK = {'load': [6.5, 4.25, 3.0], 'cpus': 4, 'mem_total': 8 * 2 ** 30, 'mem_available': 2 * 2 ** 30,
-            'disk_total': 100 * 10 ** 9, 'disk_free': 8 * 10 ** 9}              # 8% free: under 10%, so low
+            'disk_total': 100 * 10 ** 9, 'disk_free': 8 * 10 ** 9,              # 8% free: under 10%, so low
+            'cpu': {'busy': 1000, 'total': 4000}, 'cpu_step': {'busy': 25, 'total': 100}}   # 25% CPU between readings
 
 
 def check_health(p, tmp, fails):
@@ -1205,17 +1206,27 @@ def check_health(p, tmp, fails):
            and page.locator('#bostop').count() == 0, txt)
         page.wait_for_selector('#host #chHostDisk canvas', timeout=10000)
         h = page.evaluate("""() => ({load: document.querySelector('#hload').innerText, mem: document.querySelector('#hmem').innerText,
-            disk: document.querySelector('#hdisk').className, dtext: document.querySelector('#hdisk').innerText,
+            onereading: !document.querySelector('#hcpu'), disk: document.querySelector('#hdisk').className, dtext: document.querySelector('#hdisk').innerText,
             free: document.querySelector('#hfree').innerText, avail: document.querySelector('#hmem').nextElementSibling.innerText,
             low: !!document.querySelector('#hlow') && document.querySelector('#hlow').innerText,
             charts: ['chHostLoad', 'chHostMem', 'chHostDisk'].every(id => document.querySelector('#' + id + ' canvas'))})""")
-        ok('host: load on its CPUs, memory used, a low disk in amber, each graphed',
-           h['load'].startswith('6.50') and 'on 4 CPUs' in h['load'] and h['mem'] == '6.0 GiB used of 8.0 GiB · 75% used'
+        ok('host: one reading, so load on its CPUs; memory used, a low disk in amber, each graphed',
+           h['onereading'] and h['load'].startswith('6.50') and 'on 4 CPUs' in h['load'] and h['mem'] == '6.0 GiB used of 8.0 GiB · 75% used'
            and h['avail'] == '2.0 GiB available (25%)' and h['dtext'] == '85.7 GiB used of 93.1 GiB · 92% used'
            and h['free'] == '7.5 GiB free (8%)' and 'amber' in h['disk'].split() and 'under 10% or 4.7 GiB free' in h['low']
            and h['charts'], h)
         n = page.evaluate("async () => { const n = HOST[LOOP].length; await hostPoll(true); await hostPoll(true); return [n, HOST[LOOP].length] }")
         ok('host: each reading is a point, kept in the page', n[1] == n[0] + 2, n)
+        c = page.evaluate("""() => ({lead: document.querySelector('#hcpu').innerText, load: document.querySelector('#hload').innerText,
+            h2: document.querySelector('#host h2').textContent, series: echarts.getInstanceByDom(document.querySelector('#chHostLoad'))
+                .getOption().series[0].data.map(d => d[1]),
+            reset: (() => { const a = {cpu: {busy: 50, total: 100}}; return [cpuPct(a, {cpu: {busy: 40, total: 200}}),
+                cpuPct(a, {cpu: {busy: 60, total: 100}}), cpuPct(a, {cpu: null}), cpuPct({}, a), cpuPct(a, {cpu: {busy: 75, total: 200}})] })()})""")
+        ok('host: CPU % from two readings leads, graphed 0-100; the load second; resets skipped',
+           c['lead'] == '25% CPU' and c['load'] == 'load 6.50 on 4 CPUs · 1, 5, 15 min: 6.50 · 4.25 · 3.00' and c['h2'] == 'CPU'
+           and c['series'] == [25, 25] and c['reset'] == [None, None, None, None, 25], c)
+        if SHOTS:
+            page.locator('#host').screenshot(path=os.path.join(SHOTS, 'health-cpu.png'))
         cap = page.evaluate("() => { const x = HOST[LOOP][0]; for (let i = 1; i <= HOST_MAX + 10; i++) hostAdd(LOOP, Object.assign({}, x, {at: 2e9 + i}));"
                             " hostRedraw(); return [HOST[LOOP].length, HOST_MAX, document.querySelectorAll('#host canvas').length] }")
         ok('host: at most HOST_MAX points', cap[0] == cap[1] and cap[2] >= 3, cap)
@@ -1260,6 +1271,12 @@ def check_health(p, tmp, fails):
         ok('gates: none on a cycle without failed runs', page.locator('#cgates').count() == 0)
         page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/metrics')
         page.wait_for_selector('#bud-total', timeout=10000)
+        stuck = page.evaluate("async () => { BUD.k = null; BUD.dk = null; render(); history.pushState(null, '', loopURL('beta', '#/'));"
+                              " view = 'dash'; switchLoop('beta', true); await new Promise(r => { const t = setInterval(() => {"
+                              " if (!BUD.busy) { clearInterval(t); r() } }, 20) }); return BUD.k }")
+        page.evaluate("() => { history.pushState(null, '', loopURL('alpha', '#/metrics')); view = 'metrics'; switchLoop('alpha', true) }")
+        page.wait_for_selector('#bud-total[data-loop="alpha"]', timeout=10000)
+        ok("budget: an answer that comes for a loop no longer shown is asked again on coming back", stuck is None, stuck)
         page.fill('#bud-total', '0')
         page.click('#bud-go')
         page.fill('#bud-total', '120')

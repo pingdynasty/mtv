@@ -139,6 +139,11 @@ class TestToMtv01(unittest.TestCase):
             with self.subTest(got=bad):
                 self.assertIsNotNone(parity.host_shape(want, bad))
         self.assertIsNone(parity.check_file('host.stats', {}, want, returns(dict(want, cpus=2)), ROOT))
+        cpu = dict(want, cpu={'busy': 5, 'total': 20.5})                      # cpu: optional, counters or null
+        for got in (want, dict(want, cpu=None), dict(want, cpu={'busy': 1.5, 'total': 9})):
+            self.assertIsNone(parity.host_shape(cpu, got), got)
+        for got in (dict(want, cpu={'busy': 1}), dict(want, cpu={'busy': 'x', 'total': 1}), dict(want, cpu=[1, 2])):
+            self.assertIsNotNone(parity.host_shape(cpu, got), got)
         self.assertIn('load', parity.check_file('host.stats', {}, want, returns(dict(want, cpus=None, load={})), ROOT))
 
     def test_m41_wrong_shape(self):

@@ -241,7 +241,10 @@ update), and everything else works.
   (up to about 2000 characters) as plain text (10km strips terminal escapes; the page escapes the rest), or that its
   log is gone. A cycle's page lists its own sessions' failed runs, when it has any.
 - **Host monitor.** The dashboard's HOST row (`host.stats`, read by the loop's 10km on the loop's
-  host): CPU load (1, 5 and 15 minutes) against the CPU count, and memory and the loop root's file
+  host): CPU %, from the host's CPU time counters (`cpu`) between two readings, once there are two
+  (a reading whose counters went back or stood still is skipped; without counters, as on macOS or on
+  an older 10km, the CPU load leads instead), then the CPU load (1, 5 and 15 minutes) against the
+  CPU count; and memory and the loop root's file
   system each as used of the total, with the percentage used, then what is available or free, in
   binary units (GiB, TiB), each graphed since the page opened. The page keeps
   the readings itself, per loop, at most 240 (an hour at the fastest rate), and reads one with the

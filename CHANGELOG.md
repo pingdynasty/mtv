@@ -34,7 +34,8 @@
   - *Gate failures* (`#/gates`, from the sidebar and the dashboard): the latest 50 failed gate runs
     (`gates.failures`) with their session, cycle, repo, command, exit status or *killed*, duration
     and the end of their log; a cycle's page lists its own;
-  - a host monitor on the dashboard (`host.stats`): CPU load against the CPUs, and memory and the
+  - a host monitor on the dashboard (`host.stats`): CPU % between two readings from its CPU time
+    counters where 10km gives them (else the CPU load leads), the load against the CPUs, and memory and the
     loop root's disk as used of the total with the percentage used, then available or free, in
     binary units (GiB, TiB), graphed since the page opened (at most 240 readings,
     one every 15 s or more, only while the dashboard is shown), the disk amber under 10% or 5 GB (4.7 GiB) free;

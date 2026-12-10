@@ -121,7 +121,7 @@ WRITE = ('issues.answer', 'issues.resolve', 'issues.update', 'issues.create', 'l
 HEALTH_TOOLS = ('gates.failures', 'host.stats', 'budget.set')     # M119-M121: none with --pre-m118
 # host.stats (M121) when neither the --sessions file nor the golden files give it: a host with room to spare
 HOST = {'load': [0.5, 0.75, 1.0], 'cpus': 8, 'mem_total': 16 * 2 ** 30, 'mem_available': 6 * 2 ** 30,
-        'disk_total': 500 * 10 ** 9, 'disk_free': 200 * 10 ** 9, 'at': 0}
+        'disk_total': 500 * 10 ** 9, 'disk_free': 200 * 10 ** 9, 'cpu': None, 'at': 0}
 SCHEDULE_TOOLS = ('schedules.list', 'schedules.get', 'schedules.create', 'schedules.update', 'schedules.run')
 # loop.live's schedules rows (M115): a schedules.list row's
 LIVE_SCHEDULE = ('name', 'enabled', 'due_at', 'last_session', 'last_started_at', 'last_ended_at', 'last_status')
@@ -293,15 +293,26 @@ def gate_failures(golden, args):
     return {'rows': rows[:min(200, max(1, 20 if lim is None else lim))]}
 
 
+HOST_CALLS = [0]
+
+
 def host_stats(golden, override=None):
     """host.stats (M121): the override (the --sessions file's "host"), else the golden file, else HOST;
-    `at` now, as a real server reads it at the call."""
+    `at` now, as a real server reads it at the call. Its cpu counters ({busy, total}) stand still, unless
+    the override has "cpu_step" ({busy, total}, the fake's own): each call then adds it once more, so
+    each two readings give CPU % = busy / total of the step."""
     if override is None:
         try:
             override = load(golden, 'host.stats')
         except Missing:
             override = HOST
-    return dict(HOST, **dict(override, at=round(time.time(), 3)))
+    out = dict(HOST, **dict(override, at=round(time.time(), 3)))
+    step = out.pop('cpu_step', None)
+    if step and isinstance(out.get('cpu'), dict):
+        n = HOST_CALLS[0]
+        HOST_CALLS[0] += 1
+        out['cpu'] = {k: out['cpu'][k] + n * step[k] for k in ('busy', 'total')}
+    return out
 
 
 def read(golden, tool, args, token_file, status_file=None, issues=(), schedules=None):

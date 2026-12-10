@@ -220,12 +220,19 @@ def to_mtv01(tool, out):
 BACKOFF_KEYS = {'role', 'strikes', 'held_until', 'limit'}       # M118
 
 
+HOST_OPTIONAL = ('cpu',)     # host.stats' cpu ({busy, total} or null): newer than M121's first fields, so may be absent
+
+
 def host_shape(want, got):
     """None when host.stats' answer `got` has the hand-made file's keys, each value of the same type
-    (numbers alike, a list of numbers for load) or null (M121: what the host doesn't report), else why."""
+    (numbers alike, a list of numbers for load, an object of numbers for cpu) or null (M121: what the
+    host doesn't report), else why; HOST_OPTIONAL keys may be absent."""
     number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
     kind = lambda v: ('numbers' if isinstance(v, list) and all(map(number, v)) else 'number' if number(v)
+                      else 'counters ' + ','.join(sorted(v)) if isinstance(v, dict) and all(map(number, v.values()))
                       else type(v).__name__)
+    if isinstance(got, dict):
+        want = {k: v for k, v in want.items() if k in got or k not in HOST_OPTIONAL}
     if not isinstance(got, dict) or set(got) != set(want):
         return f'host.stats: keys {sorted(got) if isinstance(got, dict) else got!r}, want {sorted(want)}'
     bad = [k for k in want if got[k] is not None and kind(got[k]) != kind(want[k])]

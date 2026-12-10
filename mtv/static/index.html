@@ -530,7 +530,8 @@ const BUD_CYCLES=5,HOUR=3600,DAY=86400;let BUD={no:{}};   /* BUD.no: loops witho
 function budStatus(){const k=LOOP+'|'+S.counts.cost+'|'+S.counts.credits,lp=LOOP;if(BUD.no[LOOP])return BUD.no[LOOP];
  if(BUD.k!==k&&!BUD.busy){BUD.busy=true;BUD.k=k;const redo=()=>{const el=$('#budget'),f=$('#bud-total');if(el&&view==='metrics'&&!(f&&f.value&&document.activeElement===f))el.outerHTML=budgetBox()};   /* not under a total being typed */
   api('/api/status').then(d=>{BUD.busy=false;if(d&&!d.status&&!d.error&&!(d.err&&d.code===null))BUD.no[lp]=d;   /* no status.get (its text fallback is slow): not asked again */
-   if(lp===LOOP){BUD.d=d;BUD.dk=k}redo()}).catch(()=>{BUD.busy=false;BUD.k=null})}
+   if(lp===LOOP){BUD.d=d;BUD.dk=k}else if(BUD.k===k)BUD.k=null;   /* another loop shown meanwhile: asked again on coming back */
+   redo()}).catch(()=>{BUD.busy=false;BUD.k=null})}
  return BUD.dk&&BUD.dk.split('|')[0]===LOOP?BUD.d:null}
 /* B: status.get's budget; cyc, hr: metrics.buckets by cycle and by hour; o: {now, first: the loop's first activity (epoch s),
    open: the current cycle while it is open}. Rates are per day; eta in seconds (0: reached), null without enough data. */
@@ -595,7 +596,8 @@ const GATES_N=50;
 function gateRows(rows,inCycle){const n=inCycle?6:7;
  return `<table class="gtab"${inCycle?'':' id="gtab"'}><tr>${thT('when')}<th>session</th>${inCycle?'':'<th>cycle</th>'}<th>repo</th><th>command</th><th>result</th><th>took</th></tr>${rows.map(r=>`<tr class="gr"><td>${r.ended_at?when(r.ended_at):r.started_at?when(r.started_at)+' <span class="dim">(started)</span>':'—'}</td><td>${r.session?link('session',r.session):'—'}</td>${inCycle?'':`<td>${r.cycle!=null?link('cycle',String(r.cycle),'cycle '+r.cycle):'—'}</td>`}<td>${esc(r.repo||'—')}</td><td class="mono">${esc(r.command||'—')}</td><td>${r.killed?`<span class="tag expired">killed (${esc(r.rc)})</span>`:`<span class="tag high">exit ${esc(r.rc)}</span>`}</td><td class="n">${r.secs!=null?secs(Number(r.secs)):'—'}</td></tr>
   <tr class="glog"><td colspan="${n}">${r.log_tail==null?'<span class="dim">Its log is gone.</span>':`<pre class="gtail">${r.log_truncated?'<span class="dim">… </span>':''}${esc(r.log_tail)}</pre>`}</td></tr>`).join('')}</table>`}
-/* The host monitor (host.stats, M121): the loop's host's CPU load against its CPUs, memory used and available, and the disk
+/* The host monitor (host.stats, M121): the loop's host's CPU % (from its cpu counters, once two readings give it) or else
+   its CPU load against its CPUs, memory used and available, and the disk
    free on the loop root's file system, graphed since this page opened: the points are kept in the browser, per loop, at most
    HOST_MAX, read at most every HOST_EVERY seconds per loop with the live view's refresh, only while the dashboard is shown
    and the page is visible. The disk is low
@@ -606,8 +608,13 @@ function hostPoll(force){if(!S||!S.features||!S.features.host||view!=='dash'||do
  if(!force&&Date.now()-(HOST_AT[LOOP]||0)<HOST_EVERY*1000)return Promise.resolve();const lp=LOOP;HOST_AT[lp]=Date.now();
  return HOST_BUSY[lp]=api('/api/host').then(d=>{if(!d||d.unsupported||d.error||typeof d!=='object')HOSTERR[lp]=d&&(d.unsupported||d.error)||'No answer from the loop.';else{delete HOSTERR[lp];hostAdd(lp,d)}},
   e=>{HOSTERR[lp]=String(e&&e.message||e)}).finally(()=>{delete HOST_BUSY[lp];if(lp===LOOP&&view==='dash')hostRedraw()})}
+/* CPU % between two readings of a loop's host (host.stats' cpu, {busy, total}: cumulative CPU time; null on macOS or
+   when unknown, absent on an older 10km): the busy time's share of the time between them; null when either lacks the
+   counters or they went back or stood still (a reset), so that point is skipped. */
+function cpuPct(a,b){const A=a&&a.cpu,B=b&&b.cpu;if(!A||!B||!num(A.busy)||!num(A.total)||!num(B.busy)||!num(B.total))return null;
+ const db=B.busy-A.busy,dt=B.total-A.total;return dt>0&&db>=0?Math.min(100,db/dt*100):null}
 function hostAdd(id,d){const P=HOST[id]=HOST[id]||[],t=typeof d.at==='number'&&isFinite(d.at)?d.at:Date.now()/1000;
- if(P.length&&P[P.length-1].at>=t)return;P.push(Object.assign({},d,{at:t}));if(P.length>HOST_MAX)P.splice(0,P.length-HOST_MAX)}
+ if(P.length&&P[P.length-1].at>=t)return;const prev=P[P.length-1];P.push(Object.assign({},d,{at:t,cpu_pct:prev?cpuPct(prev,d):null}));if(P.length>HOST_MAX)P.splice(0,P.length-HOST_MAX)}
 const num=v=>typeof v==='number'&&isFinite(v);
 /* Memory and disk in binary units, as host monitors give them: GiB, TiB from 1 TiB. */
 const gib=b=>num(b)?b>=2**40?(b/2**40).toFixed(2)+' TiB':(b/2**30).toFixed(b>=100*2**30?0:1)+' GiB':'—';
@@ -616,9 +623,11 @@ const diskUsed=x=>num(x.disk_total)&&num(x.disk_free)?Math.max(0,x.disk_total-x.
 const memUsed=x=>num(x.mem_total)&&num(x.mem_available)?Math.max(0,x.mem_total-x.mem_available):null;
 function hostBox(){if(!S.features||!S.features.host)return '';const P=HOST[LOOP]||[],x=P[P.length-1],E=HOSTERR[LOOP];
  if(!x)return `<div id="host"><div class="g"><div class="c s12"><h2>HOST</h2><div class="${E?'amber':'dim'}">${E?esc(E):'reading the host…'}</div></div></div></div>`;
- const L=Array.isArray(x.load)&&x.load.every(num)?x.load:null,u=memUsed(x),du=diskUsed(x),low=diskLow(x),pc=(a,b)=>num(a)&&num(b)&&b>0?Math.round(a/b*100)+'%':'—';
- return `<div id="host"><div class="g"><div class="c s4"><h2>CPU LOAD</h2><div class="hv" id="hload">${L?esc(L[0].toFixed(2)):'—'}${num(x.cpus)?` <span class="dim" style="font-size:14px;font-weight:400">on ${esc(x.cpus)} CPU${x.cpus===1?'':'s'}</span>`:''}</div>
-  <div class="mono dim">${L?'1, 5, 15 min: '+L.map(v=>esc(v.toFixed(2))).join(' · '):'not reported by this host'}</div><div class="hch" id="chHostLoad"></div></div>
+ const L=Array.isArray(x.load)&&x.load.every(num)?x.load:null,u=memUsed(x),du=diskUsed(x),pct=x.cpu_pct,on=num(x.cpus)?` on ${esc(x.cpus)} CPU${x.cpus===1?'':'s'}`:'',low=diskLow(x),pc=(a,b)=>num(a)&&num(b)&&b>0?Math.round(a/b*100)+'%':'—';
+ return `<div id="host"><div class="g"><div class="c s4"><h2>${pct!=null?'CPU':'CPU LOAD'}</h2>${pct!=null?`<div class="hv" id="hcpu">${esc(Math.round(pct))}% <span class="dim" style="font-size:14px;font-weight:400">CPU</span></div>
+  <div class="mono dim" id="hload">${L?'load '+esc(L[0].toFixed(2)):'load —'}${on} · 1, 5, 15 min: ${L?L.map(v=>esc(v.toFixed(2))).join(' · '):'—'}</div>`
+  :`<div class="hv" id="hload">${L?esc(L[0].toFixed(2)):'—'}${num(x.cpus)?` <span class="dim" style="font-size:14px;font-weight:400">${on.trim()}</span>`:''}</div>
+  <div class="mono dim">${L?'1, 5, 15 min: '+L.map(v=>esc(v.toFixed(2))).join(' · '):'not reported by this host'}</div>`}<div class="hch" id="chHostLoad"></div></div>
  <div class="c s4"><h2>MEMORY</h2><div class="hv" id="hmem">${u!=null?esc(gib(u)):'—'} <span class="dim" style="font-size:14px;font-weight:400">used${num(x.mem_total)?' of '+esc(gib(x.mem_total))+(u!=null?' · '+pc(u,x.mem_total)+' used':''):''}</span></div>
   <div class="mono dim">${num(x.mem_available)?esc(gib(x.mem_available))+' available ('+pc(x.mem_available,x.mem_total)+')':'not reported by this host'}</div><div class="hch" id="chHostMem"></div></div>
  <div class="c s4"><h2>DISK · LOOP ROOT</h2><div class="hv${low?' amber':''}" id="hdisk">${du!=null?esc(gib(du))+' <span class="dim" style="font-size:14px;font-weight:400">used of '+esc(gib(x.disk_total))+' · '+pc(du,x.disk_total)+' used</span>':'—'}</div>
@@ -634,7 +643,8 @@ function hostCharts(){if(!window.echarts||!$('#host'))return;const P=HOST[LOOP]|
    series:[{type:'line',name,data,showSymbol:data.length<2,symbolSize:4,lineStyle:{color:warn?o.am:o.acc,width:1.5},itemStyle:{color:warn?o.am:o.acc},areaStyle:{color:alpha(warn?o.am:o.acc,.12)},
     markLine:mark?{silent:true,symbol:'none',lineStyle:{color:mark.c||o.dm,type:'dashed',width:1},label:{formatter:mark.l,color:mark.c||o.dm,fontSize:9,position:'insideEndTop'},data:[{yAxis:mark.v}]}:undefined}]}))};
  const cpus=num(x.cpus)?x.cpus:null,lmax=Math.max(cpus||0,...P.map(p=>Array.isArray(p.load)&&num(p.load[0])?p.load[0]:0))*1.15||1;
- line('chHostLoad','load (1 min)',p=>Array.isArray(p.load)?p.load[0]:null,v=>Number(v).toFixed(2),cpus?{v:cpus,l:cpus+' CPUs'}:null,Math.ceil(lmax));
+ if(P.some(p=>p.cpu_pct!=null))line('chHostLoad','CPU',p=>p.cpu_pct,v=>Math.round(v)+'%',null,100);   /* CPU % once there is one, else the load */
+ else line('chHostLoad','load (1 min)',p=>Array.isArray(p.load)?p.load[0]:null,v=>Number(v).toFixed(2),cpus?{v:cpus,l:cpus+' CPUs'}:null,Math.ceil(lmax));
  const G=2**30,u=memUsed;   /* memory and disk in GiB: the axes' unit */
  line('chHostMem','used',p=>u(p)!=null?u(p)/G:null,v=>gib(v*G),null,num(x.mem_total)?Math.ceil(x.mem_total/G):null);
  const T=num(x.disk_total)?x.disk_total:null,low=T!=null?(T-Math.max(DISK_LOW_BYTES,T*DISK_LOW))/G:null;   /* used past this: low */
