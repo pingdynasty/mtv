@@ -10,11 +10,14 @@ list tools return their one golden file whatever the arguments; get tools the fi
 named by the id (`cycles.get-2.json`), an unknown or null record being isError
 (M46); metrics.buckets the file for `by`.
 
-Issues are the next 10km's (after 0.3; M41, R409): ids are integers, the golden files' 0.1 ids
-numbered as tests/fixtures.py's to_v4 numbers them (MTV01_ISSUE_IDS), loop.schema's version is 4,
+Issues are 10km's after 0.3 (M41, R409): ids are integers, the golden files' 0.1 ids
+numbered as tests/fixtures.py's to_v4 numbers them (MTV01_ISSUE_IDS), loop.schema's version is 5,
 issues.get takes an integer (a string is isError), and loop.live's `loop` has no
-`empty_cycles` (10km dropped it after 0.3). With --v03 it is a 10km 0.3.x loop instead: the
-golden files' string ids, version 3, and `empty_cycles` kept. The loop's issues are the golden ones
+`empty_cycles` (10km dropped it after 0.3). Schedules are the next 10km's (M115-M116):
+schedules.list and schedules.get answer from the golden schedules files, loop.live has their
+`schedules` (no audits); a schedule's runs have its name as their role.
+With --v03 it is a 10km 0.3.x loop instead: the golden files' string ids, version 3,
+`empty_cycles` kept, and no schedule tools. The loop's issues are the golden ones
 plus the --sessions file's "issues" (ids as the loop's: integers but with --v03): issues.list
 filters them as 10km does (type, matched exactly, status, severity, assignee_role,
 assigner_role, `all` for any; q in title, description or resolution), newest first, one page;
@@ -47,7 +50,13 @@ set them up and see what the write tools did to them:
                              "worktrees": {<sessions.worktrees>}, "log": {<sessions.log>}}},
      "issues": [{<issues.get record: an issues.list row, plus description>}],
      "history": [{<closed session rows, for sessions.search only>}],
-     "history_usage": [{<usage.jsonl records of those sessions>}]}
+     "history_usage": [{<usage.jsonl records of those sessions>}],
+     "schedules": {"<name>": {<a schedules.list row>}}}
+
+The file's schedules replace the golden ones of the same name and add the others; with the file,
+schedules.create adds one (isError if the name is taken), schedules.update changes the fields it
+is given (a change of times or timezone sets due_at to CHANGED_DUE) and schedules.run sets due_at
+to RUN_DUE, both isError for an unknown name.
 
 loop.live lists the rows of open sessions ("removed" false); sessions.get,
 sessions.worktrees and sessions.log answer for them; a closed ("removed") session has its
@@ -84,15 +93,21 @@ import fake_mcp_server as fake
 from fixtures import MTV01_ISSUE_IDS
 
 READ = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get',
-        'issues.list', 'issues.get', 'audits.list', 'audits.get', 'sessions.get', 'sessions.search', 'sessions.log',
+        'issues.list', 'issues.get', 'schedules.list', 'schedules.get', 'sessions.get', 'sessions.search', 'sessions.log',
         'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
         'status.report', 'sessions.terminal_read')
 WRITE = ('issues.answer', 'issues.resolve', 'issues.create_backlog', 'loop.stop', 'loop.kill',
          'loop.resume', 'loop.start', 'loop.dispatch', 'sessions.done', 'sessions.stop_agent',
          'sessions.cancel', 'sessions.start_one_shot', 'sessions.start_interactive',
-         'sessions.restart_interactive', 'sessions.terminal_write', 'sessions.terminal_resize')
+         'sessions.restart_interactive', 'sessions.terminal_write', 'sessions.terminal_resize',
+         'schedules.create', 'schedules.update', 'schedules.run')
+SCHEDULE_TOOLS = ('schedules.list', 'schedules.get', 'schedules.create', 'schedules.update', 'schedules.run')
+# loop.live's schedules rows (M115): a schedules.list row's
+LIVE_SCHEDULE = ('name', 'enabled', 'due_at', 'last_session', 'last_started_at', 'last_ended_at', 'last_status')
+RUN_DUE = '2024-03-01T12:30:00Z'      # when schedules.run makes a schedule due ("now")
+CHANGED_DUE = '2024-03-02T07:00:00Z'  # when an update of times or timezone makes it next due
 PROMPT = b'\r\n$ '
-GET = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'audits.get': 'id',
+GET = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id',
        'sessions.get': 'name', 'sessions.log': 'name', 'docs.get': 'name'}
 OBJ = {'type': 'object'}
 ISSUE_NUMBERS = {v: k for k, v in MTV01_ISSUE_IDS.items()}     # 0.1 id -> the issue's number (R409)
@@ -235,7 +250,15 @@ def issues_page(rows, a):
     return {'total': len(rows), 'offset': off, 'rows': [{k: r.get(k) for k in ISSUE_SHORT} for r in rows[off:off + lim]]}
 
 
-def read(golden, tool, args, token_file, status_file=None, issues=()):
+def golden_schedules(golden):
+    """The golden loop's schedules (schedules.list's rows; none for a loop without the file)."""
+    try:
+        return load(golden, 'schedules.list')['rows']
+    except Missing:
+        return []
+
+
+def read(golden, tool, args, token_file, status_file=None, issues=(), schedules=None):
     if tool == 'loop.changes':
         token = 't0'
         if token_file and os.path.exists(token_file):
@@ -251,6 +274,15 @@ def read(golden, tool, args, token_file, status_file=None, issues=()):
             raise Missing('no database')
         with open(status_file, encoding='utf-8') as f:
             return json.load(f)
+    if schedules is None:
+        schedules = golden_schedules(golden)
+    if tool == 'schedules.list':
+        return {'rows': schedules}
+    if tool == 'schedules.get':
+        for r in schedules:
+            if r['name'] == args.get('name'):
+                return r
+        raise Missing(f"No schedule {args.get('name')!r} in this loop.")
     if tool == 'issues.list':
         return issues_page(golden_issues(golden) + list(issues), args)
     if tool == 'issues.get':
@@ -280,10 +312,8 @@ def read(golden, tool, args, token_file, status_file=None, issues=()):
         return v
     stem = f'metrics.buckets-{args.get("by") or "cycle"}' if tool == 'metrics.buckets' else tool
     v = load(golden, stem)
-    if tool == 'loop.schema':           # 0.1's 2 is 10km 0.3's 3 (closed sessions), and 4 after it
-        return {'user_version': 3 if V03 else 4, 'supported': v[1], 'missing': v[2]}
-    if tool == 'audits.list':
-        return {'rows': v}
+    if tool == 'loop.schema':           # 0.1's 2 is 10km 0.3's 3 (closed sessions), 5 now (schedules)
+        return {'user_version': 3 if V03 else 5, 'supported': v[1], 'missing': v[2]}
     if tool == 'repos.status':
         return {'repos': v}
     if tool == 'cycles.list':
@@ -297,6 +327,8 @@ def read(golden, tool, args, token_file, status_file=None, issues=()):
         v['sessions'] = [v3_session(r) for r in v['sessions']]
         v['escalations'] = [numbered(r) for r in v['escalations']]
         v['backlog'] = [numbered(r) for r in v['backlog']]
+        if not V03:                      # M115: schedules where 0.4 had audits
+            v['schedules'] = [{k: r.get(k) for k in LIVE_SCHEDULE} for r in schedules]
         c = v['counts']
         for i in issues:                 # the file's issues: escalations and counts, as 10km's live()
             key = f"{i['type']}:{i['status']}"
@@ -334,6 +366,44 @@ class Sessions:
         with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(d, f, indent=1)
         os.replace(tmp, self.path)
+
+    def schedules(self, golden):
+        """The loop's schedules: the golden ones, each replaced by the file's of that name, and the
+        file's others ("schedules": {name: row}), by name."""
+        rows = {r['name']: r for r in golden_schedules(golden)}
+        if self.path:
+            rows.update(self.load().get('schedules') or {})
+        return [rows[k] for k in sorted(rows)]
+
+    def write_schedule(self, golden, tool, args):
+        """schedules.create, update and run on the file's schedules: stdout, or Refused."""
+        with _sessions_lock:
+            d = self.load()
+            mine = d.setdefault('schedules', {})
+            rows = {r['name']: r for r in self.schedules(golden)}
+            name = args.get('name')
+            if tool == 'schedules.create':
+                if name in rows:
+                    raise Refused(f'schedules.create exited 1: msm: schedule {name!r} already exists')
+                mine[name] = {'name': name, 'times': args.get('times') or [], 'timezone': args.get('timezone') or None,
+                              'prompt': args.get('prompt'), 'timeout': args.get('timeout'),
+                              'enabled': args.get('enabled', True), 'due_at': CHANGED_DUE, 'last_session': None,
+                              'created_at': RUN_DUE, 'last_started_at': None, 'last_ended_at': None,
+                              'last_status': None}
+            elif name not in rows:
+                raise Refused(f'{tool} exited 1: msm: no schedule {name!r}')
+            else:
+                r = mine[name] = dict(rows[name])
+                if tool == 'schedules.run':
+                    r['due_at'] = RUN_DUE
+                else:
+                    for k in ('times', 'prompt', 'timezone', 'timeout', 'enabled'):
+                        if k in args:
+                            r[k] = (args[k] or None) if k == 'timezone' else args[k]   # null clears (R58)
+                    if 'times' in args or 'timezone' in args:
+                        r['due_at'] = CHANGED_DUE
+            self.save(d)
+        return json.dumps({'tool': tool, 'arguments': args})
 
     def issues(self):
         """The file's issues ([] without --sessions)."""
@@ -492,7 +562,8 @@ def call(a, rid, name, arguments):
         return fake.error(rid, -32602, f'Unknown tool: {name}')
     if name in WRITE:
         try:
-            out = a.sessions.write(name, arguments)
+            out = (a.sessions.write_schedule(a.golden, name, arguments) if name.startswith('schedules.') and
+                   a.sessions.path else a.sessions.write(name, arguments))
         except Refused as e:
             return fake.result(rid, {'content': [{'type': 'text', 'text': str(e)}], 'isError': True})
         res = {'code': 0, 'stdout': json.dumps({'tool': name, 'arguments': arguments}) if out is None else out,
@@ -514,13 +585,15 @@ def call(a, rid, name, arguments):
                      + list(a.sessions.load().get('history_usage') or []))
             v = search(rows, arguments, usage)
         elif name == 'loop.live':
-            v, extra = read(a.golden, name, arguments, a.token_file, issues=a.sessions.issues()), v
+            v, extra = read(a.golden, name, arguments, a.token_file, issues=a.sessions.issues(),
+                            schedules=a.sessions.schedules(a.golden)), v
             golden = len(v['sessions'])
             v['sessions'] = v['sessions'] + (extra or [])
             # M43: every session, open and closed, as the fake's sessions.search counts them
             v['counts']['sessions'] = golden + len(a.sessions.entries()) + len(a.sessions.load().get('history') or [])
         elif v is None:
-            v = read(a.golden, name, arguments, a.token_file, a.status, a.sessions.issues())
+            v = read(a.golden, name, arguments, a.token_file, a.status, a.sessions.issues(),
+                     a.sessions.schedules(a.golden))
         fake.result(rid, fake.tool_result(v))
     except Missing as e:
         fake.result(rid, {'content': [{'type': 'text', 'text': f'{name}: no such record: {e}'}],
@@ -529,7 +602,8 @@ def call(a, rid, name, arguments):
 
 def tool_names(a):
     status = ('status.get',) if a.status else ()       # 10km 0.2's (M114)
-    return [t for t in READ + status + (() if a.read_only else WRITE) if t not in a.drop]
+    return [t for t in READ + status + (() if a.read_only else WRITE)
+            if t not in a.drop and not (V03 and t in SCHEDULE_TOOLS)]       # 0.3.x had no schedules
 
 
 def main():

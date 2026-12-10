@@ -1,8 +1,6 @@
 {
-  "audits": [],
   "backlog": [],
   "counts": {
-    "audits": 0,
     "backlog_open": 0,
     "cost": 1.88,
     "credits": 35.5,
@@ -10,7 +8,6 @@
     "cycles": 12,
     "issue_status": {},
     "issues": 0,
-    "last_audit_at": null,
     "task_status": {
       "accepted": 10,
       "active": 1,
@@ -53,7 +50,6 @@
     "current_cycle": 12,
     "empty_cycles": 0,
     "id": 1,
-    "last_audit": 0,
     "phase": "execute",
     "reason": null,
     "stopped": 0,

@@ -1,10 +1,4 @@
 {
-  "audits": [
-    {
-      "created_at": "2026-11-19T08:30:00Z",
-      "id": 1
-    }
-  ],
   "backlog": [
     {
       "answered_at": null,
@@ -21,7 +15,6 @@
     }
   ],
   "counts": {
-    "audits": 1,
     "backlog_open": 1,
     "cost": 24.0,
     "credits": 0,
@@ -33,7 +26,6 @@
       "escalation:open": 2
     },
     "issues": 4,
-    "last_audit_at": "2026-11-19T08:30:00Z",
     "task_status": {
       "accepted": 4,
       "active": 1,
@@ -122,7 +114,6 @@
     "current_cycle": 3,
     "empty_cycles": 0,
     "id": 1,
-    "last_audit": 1,
     "phase": "execute",
     "reason": null,
     "stopped": 0,

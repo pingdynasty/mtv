@@ -41,14 +41,14 @@ class TestGoldenCall(unittest.TestCase):
         """generate.py's docstring: the parameters each file records."""
         self.assertEqual(parity.golden_call('cycles.list'), ('cycles.list', {'offset': 0, 'limit': 20}))
         self.assertEqual(parity.golden_call('issues.list'), ('issues.list', {'offset': 0, 'limit': 20}))
-        self.assertEqual(parity.golden_call('audits.list'), ('audits.list', {'limit': 20}))
+        self.assertEqual(parity.golden_call('schedules.list'), ('schedules.list', {}))
         self.assertEqual(parity.golden_call('loop.live'), ('loop.live', {}))
         self.assertEqual(parity.golden_call('sessions.timeline'), ('sessions.timeline', {}))
         self.assertEqual(parity.golden_call('sessions.log-cycle1-worker1-cccc'),
                          ('sessions.log', {'name': 'cycle1-worker1-cccc', 'tail_bytes': 65536}))
         self.assertEqual(parity.golden_call('sessions.get-missing'), ('sessions.get', {'name': 'missing'}))
         self.assertEqual(parity.golden_call('cycles.get-999'), ('cycles.get', {'id': 999}))
-        self.assertEqual(parity.golden_call('audits.get-1'), ('audits.get', {'id': 1}))
+        self.assertEqual(parity.golden_call('schedules.get-backup'), ('schedules.get', {'name': 'backup'}))
         self.assertEqual(parity.golden_call('tasks.get-1-2-0000-0000'), ('tasks.get', {'id': '1-2-0000-0000'}))
         self.assertEqual(parity.golden_call('issues.get-b1-0000'), ('issues.get', {'id': 3}))    # R409: numbered
         self.assertEqual(parity.golden_call('issues.get-missing'), ('issues.get', {'id': 999999}))
@@ -71,7 +71,6 @@ class TestToMtv01(unittest.TestCase):
     def test_m41_wrappers(self):
         self.assertEqual(parity.to_mtv01('loop.schema', {'user_version': 2, 'supported': [2], 'missing': []}),
                          [2, [2], []])
-        self.assertEqual(parity.to_mtv01('audits.list', {'rows': [{'id': 1}]}), [{'id': 1}])
         self.assertEqual(parity.to_mtv01('docs.get', {'name': 'GOALS', 'text': '# G\n'}), '# G\n')
         self.assertEqual(parity.to_mtv01('repos.status', {'repos': [{'name': 'loop'}]}), [{'name': 'loop'}])
         self.assertEqual(parity.to_mtv01('loop.live', {'a': 1}), {'a': 1})
@@ -83,7 +82,7 @@ class TestToMtv01(unittest.TestCase):
         self.assertEqual(parity.to_mtv01('issues.list', {'total': 1, 'rows': [{'id': 3}]}),
                          {'total': 1, 'rows': [{'id': 'b1-0000'}]})
         live = parity.to_mtv01('loop.live', {'sessions': [], 'counts': {'sessions': 0}, 'escalations': [{'id': 4}],
-                                             'backlog': [{'id': 1}]})
+                                             'backlog': [{'id': 1}], 'schedules': []})
         self.assertEqual((live['escalations'], live['backlog']), ([{'id': 'e2-0000'}], [{'id': 'b2-0000'}]))
         for bad in ('e1-0000', '2', True, 99):
             with self.subTest(id=bad), self.assertRaises(AssertionError):
@@ -93,15 +92,31 @@ class TestToMtv01(unittest.TestCase):
 
     def test_m41_loop_live_without_empty_cycles(self):
         """M41: loop.live's loop has no empty_cycles; 0.1's 0 is given back, and one present fails."""
-        live = {'loop': {'id': 1, 'cycle': 3}, 'sessions': [], 'counts': {}, 'escalations': [], 'backlog': []}
+        live = {'loop': {'id': 1, 'cycle': 3}, 'sessions': [], 'counts': {}, 'escalations': [], 'backlog': [],
+                'schedules': []}
         self.assertEqual(parity.to_mtv01('loop.live', live)['loop'], {'id': 1, 'cycle': 3, 'empty_cycles': 0})
         self.assertIsNone(parity.to_mtv01('loop.live', dict(live, loop=None))['loop'])
         with self.assertRaises(AssertionError):
             parity.to_mtv01('loop.live', dict(live, loop={'id': 1, 'empty_cycles': 0}))
 
+    def test_schedules_for_audits(self):
+        """M115: loop.live has schedules, removed for the golden files; audits anywhere fail."""
+        live = {'loop': {'id': 1}, 'sessions': [], 'counts': {'cycles': 1}, 'escalations': [], 'backlog': [],
+                'schedules': [{'name': 'auditor', 'enabled': True}]}
+        self.assertNotIn('schedules', parity.to_mtv01('loop.live', live))
+        for bad in (dict(live, audits=[]), dict(live, loop={'id': 1, 'last_audit': 0}),
+                    dict(live, counts={'audits': 1}), dict(live, counts={'last_audit_at': None}),
+                    {k: v for k, v in live.items() if k != 'schedules'}, dict(live, schedules=[{'id': 1}])):
+            with self.subTest(live=bad), self.assertRaises(AssertionError):
+                parity.to_mtv01('loop.live', bad)
+        self.assertEqual(parity.to_mtv01('loop.schema', {'user_version': 5, 'supported': True, 'missing': {}}),
+                         [2, True, {}])
+        s = parity._session_to_mtv01({'name': 'x', 'started_at': 'a', 'ended_at': None, 'kind': None})
+        self.assertEqual(s, {'name': 'x', 'created_at': 'a', 'updated_at': 'a'})
+
     def test_m41_wrong_shape(self):
         with self.assertRaises(AssertionError):
-            parity.to_mtv01('audits.list', [{'id': 1}])
+            parity.to_mtv01('repos.status', [{'name': 'loop'}])
         with self.assertRaises(AssertionError):
             parity.to_mtv01('docs.get', {'name': 'GOALS'})
 

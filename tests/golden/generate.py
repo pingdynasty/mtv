@@ -21,8 +21,6 @@ Tools and the call each file records (the tools' default parameters, spec §2):
     tasks.get-<id>             Loop.task(id), every task id, plus 'missing'
     issues.list                Loop.issues_page({'offset': 0, 'limit': 20})
     issues.get-<id>            Loop.issue(id), every issue id, plus 'missing'
-    audits.list                Loop.audits_list()[:20]          (limit=20; 0.1 had no limit)
-    audits.get-<id>            Loop.audit(id), every audit id, plus 999
     sessions.get-<name>        Loop.session(name), every session name in loop.db, usage.jsonl
                                and tasks, plus 'missing'
     sessions.log-<name>        Loop.agent_log(name, tail=65536) (tail_bytes=65536), same names
@@ -32,7 +30,14 @@ Tools and the call each file records (the tools' default parameters, spec §2):
     docs.get-<name>            Loop.docs()[name], name = GOALS, PLAN, LEARNINGS
     repos.status               Loop.repos()
 
-Skipped, having no mtv 0.1 source: loop.changes, status.report, sessions.worktrees.
+Skipped, having no mtv 0.1 source: loop.changes, status.report, sessions.worktrees, and schedules
+(10km after 0.4, M115): their files, schedules.list and schedules.get-<name> (every schedule, plus
+'missing': null), were made from the real server's answer on the fixtures (tests/parity.py checks
+them) and are kept when the others are regenerated (HAND_MADE).
+
+Removed since 10km's schedules (R414): audits. 0.1's audits.list and audits.get files are no longer
+made, and loop.live's audits, counts.audits, counts.last_audit_at and loop.last_audit are dropped
+(without_audits()), as 10km no longer gives them.
 
 Frozen while generating (the parity gate must run the server under the same conditions):
 
@@ -75,6 +80,18 @@ FROZEN_TZ = 'EST5EDT,M3.2.0,M11.1.0'
 BUCKETS = ('cycle', 'hour', 'day', 'month')
 DOCS = ('GOALS', 'PLAN', 'LEARNINGS')
 ROOT_MARK, BOOL_MARK, NOW_MARK = '<ROOT>', '<bool>', '<now>'
+HAND_MADE = ('schedules.',)               # file name prefixes generate() keeps: no 0.1 source
+
+
+def without_audits(tool, value):
+    """0.1's loop.live without its audits (see the module docstring); other values as they are."""
+    if tool != 'loop.live' or not isinstance(value, dict):
+        return value
+    v = {k: x for k, x in value.items() if k != 'audits'}
+    v['counts'] = {k: x for k, x in (v.get('counts') or {}).items() if k not in ('audits', 'last_audit_at')}
+    if isinstance(v.get('loop'), dict):
+        v['loop'] = {k: x for k, x in v['loop'].items() if k != 'last_audit'}
+    return v
 
 
 def normalise(tool, value, root):
@@ -126,9 +143,6 @@ def _calls(loop):
     out.append(('issues.list', 'issues.list', lambda: loop.issues_page({'offset': 0, 'limit': 20})))
     for i in [r['id'] for r in loop.q('select id from issues order by id')] + ['missing']:
         out.append((f'issues.get-{i}', 'issues.get', lambda i=i: loop.issue(i)))
-    out.append(('audits.list', 'audits.list', lambda: loop.audits_list()[:20]))
-    for i in [r['id'] for r in loop.q('select id from audits order by id')] + [999]:
-        out.append((f'audits.get-{i}', 'audits.get', lambda i=i: loop.audit(i)))
     loop.usage.refresh()
     names = {r['name'] for r in loop.q('select name from sessions')}
     names |= {r['session'] for r in loop.usage.rows if r['session']}
@@ -165,11 +179,13 @@ def generate(out_dir):
                 loop = Loop(root)
                 d = os.path.join(out_dir, kind)
                 if os.path.isdir(d):
-                    shutil.rmtree(d)
-                os.makedirs(d)
+                    for f in os.listdir(d):
+                        if not f.startswith(HAND_MADE):
+                            os.remove(os.path.join(d, f))
+                os.makedirs(d, exist_ok=True)
                 for stem, tool, thunk in _calls(loop):
                     with open(os.path.join(d, stem + '.json'), 'w', encoding='utf-8') as f:
-                        f.write(dumps(normalise(tool, thunk(), root)))
+                        f.write(dumps(normalise(tool, without_audits(tool, thunk()), root)))
                     written.append(f'{kind}/{stem}.json')
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

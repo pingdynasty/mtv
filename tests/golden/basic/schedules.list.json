@@ -1,0 +1,37 @@
+{
+  "rows": [
+    {
+      "created_at": "2026-11-20T12:00:00Z",
+      "due_at": "2026-11-24T07:00:00Z",
+      "enabled": true,
+      "last_ended_at": null,
+      "last_session": null,
+      "last_started_at": null,
+      "last_status": null,
+      "name": "auditor",
+      "prompt": "prompts/auditor.md",
+      "timeout": null,
+      "times": [
+        "0 7 * * *"
+      ],
+      "timezone": null
+    },
+    {
+      "created_at": "2026-11-20T12:00:00Z",
+      "due_at": null,
+      "enabled": false,
+      "last_ended_at": null,
+      "last_session": null,
+      "last_started_at": null,
+      "last_status": null,
+      "name": "backup",
+      "prompt": "prompts/backup.md",
+      "timeout": 600,
+      "times": [
+        "30 2 * * *",
+        "@cycles 5"
+      ],
+      "timezone": "Europe/Oslo"
+    }
+  ]
+}

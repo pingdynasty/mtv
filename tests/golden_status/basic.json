@@ -1,5 +1,5 @@
 {
- "format": 2,
+ "format": 3,
  "project": "basic",
  "generated_at": "2026-11-23T00:00:00Z",
  "version": {
@@ -94,9 +94,23 @@
   "high": 0,
   "low": 0
  },
- "audits": {
-  "count": 1,
-  "last_at": "2026-11-19T08:30:00Z"
- },
+ "schedules": [
+  {
+   "name": "auditor",
+   "enabled": true,
+   "due_at": "2026-11-24T07:00:00Z",
+   "last_at": null,
+   "last_status": null,
+   "open_issues": 0
+  },
+  {
+   "name": "backup",
+   "enabled": false,
+   "due_at": null,
+   "last_at": null,
+   "last_status": null,
+   "open_issues": 0
+  }
+ ],
  "repos": []
 }
