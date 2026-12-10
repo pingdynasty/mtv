@@ -42,7 +42,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 from . import __version__
-from .actions import SCHEDULE_ACTIONS, Actions, build, issue_id
+from .actions import ISSUE_ACTIONS, SCHEDULE_ACTIONS, Actions, build, issue_id
 from .client import ToolError
 from .loops import SCHEDULE_TOOLS, SCHEDULE_WRITE_TOOLS, STATUS_TOOL, TERMINAL_TOOLS, LoopUnavailable, schedule
 
@@ -145,6 +145,10 @@ def _page(a):
     return max(0, off), min(PAGE_MAX, max(1, lim))
 
 
+# The actions-state key of each optional issue action (the page reads S.actions.severity, .create).
+ISSUE_STATE = {'issue-severity': 'severity', 'issue-create': 'create'}
+
+
 class App:
     """loops: mtv.loops.Loop objects. actions: an actions.Actions (default: one
     logging to cfg['state_dir'])."""
@@ -175,19 +179,26 @@ class App:
         st['sessions'] = self.sessions_state(loop, st)
         st['terminal'] = self.terminal_state(loop, st['sessions'])
         st['schedules'] = self.schedules_state(loop, st)
+        for cmd, tool in ISSUE_ACTIONS.items():          # M117 and issues.create: st['severity'], st['create']
+            st[ISSUE_STATE[cmd]] = self.optional_state(loop, st, (tool,))
         return st
+
+    def optional_state(self, loop, st, tools):
+        """{enabled, reason}: whether the page may use optional write tools (actions on, and the
+        loop's server has them; a server without them keeps every other action)."""
+        if not st['enabled']:
+            return {'enabled': False, 'reason': st['reason']}
+        missing = loop.missing_write_tools(tools) if loop is not None else None
+        if missing:
+            return {'enabled': False, 'reason': f"The loop's MCP server lacks {', '.join(missing)}: "
+                                                'it needs a 10km update.'}
+        return {'enabled': True, 'reason': ''}
 
     def schedules_state(self, loop, st):
         """{enabled, reason}: whether the Schedules page may run schedules now and change their
         times, timezone, time-out and enabled (actions on, and the loop's server has the schedule
         write tools, M116; a server without them keeps every other action)."""
-        if not st['enabled']:
-            return {'enabled': False, 'reason': st['reason']}
-        missing = loop.missing_write_tools(SCHEDULE_WRITE_TOOLS) if loop is not None else None
-        if missing:
-            return {'enabled': False, 'reason': f"The loop's MCP server lacks {', '.join(missing)}: "
-                                                'it needs a 10km update.'}
-        return {'enabled': True, 'reason': ''}
+        return self.optional_state(loop, st, SCHEDULE_WRITE_TOOLS)
 
     def terminal_state(self, loop, sessions):
         """{enabled, reason, xterm, fit}: whether the page may start interactive sessions and
@@ -729,6 +740,8 @@ def make_handler(app):
             if action.cmd in SCHEDULE_ACTIONS:                       # M116
                 if not st['schedules']['enabled']:
                     return self.send(403, {'error': st['schedules']['reason'], 'argv': action.argv})
+            if action.cmd in ISSUE_ACTIONS and not st[ISSUE_STATE[action.cmd]]['enabled']:
+                return self.send(403, {'error': st[ISSUE_STATE[action.cmd]]['reason'], 'argv': action.argv})
             if action.cmd in TERMINAL_CMDS and not st['terminal']['enabled']:
                 return self.send(403, {'error': st['terminal']['reason'], 'argv': action.argv})
             if action.cmd in LEASED and not app.holds(loop, p.get('name'), p.get('lease')):

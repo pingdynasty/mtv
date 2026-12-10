@@ -29,6 +29,16 @@ timeout, enabled). A schedule runs its prompt file (a path in the loop repo) as 
 mtv doesn't create schedules (schedules.create): an operator session does, with msm. Both
 actions need allow_actions only. SCHEDULE_ACTIONS maps each to its tool.
 
+Issues: `answer` and `resolve` are issues.answer and issues.resolve(id, resolution, operator?)
+for any issue, not only the operator's escalations (msm's rules decide what may change), and
+`issue-severity` is issues.update(id, severity) (10km after 0.5, M117), severity one of
+SEVERITIES; it takes no operator (10km appends nothing) and an integer id only, since no 10km with
+the tool has uuid ids. `issue-create` is issues.create(type, title, assignee_role, description?,
+severity, urgent_if?) (the 10km after 0.5), run as `msm issue create <json>`, whose stdout is the
+created issue as JSON; mtv passes only those fields, checked (ISSUE_LIMITS), and no operator. Both
+need allow_actions only, and each is refused on its own when the loop's server lacks its tool
+(ISSUE_ACTIONS), as the schedule actions are.
+
 Actions mtv 0.1 had that no tool serves (`doctor`, `stop`, `metrics`) answer "not
 available"; the page shows 10km metrics' figures from sessions.search and metrics.buckets.
 """
@@ -78,6 +88,14 @@ SCHEDULE_ACTIONS = {
     'schedule-update': 'schedules.update',
 }
 SCHEDULE_CHANGES = ('times', 'prompt', 'timezone', 'timeout', 'enabled')   # what an update may give
+
+
+SEVERITIES = ('low', 'high', 'blocking')               # an issue's severities (M61, M117)
+ISSUE_ACTIONS = {'issue-severity': 'issues.update', 'issue-create': 'issues.create'}   # optional: action -> tool
+# What issue-create may give, with its longest length: required non-empty (type, title, assignee_role) or
+# optional (description, urgent_if); severity is one of SEVERITIES.
+ISSUE_LIMITS = {'type': 64, 'title': 300, 'assignee_role': 64, 'description': 20000, 'urgent_if': 2000}
+ISSUE_REQUIRED = ('type', 'title', 'assignee_role')
 
 
 def _s(p, k):
@@ -145,6 +163,14 @@ def build(cmd, p):
         return _schedule(cmd, p)
     if cmd in TERMINAL_COMMANDS:                        # spec §4 task B (M96, M98, M99)
         return _terminal(cmd, p)
+    if cmd == 'issue-severity':                         # M117: whitelisted fields only
+        iid, sev = issue_id(p.get('id')), p.get('severity')
+        if not isinstance(iid, int) or sev not in SEVERITIES:
+            return None
+        return Action(cmd, ISSUE_ACTIONS[cmd], {'id': iid, 'severity': sev},
+                      ['msm', 'issue', 'update', str(iid), json.dumps({'severity': sev})])
+    if cmd == 'issue-create':
+        return _create(p)
     if cmd in ('answer', 'resolve'):                    # M58, M59, M60, M62
         iid = issue_id(p.get('id'))                     # an integer (R409), or 10km 0.3.x's uuid
         if iid is None or not s('resolution').strip():
@@ -157,6 +183,30 @@ def build(cmd, p):
                       ['msm', 'issue', 'update', str(iid),
                        json.dumps({'status': status, 'resolution': s('resolution')})])
     return None
+
+
+def _create(p):
+    """issue-create's Action: the whitelisted fields, trimmed (but the description), within ISSUE_LIMITS;
+    None when one is missing, empty when required, not a string, or too long."""
+    out = {}
+    for k, n in ISSUE_LIMITS.items():
+        v = p.get(k)
+        if v is None or (k not in ISSUE_REQUIRED and v == ''):
+            if k in ISSUE_REQUIRED:
+                return None
+            continue
+        if not isinstance(v, str):
+            return None
+        v = v if k == 'description' else v.strip()
+        if len(v) > n or (k in ISSUE_REQUIRED and not v):
+            return None
+        if v.strip():
+            out[k] = v
+    sev = p.get('severity', 'low')
+    if sev not in SEVERITIES:
+        return None
+    out['severity'] = sev
+    return Action('issue-create', ISSUE_ACTIONS['issue-create'], out, ['msm', 'issue', 'create', json.dumps(out)])
 
 
 TERMINAL_COMMANDS = ('session-start-interactive', 'session-restart', 'terminal-write', 'terminal-resize')

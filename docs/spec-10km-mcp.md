@@ -241,7 +241,8 @@ Write (operator; or as the calling session, under msm's rules). Parameters follo
 |---|---|---|
 | `issues.answer` | `id, resolution, operator?` | `msm issue update <id> {"status":"answered","resolution":…}` |
 | `issues.resolve` | `id, resolution, operator?` | `msm issue update <id> {"status":"resolved","resolution":…}` |
-| `issues.create_backlog` | `title, description?, severity=low\|high\|blocking` | `msm issue create {"type":"backlog","assignee_role":"planner",…}` |
+| `issues.update` | `id, severity=low\|high\|blocking` | `msm issue update <id> {"severity":…}` (M117, after 10km 0.5; optional: mtv's severity control is off without it) |
+| `issues.create` | `type, title, assignee_role, description?, severity=low\|high\|blocking, urgent_if?` | `msm issue create {…}`, stdout the created issue as JSON (after 10km 0.5, in place of `issues.create_backlog`; optional: mtv's New issue form is off without it) |
 | `loop.stop` | `reason?` | `10km pause [reason]` |
 | `loop.kill` | `reason?` | `10km pause --now [reason]` |
 | `loop.resume` | — | `10km resume` |

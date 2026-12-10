@@ -38,8 +38,8 @@ READ_TOOLS = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles
               'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
               'status.report')
 # The write tools mtv's actions call (M58-M60, M62-M65, M83); absent with --read-only (M31).
-# mtv doesn't call issues.create_backlog or sessions.done: a loop's agents add backlog items and
-# mark their sessions done.
+# mtv doesn't call sessions.done (a loop's agents mark their sessions done), nor issues.create_backlog
+# (gone from 10km; issues.create, below, makes any issue).
 WRITE_TOOLS = ('issues.answer', 'issues.resolve', 'loop.stop', 'loop.kill', 'loop.resume', 'loop.start',
                'loop.dispatch', 'sessions.stop_agent', 'sessions.cancel')
 # The write tools that start sessions or agents (M89), used only with allow_sessions (spec §4):
@@ -54,6 +54,9 @@ TERMINAL_TOOLS = ('sessions.start_interactive', 'sessions.restart_interactive', 
 # its buttons (spec: actions), each refused on its own when the loop's server lacks it.
 SCHEDULE_TOOLS = ('schedules.list',)           # the page lists them; it reads no one schedule (schedules.get)
 SCHEDULE_WRITE_TOOLS = ('schedules.update', 'schedules.run')   # mtv doesn't create schedules
+# Issue writes after answer and resolve (the 10km after 0.5: issues.update, M117, and issues.create),
+# likewise optional: a server without one has its controls off, with the reason, and keeps every other action.
+ISSUE_WRITE_TOOLS = ('issues.update', 'issues.create')
 # A schedule as mtv's page reads it (schedules.list's rows, M115): the one place
 # that knows 10km's field names. schedule() maps a row to these, tolerating 10km's raw columns
 # (times as a JSON string, enabled as 0 or 1); fields a row lacks are null.
@@ -188,6 +191,7 @@ class Loop:
         c = self.client()
         if timeout is None:
             timeout = (WRITE_TIMEOUT if tool in WRITE_TOOLS + SESSION_TOOLS + TERMINAL_TOOLS[:4] + SCHEDULE_WRITE_TOOLS
+                       + ISSUE_WRITE_TOOLS
                        else SLOW.get(tool, READ_TIMEOUT))
         try:
             return unwrap(tool, c.call(tool, arguments, timeout))

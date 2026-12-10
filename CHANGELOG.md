@@ -4,6 +4,20 @@
 
 ### Added
 
+- Issue management with `--allow-actions`, for any issue, not only escalations to the operator:
+  an open or answered issue's page has its severity (low, high or blocking: `issues.update`, M117,
+  `msm issue update <id> {"severity":…}`), a text, *answer* (open issues) and *resolve* (open or
+  answered), the text required; resolving, changing a severity and answering an issue assigned to
+  another role ask first. Answers and resolutions pass the `operator` as before. The issues page
+  has the severity control in each open or answered row. A loop whose 10km lacks `issues.update`
+  has the severity control off on the issue page, with the reason (the issues page shows the
+  severity as text); everything else works.
+- New issues with `--allow-actions` (`issues.create`, `msm issue create`): *+ backlog* under *+
+  launch session* in the sidebar, *new issue* on the issues page and *follow up* on an issue's page
+  open the New issue page (`#/newissue`): type (backlog, escalation or any label), for the Planner,
+  the Curator or one of the loop's schedules, severity, title (required), description and an
+  optional `urgent_if`. It asks first, then opens the new issue's page. A loop whose 10km lacks
+  `issues.create` has these off, with the reason.
 - Search: a box in the sidebar searches the shown loop's issues, sessions and cycles (each
   kind by its read tool's `q`), with the results grouped by kind at `#/search/<q>`, each
   linking to its page, and *all N matching …* opening the History page filtered by the same
@@ -15,6 +29,12 @@
 - Desktop notifications, off by default (*Settings*): while the page is open, one for each new
   blocking escalation to you, and one each time a running loop stops, with its reason, on any
   loop mtv watches; none for the state at load. Clicking one opens that loop and escalation.
+
+### Changed
+
+- An open escalation to you whose assigner is a session can now be resolved from its page (not only
+  answered); the confirmation says the session gets no answer to act on. The dashboard's boxes are
+  unchanged.
 
 ## [0.5.0] - 2026-12-10
 

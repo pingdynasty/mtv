@@ -6,7 +6,8 @@ page in each state (tests/op_sessions.py: exit codes, M110; a cancelled session 
 branches, M111), and a launch from the launch page; an interactive session's terminal (typing and
 the echo with the bundled xterm.js, fitted to its box by the fit addon; else the
 plain-text terminal), take over, restart and an interactive launch; and, read-only, the
-launch page disabled with its reason.
+launch page disabled with its reason; and issue management (severity, answer, resolve) for
+any issue, with a loop whose 10km lacks issues.update.
 
     pip install playwright && playwright install chromium
     python3 tests/smoke_browser.py            # or: make smoke
@@ -216,6 +217,278 @@ def check_schedules(p, tmp, fails, ro_port):
         page.click('#schnew a')
         page.wait_for_function("() => location.hash === '#/launch'", timeout=10000)
         ok('schedules: a new one is made in an operator session, the launch page', page.locator('#lb').count() == 1)
+    finally:
+        b.close()
+        httpd.shutdown()
+        app.close()
+
+
+# An open backlog item whose title and severity carry markup, for check_issues: the severity control
+# shows them as text.
+MARKUP = {'id': 12, 'type': 'backlog', 'title': '<img src=x onerror=window.PWNED=1> markup', 'description': 'd',
+          'assigner_session': None, 'assigner_role': 'operator', 'assignee_role': 'planner',
+          'severity': '"><img src=x onerror=window.PWNED=2>', 'status': 'open', 'created_at': '2024-03-01T12:20:00Z',
+          'answered_at': None, 'resolved_at': None}
+
+
+def check_issues(p, tmp, fails, ro_port):
+    """Issue management with actions on, for any issue (a backlog item here): the severity control
+    (issues.update, M117) and answer and resolve, each with a text and asking first; the issues
+    list's severity control; a loop whose 10km lacks issues.update has it disabled with why; and,
+    read-only, no controls."""
+    path = op_sessions.write(os.path.join(tmp, 'issues.json'))
+    with open(path, encoding='utf-8') as f:
+        d = json.load(f)
+    d['issues'].append(MARKUP)
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(d, f)
+    old = op_sessions.write(os.path.join(tmp, 'issues-old.json'))
+    argv = lambda f, *x: [sys.executable, FAKE, 'mcp', '--golden', os.path.join(GOLDEN, 'basic'), '--sessions', f, *x]
+    app = App({'allow_actions': True, 'operator': 'alice', 'state_dir': os.path.join(tmp, 'state-iss')},
+              [Loop('iss', 'iss', '<ROOT>', argv=argv(path)),
+               Loop('old', 'old', '<ROOT>', argv=argv(old, '--drop', 'issues.update', '--drop', 'issues.create'))])
+    httpd = serve(app, '127.0.0.1', 0)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    b = p.chromium.launch()
+    page = b.new_page()
+    errors, dialogs = [], []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('console', lambda m: m.type == 'error' and errors.append(m.text))
+    page.on('dialog', lambda dg: (dialogs.append(dg.message), dg.accept()))
+    item = op_sessions.BACKLOG_ISSUE
+
+    def ok(where, cond, detail=''):
+        if errors:
+            fails.append(f'{where}: {errors[:]}')
+            errors.clear()
+        if not cond:
+            fails.append(f'{where}: {detail}')
+        print(f'  {"ok  " if cond else "FAIL"} {where}')
+
+    def stored():
+        with open(path, encoding='utf-8') as f:
+            return next(i for i in json.load(f)['issues'] if i['id'] == item)
+
+    def buttons():
+        return page.locator('#ictl button').all_text_contents()
+
+    try:
+        page.goto(f'http://127.0.0.1:{ro_port}/?loop=basic#/issue/3')
+        page.wait_for_selector('main .crumb', timeout=10000)
+        ok('issue page, read-only: no controls for a backlog item',
+           page.locator('main select, main textarea, main button').count() == 0 and page.locator('#ictl').count() == 0)
+        page.goto(f'http://127.0.0.1:{ro_port}/?loop=basic#/issue/2')
+        page.wait_for_selector('main textarea#ans-2', timeout=10000)
+        ok('issue page, read-only: an escalation to you keeps its box, disabled, and no severity control',
+           page.is_disabled('textarea#ans-2') and page.locator('main select').count() == 0)
+        page.goto(f'http://127.0.0.1:{port}/?loop=iss#/issue/{item}')
+        page.wait_for_selector('#ictl select.sevsel', timeout=10000)
+        ok('issue page: a backlog item has a severity control, a text, answer and resolve',
+           page.input_value('#ictl select.sevsel') == 'low' and page.is_enabled('#ictl select.sevsel')
+           and page.locator(f'textarea#ans-{item}').count() == 1 and buttons() == ['answer', 'resolve'], buttons())
+        asked = page.evaluate("""async () => { const c = window.confirm, f = window.fetch, seen = [], posts = [];
+            window.confirm = m => { seen.push(m); return false };
+            window.fetch = (u, o) => { if (o && o.method === 'POST') posts.push(u); return f(u, o) };
+            const el = document.querySelector('#ictl select.sevsel');
+            try { el.value = 'blocking'; await sevSet(el);
+                  document.querySelector('#ictl textarea').value = 'x'; await answerI(el.dataset.id); await answerI(el.dataset.id, 1) }
+            finally { window.confirm = c; window.fetch = f; document.querySelector('#ictl textarea').value = '' }
+            return {seen, posts, value: el.value} }""")
+        ok('severity, answer and resolve ask first; declining posts nothing and keeps the severity',
+           len(asked['seen']) == 3 and asked['posts'] == [] and asked['value'] == 'low'
+           and asked['seen'][1].startswith(f'Answer issue{item} for the planner?')
+           and asked['seen'][2].startswith(f'Resolve issue{item}?'), asked)
+        dialogs.clear()
+        page.select_option('#ictl select.sevsel', 'high')
+        page.wait_for_selector('#toast:has-text("severity high")', timeout=10000)
+        ok('severity: asks first, naming the command, then runs issues.update',
+           len(dialogs) == 1 and f'from low to high' in dialogs[0]
+           and f"msm issue update {item} '{{\"severity\":\"high\"}}'" in dialogs[0] and stored()['severity'] == 'high',
+           (dialogs, stored()))
+        page.wait_for_function("() => document.querySelector('main .kv .tag.high') !== null", timeout=10000)
+        ok('severity: the page shows the new one', page.input_value('#ictl select.sevsel') == 'high')
+        held = page.evaluate("""() => { const f = window.fetch, c = window.confirm; window.POSTS = 0; window.confirm = () => true;
+            window.fetch = (u, o) => { if (!(o && o.method === 'POST')) return f(u, o); window.POSTS++;
+                return new Promise(ok => { window.RELEASE = () => ok(f(u, o)) }) };
+            window.restore = () => { window.fetch = f; window.confirm = c };
+            const el = document.querySelector('#ictl select.sevsel'); el.value = 'blocking'; window.P = sevSet(el);
+            const again = document.querySelector('#ictl select.sevsel'); again.value = 'low'; window.P2 = sevSet(again);
+            const t = document.querySelector('#ictl textarea'); t.value = 'x'; window.P3 = answerI(t.id.slice(4), 0); t.value = '';
+            return {posts: window.POSTS, disabled: [...document.querySelectorAll('#ictl button, #ictl select')].map(e => e.disabled)} }""")
+        ok('pending: the issue\'s controls are disabled, and a second submission is ignored',
+           held == {'posts': 1, 'disabled': [True, True, True]}, held)
+        page.evaluate(f"switchLoop('old'); go('issue', '{item}')")
+        page.wait_for_function("() => S && LOOP === 'old' && document.querySelector('#ictl button') !== null", timeout=10000)
+        ok("pending: switching loops mid-request leaves the other loop's controls enabled",
+           buttons() == ['answer', 'resolve'] and page.is_enabled('#ictl button:has-text("answer")')
+           and page.evaluate(f"PENDING.has('iss:{item}') && !pend('{item}')"))
+        page.evaluate(f"switchLoop('iss'); go('issue', '{item}')")
+        page.wait_for_function("() => S && LOOP === 'iss' && document.querySelector('#ictl select.sevsel') !== null", timeout=10000)
+        ok('pending: back on its loop, the issue\'s controls are drawn disabled',
+           page.is_disabled('#ictl select.sevsel') and page.is_disabled('#ictl button:has-text("answer")'))
+        left = page.evaluate("async () => { RELEASE(); await Promise.all([P, P2, P3]); restore(); return [PENDING.size, POSTS] }")
+        page.wait_for_function("() => { const s = document.querySelector('#ictl select.sevsel'); return s && !s.disabled "
+                               "&& s.value === 'blocking' && document.querySelector('main .kv .tag.blocking') !== null }",
+                               timeout=10000)
+        ok('done: the controls are enabled again and the page shows the loop\'s new severity',
+           left == [0, 1] and stored()['severity'] == 'blocking' and page.is_enabled('#ictl button:has-text("answer")'), left)
+        page.evaluate("""async () => { const f = window.fetch, c = window.confirm; window.confirm = () => true;
+            window.fetch = (u, o) => o && o.method === 'POST' ? Promise.reject(new TypeError('network down')) : f(u, o);
+            const el = document.querySelector('#ictl select.sevsel'); el.value = 'low';
+            try { await sevSet(el) } finally { window.fetch = f; window.confirm = c } }""")
+        page.wait_for_function("() => { const s = document.querySelector('#ictl select.sevsel'); return s && !s.disabled "
+                               "&& s.value === 'blocking' }", timeout=10000)
+        ok('a failed request: an error, the controls enabled, the page showing the loop\'s severity',
+           'network down' in page.inner_text('#toast') and stored()['severity'] == 'blocking')
+        flight = page.evaluate("""async () => { const f = window.fetch, during = [];
+            const ctl = () => [...document.querySelectorAll('#ictl button, #ictl select')].map(e => e.disabled);
+            window.fetch = (u, o) => { if (o && o.method === 'POST') during.push(ctl()); return f(u, o) };
+            const t = document.querySelector('#ictl textarea');
+            try { t.value = 'FAIL'; await answerI(t.id.slice(4), 0) } finally { window.fetch = f }
+            return {during, kept: t.value} }""")
+        page.wait_for_function("() => [...document.querySelectorAll('#ictl button, #ictl select')].every(e => !e.disabled)",
+                               timeout=10000)
+        ok('a refused answer: the controls disabled while it runs and enabled after, the text kept',
+           flight == {'during': [[True, True, True]], 'kept': 'FAIL'} and stored()['status'] == 'open', flight)
+        page.fill(f'textarea#ans-{item}', '')
+        declined = page.evaluate("""async () => { const c = window.confirm; window.confirm = () => false;
+            const el = document.querySelector('#ictl select.sevsel');
+            try { el.value = 'low'; await sevSet(el) } finally { window.confirm = c } return el.value }""")
+        ok('severity declined: the control goes back', declined == 'blocking', declined)
+        dialogs.clear()
+        page.click('#ictl button:has-text("resolve")')
+        page.wait_for_selector('#toast:has-text("resolution first")', timeout=10000)
+        ok('resolve: a text is required, nothing asked', dialogs == [] and stored()['status'] == 'open')
+        page.fill(f'textarea#ans-{item}', 'Leave config.env as it is')
+        page.click('#ictl button:has-text("answer")')
+        page.wait_for_function("() => document.querySelector('.fsm .now') && document.querySelector('.fsm .now').textContent === 'answered'",
+                               timeout=10000)
+        ok('answer: asks first, then the item is answered, and can only be resolved, its box empty',
+           len(dialogs) == 1 and stored()['status'] == 'answered' and buttons() == ['resolve']
+           and page.input_value(f'textarea#ans-{item}') == ''
+           and 'comes back to you, who raised it' in dialogs[0], (dialogs, buttons()))
+        page.fill(f'textarea#ans-{item}', 'Done')
+        page.click('#ictl button:has-text("resolve")')
+        page.wait_for_function("() => document.querySelector('.fsm .now') && document.querySelector('.fsm .now').textContent === 'resolved'",
+                               timeout=10000)
+        ok('resolve: the item is closed, with the operator, and has no controls left',
+           stored()['resolution'] == 'Done\n\n(by alice via mtv)' and page.locator('#ictl').count() == 0, stored())
+        page.goto(f'http://127.0.0.1:{port}/?loop=iss#/issues')
+        page.wait_for_selector('main tr.r', timeout=10000)
+        rows = page.evaluate("""() => [...document.querySelectorAll('main tr.r')].map(r => [r.dataset.a,
+            r.querySelector('select.sevsel') ? r.querySelector('select.sevsel').value : null, r.cells[3].textContent])""")
+        ok('issues list: open and answered rows have a severity control; closed ones the tag',
+           all((sel is not None) == (st in ('open', 'answered')) for _, sel, st in rows) and any(s for _, s, _ in rows)
+           and not any(a == str(item) and sel for a, sel, _ in rows), rows)
+        sel = page.locator(f'main tr.r[data-a="{MARKUP["id"]}"] select.sevsel')
+        ok('issues list: markup in a title and a severity is text', page.evaluate('!window.PWNED')
+           and page.locator('main tr.r img').count() == 0 and sel.input_value() == MARKUP['severity'])
+        sel.click()
+        ok('issues list: the severity control opens no issue', page.evaluate('location.hash') == '#/issues')
+        q = op_sessions.QUESTION_ISSUE
+        page.goto(f'http://127.0.0.1:{port}/?loop=iss#/issue/{q}')
+        page.wait_for_selector(f'textarea#ans-{q}', timeout=10000)
+        page.evaluate(f"""() => {{ const f = window.fetch;
+            window.fetch = (u, o) => o && o.method === 'POST' ? new Promise(ok => {{ window.RELEASE = () => ok(f(u, o)) }}) : f(u, o);
+            window.restore = () => {{ window.fetch = f }};
+            document.getElementById('ans-{q}').value = 'CC BY 4.0'; window.P = answerI('{q}', 0) }}""")
+        page.evaluate(f"switchLoop('old'); go('issue', '{q}')")
+        page.wait_for_function(f"() => S && LOOP === 'old' && document.getElementById('ans-{q}') !== null", timeout=10000)
+        page.fill(f'textarea#ans-{q}', 'kept in old')
+        r = page.evaluate("async () => { RELEASE(); await P; restore(); return PENDING.size }")
+        with open(path, encoding='utf-8') as f:
+            answered = next(i for i in json.load(f)['issues'] if i['id'] == q)['status']
+        ok("an answer done after a loop switch clears its own box only, not the other loop's same-id issue",
+           r == 0 and answered == 'answered' and page.input_value(f'textarea#ans-{q}') == 'kept in old',
+           (r, answered, page.input_value(f'textarea#ans-{q}')))
+        page.goto(f'http://127.0.0.1:{ro_port}/?loop=basic#/issues')
+        page.wait_for_selector('main tr.r', timeout=10000)
+        ok('read-only: no + backlog, new issue or follow up', page.locator('#newbl, #newiss').count() == 0)
+        page.goto(f'http://127.0.0.1:{port}/?loop=iss#/')
+        page.wait_for_selector('#newbl', timeout=10000)
+        ok('sidebar: + backlog directly under + launch session, secondary',
+           page.evaluate("() => { const b = document.querySelector('#newbl'); return b.parentNode.previousElementSibling.matches('button.launch') "
+                         "&& b.classList.contains('sec') && !b.disabled }"))
+        page.click('#newbl')
+        page.wait_for_selector('#niform', timeout=10000)
+        page.wait_for_function("() => document.querySelectorAll('#ni-who option').length >= 4", timeout=10000)   # + schedules
+        who = page.locator('#ni-who option').evaluate_all('os => os.map(o => o.value)')
+        ok('+ backlog: the form, a backlog item for the planner, low; for planner, curator or a schedule',
+           page.evaluate('location.hash') == '#/newissue' and page.input_value('#ni-type') == 'backlog'
+           and page.input_value('#ni-who') == 'planner' and page.input_value('#ni-sev') == 'low'
+           and who[:2] == ['planner', 'curator'] and {'auditor', 'backup'} <= set(who), who)
+        dialogs.clear()
+        page.click('#ni-go')
+        page.wait_for_selector('#toast:has-text("Give it a title")', timeout=10000)
+        ok('new issue: a title is required, nothing asked', dialogs == [])
+        title = '<img src=x onerror=window.PWNED=3> licence'
+        page.fill('#ni-type', 'question')
+        page.select_option('#ni-who', 'curator')
+        page.select_option('#ni-sev', 'high')
+        page.fill('#ni-title', title)
+        page.fill('#ni-desc', 'Which one?')
+        page.fill('#ni-urgent', 'a release is due')
+        page.click('#ni-go')
+        page.wait_for_function("() => /^#\\/issue\\/\\d+$/.test(location.hash) && document.querySelector('main h1') !== null", timeout=10000)
+        with open(path, encoding='utf-8') as f:
+            made = json.load(f)['issues'][-1]
+        ok('new issue: asks first, naming the command, then opens the new issue\'s page',
+           len(dialogs) == 1 and dialogs[0].startswith('Create a question for the curator?') and 'msm issue create' in dialogs[0]
+           and page.evaluate('location.hash') == f"#/issue/{made['id']}"
+           and (made['type'], made['title'], made['assignee_role'], made['severity'], made['description'], made['urgent_if'])
+           == ('question', title, 'curator', 'high', 'Which one?', 'a release is due'), (dialogs, made))
+        ok('new issue: its title, with markup, is text', page.inner_text('main h1') == title and page.evaluate('!window.PWNED')
+           and page.locator('main img').count() == 0)
+        page.goto(f'http://127.0.0.1:{port}/?loop=iss#/issues')
+        page.wait_for_selector('#newiss', timeout=10000)
+        page.click('#newiss')
+        page.wait_for_selector('#niform', timeout=10000)
+        ok('issues page: new issue opens the form, fresh', page.input_value('#ni-title') == ''
+           and page.input_value('#ni-type') == 'backlog' and page.input_value('#ni-who') == 'planner')
+        page.fill('#ni-title', 'FAIL')
+        held = page.evaluate("""() => { const f = window.fetch, c = window.confirm; window.POSTS = 0; window.confirm = () => true;
+            window.fetch = (u, o) => { if (!(o && o.method === 'POST')) return f(u, o); window.POSTS++;
+                return new Promise(ok => { window.RELEASE = () => ok(f(u, o)) }) };
+            window.restore = () => { window.fetch = f; window.confirm = c };
+            window.P = niSave(); window.P2 = niSave();
+            return {posts: POSTS, disabled: document.querySelector('#ni-go').disabled && document.querySelector('#ni-title').disabled} }""")
+        ok('new issue: the form is disabled while it is made, and a second submission is ignored',
+           held == {'posts': 1, 'disabled': True}, held)
+        page.evaluate("async () => { RELEASE(); await Promise.all([P, P2]); restore() }")
+        page.wait_for_function("() => { const b = document.querySelector('#ni-go'); return b && !b.disabled }", timeout=10000)
+        ok('new issue refused: the form stays, enabled, with its fields', page.evaluate('location.hash') == '#/newissue'
+           and page.input_value('#ni-title') == 'FAIL' and 'refused' in page.inner_text('#toast'))
+        page.goto(f'http://127.0.0.1:{port}/?loop=iss#/issue/{op_sessions.QUESTION_ISSUE}')
+        page.wait_for_selector('#followup', timeout=10000)
+        page.click('#followup')
+        page.wait_for_selector('#niform', timeout=10000)
+        ok('follow up: a backlog item for the planner, its description naming the issue',
+           page.input_value('#ni-type') == 'backlog' and page.input_value('#ni-who') == 'planner'
+           and page.input_value('#ni-desc') == f'Follow-up to issue{op_sessions.QUESTION_ISSUE}: ' and page.input_value('#ni-title') == '')
+        page.evaluate("switchLoop('old'); go('newissue')")
+        page.wait_for_function("() => S && LOOP === 'old' && document.querySelector('#niform') !== null", timeout=10000)
+        ok("follow up's form stays with its loop: another loop's New issue is a blank backlog form",
+           page.input_value('#ni-desc') == '' and page.input_value('#ni-type') == 'backlog'
+           and page.input_value('#ni-who') == 'planner' and page.input_value('#ni-title') == '', page.input_value('#ni-desc'))
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/issues')
+        page.wait_for_selector('#newiss', timeout=10000)
+        ok('an older 10km: + backlog and new issue disabled, with why',
+           page.is_disabled('#newbl') and 'issues.create' in (page.get_attribute('#newbl', 'title') or '')
+           and page.is_disabled('#newiss') and 'issues.create' in (page.get_attribute('#newiss', 'title') or ''))
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/newissue')
+        page.wait_for_selector('#niform', timeout=10000)
+        ok('an older 10km: the form says why, disabled', 'issues.create' in page.inner_text('#niro') and page.is_disabled('#ni-go'))
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/issue/{item}')
+        page.wait_for_selector('#ictl select.sevsel', timeout=10000)
+        ok("an older 10km: the severity control is disabled with why; answer and resolve stay",
+           page.is_disabled('#ictl select.sevsel') and 'issues.update' in page.inner_text('#ictl .ro')
+           and page.is_disabled('#followup')
+           and 'issues.update' in (page.get_attribute('#ictl select.sevsel', 'title') or '')
+           and buttons() == ['answer', 'resolve'] and page.is_enabled('#ictl button:has-text("resolve")'))
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/issues')
+        page.wait_for_selector('main tr.r', timeout=10000)
+        ok('an older 10km: the issues list has no severity control', page.locator('main select.sevsel').count() == 0)
     finally:
         b.close()
         httpd.shutdown()
@@ -1105,6 +1378,7 @@ def main():
             b.close()
             check_sessions(p, tmp, fails, port)
             check_schedules(p, tmp, fails, port)
+            check_issues(p, tmp, fails, port)
             check_budget(p, tmp, fails, port)
             check_notify(p, tmp, fails)
         httpd.shutdown()
