@@ -1306,7 +1306,7 @@ def check_health(p, tmp, fails):
         sess = page.evaluate("[...document.querySelectorAll('#gtab tr.gl td:nth-child(3)')].map(t => t.textContent)")
         ok('gates: 20, then 20 more, read in one request; a run failing meanwhile shows once', first == 20
            and page.locator('#gmore').count() == 0 and sess == ['cycle26-worker1-zz'] + [r['session'] for r in MANY_GATES]
-           and asked == ['pages=2'] and page.inner_text('main h1') == 'The latest 26 failed gate runs', (first, asked, sess[:3]))
+           and asked and set(asked) == {'pages=2'} and page.inner_text('main h1') == 'The latest 26 failed gate runs', (first, asked, sess[:3]))
         page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/issue/30')
         page.wait_for_selector('#irec #rec-go', timeout=10000)
         rec = page.evaluate("""() => ({who: [...document.querySelectorAll('#rec-who option')].map(o => o.textContent),

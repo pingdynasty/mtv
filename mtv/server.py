@@ -136,7 +136,12 @@ class NotFound(Exception):
 
 def _int(v):
     s = str(v if v is not None else '').strip()
-    return int(s) if s.lstrip('-').isdigit() else None
+    if not s.lstrip('-').isdigit():
+        return None
+    try:
+        return int(s)
+    except ValueError:  # isdigit() also accepts digits int() refuses, such as '²'
+        return None
 
 
 def _num(v):
