@@ -155,10 +155,15 @@ def check_schedules(p, tmp, fails, ro_port):
         ok('schedules: a last run whose record is gone', 'record removed' in row('gone-run').inner_text()
            and 'after cycles' in row('gone-run').inner_text(), row('gone-run').inner_text())
         page.goto(f'http://127.0.0.1:{port}/#/session/schedule-nightly-3-q8w1')
-        page.wait_for_selector('#alog .say', timeout=10000)
+        # the link needs the schedules, the log its own read: both, on one rendering of the page (a re-render keeps the log)
+        page.wait_for_function("() => !!document.querySelector('main a[href=\"#/schedules/nightly\"]')"
+                               " && (document.querySelector('#alog .say') || {}).textContent === 'All green.'", timeout=10000)
+        got = page.evaluate("() => [document.querySelectorAll('main a[href=\"#/schedules/nightly\"]').length,"
+                            " document.querySelector('#alog').innerText]")
         ok('session page: a run links to its schedule, from its role, and shows its agent.log',
-           page.locator('main a[href="#/schedules/nightly"]').count() == 1
-           and 'nightly: 12 files' in page.inner_text('#alog'), page.inner_text('#alog'))
+           got[0] == 1 and 'nightly: 12 files' in got[1], got)
+        held = page.evaluate("() => { render(); return document.querySelector('#alog').innerText }")
+        ok('session page: a re-render keeps the agent.log shown while it is read again', 'nightly: 12 files' in held, held)
         asked = []
         listen = lambda r: '/schedules' in r.url and asked.append(r.url)
         page.on('request', listen)
@@ -1328,8 +1333,8 @@ def check_health(p, tmp, fails):
            and 'Assigned to the backup' not in page.inner_text('main'), dialogs)
         if SHOTS:
             page.screenshot(path=os.path.join(SHOTS, 'health-issue.png'), full_page=True)
-        page.fill('#rec-urg', '  the release slips again ')
         refused = page.evaluate("""async () => { const f = window.fetch, c = window.confirm, seen = []; window.confirm = m => { seen.push(m); return true };
+            RD.urgent_if = '  the release slips again ';   // the draft, set here: a re-render can't race a typed value
             window.fetch = (u, o) => o && o.method === 'POST' ? Promise.resolve(new Response(JSON.stringify({code: 1, out: '', err: 'msm: refused',
                 argv: ['msm']}), {headers: {'Content-Type': 'application/json'}})) : f(u, o);
             try { await recSave('30') } finally { window.fetch = f; window.confirm = c } render();
@@ -1337,12 +1342,10 @@ def check_health(p, tmp, fails):
         ok('issue record: a refused update keeps the edits; urgent_if compared trimmed, and sent trimmed',
            refused[1] == '  the release slips again ' and len(refused[0]) == 1
            and '"urgent_if":"the release slips again"' in refused[0][0], refused)
-        page.fill('#rec-urg', ' the release slips ')
         same = page.evaluate("async () => { const c = window.confirm, seen = []; window.confirm = m => { seen.push(m); return false };"
-                             " try { await recSave('30') } finally { window.confirm = c } return seen }")
-        page.fill('#rec-urg', '')
+                             " RD.urgent_if = ' the release slips '; try { await recSave('30') } finally { window.confirm = c } return seen }")
         clear = page.evaluate("async () => { const c = window.confirm, seen = []; window.confirm = m => { seen.push(m); return false };"
-                              " try { await recSave('30') } finally { window.confirm = c } RD = null; render(); return seen }")
+                              " RD.urgent_if = ''; try { await recSave('30') } finally { window.confirm = c } RD = null; render(); return seen }")
         ok('issue record: urgent_if unchanged but for spaces is no change; cleared is sent as null',
            same == [] and len(clear) == 1 and '{"urgent_if":null}' in clear[0] and 'none (cleared)' in clear[0], (same, clear))
         page.goto(f'http://127.0.0.1:{port}/?loop=old#/issue/3')
