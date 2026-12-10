@@ -164,6 +164,13 @@ def check_schedules(p, tmp, fails, ro_port):
            got[0] == 1 and 'nightly: 12 files' in got[1], got)
         held = page.evaluate("() => { render(); return document.querySelector('#alog').innerText }")
         ok('session page: a re-render keeps the agent.log shown while it is read again', 'nightly: 12 files' in held, held)
+        kept = page.evaluate("""async () => { const f = window.fetch;
+            window.fetch = (u, o) => /\\/log\\?/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({error: 'boom', unavailable: true}),
+                {status: 503, headers: {'Content-Type': 'application/json'}})) : f(u, o);
+            try { await loadLog('schedule-nightly-3-q8w1') } finally { window.fetch = f }
+            return [document.querySelector('#alog').innerText, Object.keys(LOGH)] }""")
+        ok('session page: a failed read keeps the log shown; one session\'s log kept', 'nightly: 12 files' in kept[0]
+           and kept[1] == ['sch|schedule-nightly-3-q8w1'], kept)
         asked = []
         listen = lambda r: '/schedules' in r.url and asked.append(r.url)
         page.on('request', listen)

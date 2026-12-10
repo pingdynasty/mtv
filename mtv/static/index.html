@@ -763,12 +763,16 @@ function statusPage(G){const now=ts(G.generated_at),L=G.loop||{},D=G.dispatcher|
   ${sch?`<h2 style="margin-top:14px">SCHEDULES · ${sch.length}</h2><div id="stsched">${sch.length?sch.map(x=>`<div class="lrow" tabindex="0" role="link" style="cursor:pointer;padding:5px 0;grid-template-columns:minmax(0,1fr) auto" data-n="${esc(x.name)}" onclick="go('schedules',this.dataset.n)"><span><b class="mono">${esc(x.name)}</b> <span class="dim">· ${!x.enabled?'disabled':x.due_at?'due '+dt(x.due_at):'due after cycles'}${x.last_at?`, last ${dt(x.last_at)}, ${ago_(x.last_at)}`:''}${Number(x.open_issues)?` · ${Number(x.open_issues)} open issue${Number(x.open_issues)===1?'':'s'} assigned`:''}</span></span>${tag(x.last_status||'never run')}</div>`).join(''):'<div class="dim">None.</div>'}</div>`:''}</div></div>
  <div class="g"><div class="c s12" id="strepos"><h2>REPOSITORIES</h2>${repos.length?`<table><tr><th>repo</th><th>branch</th><th>commit</th>${thT('when')}<th>message</th></tr>${repos.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.branch||'—')}</td><td>${esc(r.commit||'—')}</td><td>${r.committed_at?when(r.committed_at):'—'}</td><td style="font-family:var(--page-sans);white-space:normal">${r.commit?esc(r.subject||''):'<span class="dim">(no commits)</span>'}</td></tr>`).join('')}</table>`:'<div class="dim">No repositories.</div>'}</div></div>
  <div class="cap mono" id="stver">${esc(tkv(G.version&&{version:G.version.tenkm,commit:G.version.commit}))}</div>`}
-/* A session's agent.log, read after each render of its page: shown at once from LOGH, the last one read for that loop and
-   session (a re-render never blanks it), then replaced by the new one; an answer for a page no longer shown is only kept. */
-const LOGH={};
-async function loadLog(n){const lp=LOOP,r=await api('/api/log?session='+encodeURIComponent(n)),l=r.events||[];
+/* A session's agent.log, read after each render of its page: shown at once from LOGH, the last one read (one entry: the
+   shown session's, by loop and session; a re-render never blanks it), then replaced by the new one; an answer for a page no
+   longer shown is only kept. A failed read (an error, the loop unavailable) is not kept: it is shown only when no log is. */
+let LOGH={};
+async function loadLog(n){const lp=LOOP,k=lp+'|'+n;let r;try{r=await api('/api/log?session='+encodeURIComponent(n))}catch(e){r={error:String(e&&e.message||e)}}
+ const shown=()=>{const el=$('#alog');return el&&lp===LOOP&&view==='session'&&String(arg)===String(n)?el:null};
+ if(!r||r.error||!Array.isArray(r.events)){const el=shown();if(el&&LOGH[k]==null)el.innerHTML=`<span class="amber">agent.log: ${esc(r&&r.error||'no answer from the loop')}</span>`;return}
+ const l=r.events;
  const h=!r.exists?'<span class="dim">No agent.log: the session\'s folder has been removed.</span>':(r.truncated?'<div class="dim">(showing the end of a large log)</div>':'')+(l.length?l.map(e=>`<div class="${esc(e.k)}">${e.k==='tool'?'▸ ':e.k==='result'?'■ result'+(e.cost!=null?` · $${Number(e.cost).toFixed(2)} · ${esc(e.turns)} turns`:'')+'\n':''}${e.k==='say'||e.k==='result'?`<div class="md">${md(e.t)}</div>`:esc(e.t)}</div>`).join(''):'<span class="dim">(empty)</span>');
- LOGH[lp+'|'+n]=h;const el=$('#alog');if(!el||lp!==LOOP||view!=='session'||String(arg)!==String(n))return;el.innerHTML=h;if(r.exists)el.scrollTop=1e9}
+ LOGH={[k]:h};const el=shown();if(!el)return;el.innerHTML=h;if(r.exists)el.scrollTop=1e9}
 const sessSt=()=>(S.actions.sessions)||{enabled:false,reason:S.actions.reason||'Read-only.'};
 const shq=t=>/^[A-Za-z0-9._\/=:@%+-]+$/.test(t)?t:"'"+String(t).replace(/'/g,"'\\''")+"'";
 /* Schedules (10km after 0.4): whether the page may run them now and change their times, prompt, timezone, time-out and
