@@ -228,7 +228,7 @@ function urlLoop(){return new URLSearchParams(location.search).get('loop')}
 function loopURL(id,hash){const q=new URLSearchParams(location.search);q.set('loop',id);q.delete('token');return '?'+q.toString()+hash}
 function switcher(){const el=$('#loopsw');if(!el||!LOOPS)return;if(LOOPS.length<2){el.innerHTML='';return}
  el.innerHTML=`<select id="loopsel" aria-label="Loop" onchange="switchLoop(this.value)">${LOOPS.map(l=>`<option value="${esc(l.id)}" ${l.id===LOOP?'selected':''}>${esc(l.name)}${l.error?' · unavailable':''}</option>`).join('')}</select>`}
-function switchLoop(id,fromURL){if(id===LOOP)return;clearTimeout(GS_T);LOOP=id;LS.set('mtv-loop',id);switcher();ETAG='';S=null;SED=null;NI=null;STATUS_R=null;TU=null;TSP=null;const bt=$('#bud-total');if(bt)bt.value='';   /* a total typed for one loop is never another's */
+function switchLoop(id,fromURL){if(id===LOOP)return;clearTimeout(GS_T);LOOP=id;LS.set('mtv-loop',id);switcher();ETAG='';S=null;SED=null;NI=null;STATUS_R=null;TU=null;TSP=null;GPN=1;RD=null;const bt=$('#bud-total');if(bt)bt.value='';   /* a total typed for one loop is never another's */
  if(!fromURL){history.pushState(null,'',loopURL(id,'#/'));view='dash';arg=null}$('#main').innerHTML=LOADING;load('init')}
 function unavailable(msg){plainTab((LOOPS.find(l=>l.id===LOOP)||{}).name);$('#tree').innerHTML='';$('#newb').innerHTML='';$('#ver').textContent='';$('#lname').textContent=' / '+(LOOPS.find(l=>l.id===LOOP)||{}).name;
  $('#main').innerHTML=`<div class="crumb">LOOP UNAVAILABLE</div><h1>mtv can't read this loop.</h1><div class="warn">${esc(msg)}</div>`;$('#live').textContent='unavailable'}
@@ -368,12 +368,39 @@ async function niSave(){if(pend('new'))return;const f={type:NI.type.trim(),title
 const manageable=i=>S.actions.enabled&&(i.status==='open'||i.status==='answered');
 /* The issue page's controls: with actions on, for any open or answered issue (its severity, and a text to
    answer an open one or resolve it); with actions off, an open escalation to you shows its box disabled. */
+/* The issue page's RECORD. With actions on, for an open or answered issue, its severity, urgent_if and assignee ("assigned
+   to": the planner, the curator, the operator or one of the loop's schedules) are controls, sent together by "update": one
+   issues.update with the fields that changed, of those the loop's issues.update takes (S.actions.update.fields: severity
+   alone on an older 10km, the others then shown as values, with why). Asked first, with the command; drawn disabled while
+   pending, and redrawn from what the loop then holds. Else the values as text. RD: the draft, for one issue's record as read. */
+let RD=null;
+const upSt=()=>S.actions.update||{enabled:false,reason:S.actions.reason||'Read-only.',fields:[]};
+const recKey=i=>JSON.stringify([i.id,i.severity,i.urgent_if||'',i.assignee_role||'']);
+function issueRecord(i){const st=upSt(),F=st.fields||[],on=S.actions.enabled&&manageable(i)&&numId(i)&&st.enabled,can=k=>on&&F.includes(k),dis=pend(i.id)?' disabled':'';
+ if(!RD||RD.key!==recKey(i))RD={key:recKey(i),severity:i.severity,urgent_if:i.urgent_if||'',assignee_role:i.assignee_role||''};
+ const sch=can('assignee_role')?((get('sch','/api/schedules')||{}).rows||[]).map(r=>r.name):[],who=[...new Set(['planner','curator','operator',...sch,i.assignee_role].filter(Boolean))];
+ const opts=(vs,cur,lab)=>vs.map(v=>`<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(v)}${lab?lab(v):''}</option>`).join('');
+ const sev=can('severity')?`<select id="rec-sev" class="sevsel ${esc(RD.severity)}" aria-label="Severity" onchange="RD.severity=this.value"${dis}>${opts(SEVS.includes(i.severity)?SEVS:[i.severity,...SEVS],RD.severity)}</select>`:`<span class="tag ${esc(i.severity)}">${esc(i.severity)}</span>`;
+ const urg=can('urgent_if')?`<input id="rec-urg" maxlength="2000" value="${esc(RD.urgent_if)}" placeholder="none" aria-label="Urgent if" oninput="RD.urgent_if=this.value" style="padding:3px 6px;font-family:var(--page-mono);font-size:12px"${dis}>`:esc(i.urgent_if);
+ const asg=can('assignee_role')?`<select id="rec-who" class="sevsel" aria-label="Assigned to" onchange="RD.assignee_role=this.value"${dis}>${opts(who,RD.assignee_role,v=>sch.includes(v)?' (schedule)':'')}</select>`:esc(i.assignee_role||'—');
+ return kv({id:numId(i)?esc(i.id):esc(short(i.id)),severity:sev,urgent_if:urg,'assigned to':asg,assigner:link('session',i.assigner_session),created_at:dt(i.created_at)+' · '+ago(i.created_at)+' ago',answered_at:dt(i.answered_at),resolved_at:dt(i.resolved_at),branch:esc(i.branch)})
+  +(on?`<div style="margin-top:12px"><button class="b p" id="rec-go" data-id="${esc(i.id)}" onclick="recSave(this.dataset.id)"${dis}>update</button>${F.length<3?'<div class="ro" id="recro">Changing urgent_if and the assignee needs a 10km update.</div>':''}</div>`
+   :S.actions.enabled&&manageable(i)&&numId(i)?`<div class="ro" id="recro">${esc(st.reason)}</div>`:'')}
+async function recSave(id){if(pend(id))return;const i=issueRec(id)||{},F=upSt().fields||[],f={},n=issueName(id),u=RD.urgent_if.trim();
+ if(F.includes('severity')&&RD.severity!==i.severity)f.severity=RD.severity;
+ if(F.includes('urgent_if')&&u!==(i.urgent_if||''))f.urgent_if=u;
+ if(F.includes('assignee_role')&&RD.assignee_role&&RD.assignee_role!==i.assignee_role)f.assignee_role=RD.assignee_role;
+ if(!Object.keys(f).length){toast('Nothing changed');return}
+ const lab={severity:'severity',urgent_if:'urgent if',assignee_role:'assigned to'},was={severity:i.severity,urgent_if:i.urgent_if||'',assignee_role:i.assignee_role||''};
+ const what=Object.entries(f).map(([k,v])=>`${lab[k]}: ${was[k]||'none'} → ${v||'none (cleared)'}`).join('\n');
+ if(!confirm(`Update ${n}?\n\n${what}\n\nThe previous values are not kept.\n\nRuns: msm issue update ${shq(String(id))} ${shq(JSON.stringify(f))}`))return;
+ const r=await issueAct(id,'issue-update',Object.assign({id:issueArg(id)},f),n+' updated');RD=null;   /* then drawn from what the loop holds */
+ if(!r.error&&r.code!==0)showOut('output',(r.out||'')+(r.err||''))}
 function issueCtl(i){const mine=i.status==='open'&&i.assignee_role==='operator',lab=mine?'YOUR DECISION, AS AN INSTRUCTION FOR THE LOOP':i.status==='open'?'AN ANSWER, OR A RESOLUTION THAT CLOSES IT':'A RESOLUTION THAT CLOSES IT';
  if(!S.actions.enabled)return mine?`<label>${lab}</label><div class="ro">${ROmsg()}</div><textarea id="ans-${esc(i.id)}" disabled></textarea>
  <button class="b p" disabled>answer</button>${!i.assigner_session?'<button class="b" disabled>resolve</button>':''}`:'';
- if(!manageable(i))return '';const sv=sevSt();
- return `<div id="ictl"><label>SEVERITY</label><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${numId(i)?sevSel(i):`<span class="tag ${esc(i.severity)}">${esc(i.severity)}</span>`}${sv.enabled?'':`<span class="ro" style="margin:0">${esc(sv.reason)}</span>`}</div>
- <label>${lab}</label><textarea id="ans-${esc(i.id)}" placeholder="${i.status==='open'?'Required: the answer, for the role that raised it to act on, or the resolution':'Required: the resolution'}"></textarea>
+ if(!manageable(i))return '';
+ return `<div id="ictl"><label>${lab}</label><textarea id="ans-${esc(i.id)}" placeholder="${i.status==='open'?'Required: the answer, for the role that raised it to act on, or the resolution':'Required: the resolution'}"></textarea>
  ${i.status==='open'?`<button class="b p" ${pend(i.id)?'disabled':''} data-id="${esc(i.id)}" onclick="answerI(this.dataset.id)">answer</button>`:''}<button class="b${i.status==='open'?'':' p'}" ${pend(i.id)?'disabled':''} data-id="${esc(i.id)}" onclick="answerI(this.dataset.id,1)">resolve</button></div>`}
 async function loopCtl(k){const ph=S.loop.phase,act_=S.sessions.filter(x=>x.status==='active'&&x.role!=='operator').length;const m={
  stop:['pause',{reason:'operator'},`Stop the loop?\n\nNo new agents are launched. ${act_?act_+' running agent'+(act_>1?'s':'')+' will finish '+(act_>1?'their':'its')+' work.':'No agents are running.'}\n\nRuns: 10km pause operator`],
@@ -389,7 +416,7 @@ dash(){const L=S.loop,c=curC(),e=openEsc(),N=S.counts;
  const dis=S.actions.enabled?'':` disabled title="${esc(S.actions.reason)}"`;const bl=blocking?'disabled title="Answer the blocking escalation first"':dis;const ctl=L.stopped?`<button class="b p" ${bl} onclick="loopCtl('resume')">resume</button><button class="b" ${bl} onclick="loopCtl('start')" title="Also starts run-loop if it isn't running">start</button>${blocking?'<div class="dim" style="font-size:12px">Resume is refused while a blocking escalation waits for you.</div>':''}`
   :`<button class="b"${dis} onclick="loopCtl('stop')">stop</button><button class="b kill"${dis} onclick="loopCtl('kill')">kill</button>`;
  const ts_=N.task_status||{};
- return `<div class="crumb">DASHBOARD · ${esc(S.root)}</div>${note()}<h1>${head} ${e.length?`${e.length} escalation${e.length>1?'s wait':' waits'} for you.`:'Nothing is waiting for you.'}</h1>
+ return `<div class="crumb">DASHBOARD</div>${note()}<h1>${head} ${e.length?`${e.length} escalation${e.length>1?'s wait':' waits'} for you.`:'Nothing is waiting for you.'}</h1>
  ${over?`<div class="warn">Dispatcher OVERDUE: last pass ${ago(disp.finished_at)} ago.</div>`:''}${backoffBox(bl)}${missing?`<div class="ro">${missing} active session${missing>1?'s have':' has'} no folder on this machine, so ${missing>1?'their processes':'its process'} can't be checked, and the dispatcher status may be stale.</div>`:''}
  <div class="g"><div class="c s4"><h2>LOOP</h2><div class="big ${L.stopped?stopCls(L):'lime'}" id="loopst">${L.stopped?'stopped':'running'}</div><div class="mono dim" style="margin-bottom:12px">phase ${esc(L.phase)} · cycle ${esc(L.current_cycle)}<br>${disp.finished_at?`dispatcher ${ago(disp.finished_at)} ago (${esc(disp.result||'?')})`:'no dispatcher record on this machine'}</div>${ctl}<button class="b"${dis} onclick="loopCtl('dispatch')">dispatch</button>${S.actions.enabled?'':`<div class="ro">${ROmsg()}</div>`}</div>
  <div class="c s5">${c.id==null?'<h2>CYCLE</h2><p class="dim" style="margin:0">No cycles yet. Start the loop to run the first Planner.</p>':`<h2>${link('cycle',''+c.id,'CYCLE '+c.id)} · ${esc(c.status)} · planned ${dt(c.planned_at)} · ${cycDur(c)}</h2><p style="margin:0 0 10px;font-size:14px;line-height:1.5">${esc(c.headline)}</p>`}${S.cycle_tasks.map(t=>`<div class="lrow" tabindex="0" role="link" style="cursor:pointer;padding:5px 0" data-a="${esc(t.id)}" onclick="go('task',this.dataset.a)"><span class="mono">${esc(t.shortname)}</span><span class="tag ${esc(t.status)}">${esc(t.status)}</span></div>`).join('')}</div>
@@ -422,11 +449,14 @@ sessions(){const f=SF,qs=new URLSearchParams({q:f.q,offset:f.off,limit:50});if(f
  <input id="q" placeholder="Search session names" value="${esc(f.q)}" oninput="clearTimeout(window.__qt);window.__qt=setTimeout(()=>{SF.q=this.value;SF.off=0;render()},300)" style="max-width:520px;margin-bottom:14px">
  ${!R?LOADING:R.error||!R.rows?`<div class="warn">${esc(R.error||'No answer from the loop.')}</div>`:`${(R.totals||{}).cost_usd!=null||(R.totals||{}).credits!=null?`<div class="dim" style="margin-bottom:10px">Cost of these sessions: ${money(R.totals.cost_usd,R.totals.credits)}</div>`:''}${sessTable(R.rows)}${pager(R,'SF')}`}`},
 cycGates(id){if(!S.features||!S.features.gates)return '';const R=get('g:'+id,'/api/gates?cycle='+id);if(!R||R.unsupported||!R.rows||!R.rows.length)return R&&R.error?`<div class="dim" style="margin-top:18px">Gate failures: ${esc(R.error)}</div>`:'';
- return `<h2 style="margin-top:18px" id="cgates">FAILED GATE RUNS · ${R.rows.length}</h2>${gateRows(R.rows,true)}<div class="cap"><a href="#/gates" style="color:inherit" onclick="if(event.metaKey||event.ctrlKey)return true;go('gates');return false">every failed gate run →</a></div>`},
-gates(){const R=get('gates','/api/gates'),n=R&&R.rows?R.rows.length:0;
+ return `<h2 style="margin-top:18px" id="cgates">FAILED GATE RUNS · ${R.rows.length}</h2>${gateRows(R.rows,'cycle')}<div class="cap"><a href="#/gates" style="color:inherit" onclick="if(event.metaKey||event.ctrlKey)return true;go('gates');return false">every failed gate run →</a></div>`},
+gates(){const Ps=[];for(let k=0;k<GPN;k++){const R=get('gates:'+k*GATES_PAGE,'/api/gates?offset='+k*GATES_PAGE);Ps.push(R);if(!R||!R.rows||!R.more)break}
+ const R=Ps[0],last=Ps[Ps.length-1],rows=Ps.flatMap(p=>p&&p.rows||[]),n=rows.length;
  return `<div class="crumb">GATE FAILURES</div><h1>${!R||R.error||R.unsupported?'Gate failures':n?`The latest ${n} failed gate run${n===1?'':'s'}`:'No failed gate runs'}</h1>
  ${!R?LOADING:R.error||!R.rows?`<div class="warn">${esc(R.error||'No answer from the loop.')}</div>`:R.unsupported?`<div class="ro" id="gno">${esc(R.unsupported)}</div>`
-  :`<p class="dim" style="font-size:13px;margin:-8px 0 14px;max-width:80ch">Gate runs that exited with a status other than 0, or were killed, newest first${n>=GATES_N?` (the latest ${GATES_N})`:''}, from the loop's evidence (gates.jsonl), each with the end of its log. A cycle's page lists its own.</p>${n?gateRows(R.rows):'<div class="dim" id="gnone">None recorded.</div>'}`}`},
+  :n?`${gateList(rows)}${!last?LOADING:last.error?`<div class="warn">${esc(last.error)}</div>`:last.more?'<button class="b" id="gmore" style="margin-top:12px" onclick="GPN++;render()">load more</button>':''}`:'<div class="dim" id="gnone">None recorded.</div>'}`},
+sessGates(n){if(!S.features||!S.features.gates)return '';const R=get('gs:'+n,'/api/gates?session='+encodeURIComponent(n));if(!R||R.unsupported||!R.rows||!R.rows.length)return R&&R.error?`<div class="dim" style="margin-top:18px">Gate failures: ${esc(R.error)}</div>`:'';
+ return `<div class="g"><div class="c s12"><h2 id="sgates">FAILED GATE RUNS · ${R.rows.length}</h2>${gateRows(R.rows,'session')}</div></div>`},
 cycSessions(id){const R=get('cs:'+id,'/api/sessions?cycle='+id+'&limit=50');if(!R)return LOADING;if(R.error||!R.rows)return `<div class="dim" style="margin-top:18px">Sessions: ${esc(R.error||'no answer from the loop')}</div>`;if(!R.rows.length)return '';
  return `<h2 style="margin-top:18px">SESSIONS · ${Number(R.total)}</h2>${R.totals.cost_usd!=null||R.totals.credits!=null?`<div class="dim" style="margin-bottom:8px">Cost: ${money(R.totals.cost_usd,R.totals.credits)}</div>`:''}${sessTable(R.rows)}`},
 schedules(a){const R=get('sch','/api/schedules'),sa=schSt(),on=S.actions.enabled&&sa.enabled,rows=R&&R.rows||[];
@@ -456,11 +486,11 @@ session(n){const D=get('s:'+n,'/api/session?name='+encodeURIComponent(n));if(!D)
  <h2 style="margin-top:14px">USAGE</h2>${us.length?kvs(runSums(us)):s&&s.closed&&(s.cost_usd!=null||s.credits!=null)?kv({cost:money(s.cost_usd,s.credits)}):'<div class="dim">Not recorded yet.</div>'}
  <h2 style="margin-top:14px">WORKING DIRECTORY</h2><div class="mono" style="word-break:break-all">${esc(s&&s.working_directory||'—')}</div></div>
  ${D.kind==='interactive'?'<div class="c s8"><h2>AGENT OUTPUT</h2><div class="dim">This agent runs on a terminal: its output is in the terminal above (terminal.log), not in agent.log.</div></div></div>':`<div class="c s8"><h2>AGENT.LOG ${s&&s.status==='active'?'· live':''}</h2><div class="log ev" id="alog">loading…</div></div></div>`}
-`},
+ ${V.sessGates(n)}`},
 issue(id){id=String(id).replace(/^issue(?=\d+$)/,'');const i=get('i:'+id,'/api/issue?id='+encodeURIComponent(id));if(!i)return LOADING;if(i.error)return '<h1>No such issue</h1>';
  return `<div class="crumb">${esc(String(i.type||'').toUpperCase())} ${escHead(i)} · ${esc(i.assigner_role)} → ${esc(i.assignee_role)}</div><h1>${esc(title(i))}</h1>${fsm(['open','answered','resolved'],i.status)}
  <div class="g"><div class="c s8"><h2>DESCRIPTION</h2><div class="md">${md(i.description)}</div>${i.resolution?`<h2 style="margin-top:16px">RESOLUTION</h2><div class="md">${md(i.resolution)}</div>`:''}</div>
- <div class="c s4"><h2>RECORD</h2>${kv({id:numId(i)?esc(i.id):esc(short(i.id)),severity:`<span class="tag ${esc(i.severity)}">${esc(i.severity)}</span>`,urgent_if:esc(i.urgent_if),assigner:link('session',i.assigner_session),created_at:dt(i.created_at)+' · '+ago(i.created_at)+' ago',answered_at:dt(i.answered_at),resolved_at:dt(i.resolved_at),branch:esc(i.branch)})}</div></div>
+ <div class="c s4" id="irec"><h2>RECORD</h2>${issueRecord(i)}</div></div>
  ${issueCtl(i)}${S.actions.enabled?`<div style="margin-top:14px"><button class="b" id="followup" data-id="${esc(i.id)}" ${crSt().enabled?'':`disabled title="${esc(crSt().reason)}"`} onclick="newIssue({description:'Follow-up to '+issueName(this.dataset.id)+': '})">follow up</button></div>`:''}`},
 goals(){const d=get('docs','/api/docs');if(!d)return LOADING;return `<div class="crumb">central/loop</div><div class="g"><div class="c s6"><div class="md">${md(d.GOALS)}</div></div><div class="c s6"><div class="md">${md(d.PLAN)}</div></div><div class="c s12"><div class="md">${md(d.LEARNINGS)}</div></div></div>`},
 status(){const R=STATUS_R,G=R&&R.status,txt=R?(R.out||'')+((R.err||R.error)?(R.out?'\n':'')+(R.err||R.error):''):'';
@@ -590,11 +620,16 @@ function backoffBox(bl){const B=backoffOf(),L=S.loop||{},out=struckOut(L);if(!B|
  return `<div class="warn" id="backoff"><b>LAUNCH BACKOFF</b> · ${B.length?B.map(row).join(''):'<span class="bo">no strikes now</span>'}${out?`<div id="bostop" style="margin-top:6px">The Dispatcher stopped the loop at the strike limit. Resume ends every role's streak.</div>${S.actions.enabled?`<button class="b p" id="boresume" ${bl} onclick="loopCtl('resume')">resume</button>`:`<div class="ro" style="margin:6px 0 0">${ROmsg()}</div>`}`:''}</div>`}
 function backoffNote(){const B=backoffOf();return B&&B.length?`\n\nIt also ends every role's streak of launch strikes (${B.map(x=>x.role+': '+x.strikes).join(', ')}): held roles launch again.`:struckOut(S.loop)?"\n\nIt also ends every role's streak of launch strikes.":''}
 /* Failed gate runs (gates.failures, M120): when, session, cycle, repo, command, exit status or killed, how long it took, and
-   the end of its log (plain text from 10km: shown escaped, in a <pre>). On the Gate failures page (#/gates, the latest
-   GATES_N) and, for its own sessions, on a cycle's page. */
-const GATES_N=50;
-function gateRows(rows,inCycle){const n=inCycle?6:7;
- return `<table class="gtab"${inCycle?'':' id="gtab"'}><tr>${thT('when')}<th>session</th>${inCycle?'':'<th>cycle</th>'}<th>repo</th><th>command</th><th>result</th><th>took</th></tr>${rows.map(r=>`<tr class="gr"><td>${r.ended_at?when(r.ended_at):r.started_at?when(r.started_at)+' <span class="dim">(started)</span>':'—'}</td><td>${r.session?link('session',r.session):'—'}</td>${inCycle?'':`<td>${r.cycle!=null?link('cycle',String(r.cycle),'cycle '+r.cycle):'—'}</td>`}<td>${esc(r.repo||'—')}</td><td class="mono">${esc(r.command||'—')}</td><td>${r.killed?`<span class="tag expired">killed (${esc(r.rc)})</span>`:`<span class="tag high">exit ${esc(r.rc)}</span>`}</td><td class="n">${r.secs!=null?secs(Number(r.secs)):'—'}</td></tr>
+   the end of its log (plain text from 10km: shown escaped, in a <pre>). The Gate failures page (#/gates) lists them
+   compactly, without logs, GATES_PAGE at a time (GPN pages: load more); a cycle's and a session's page show their own with
+   their logs (gateRows, without the column of the page's own cycle or session). */
+const GATES_PAGE=20;let GPN=1;
+const gWhen=r=>r.ended_at?when(r.ended_at):r.started_at?when(r.started_at)+' <span class="dim">(started)</span>':'—';
+const gRes=r=>r.killed?`<span class="tag expired">killed (${esc(r.rc)})</span>`:`<span class="tag high">exit ${esc(r.rc)}</span>`;
+const gCyc=r=>r.cycle!=null?link('cycle',String(r.cycle),'cycle '+r.cycle):'—',gSes=r=>r.session?link('session',r.session):'—';
+function gateList(rows){return `<table id="gtab"><tr>${thT('when')}<th>cycle</th><th>session</th><th>repo</th><th>command</th><th>result</th></tr>${rows.map(r=>`<tr class="gl"><td>${gWhen(r)}</td><td>${gCyc(r)}</td><td>${gSes(r)}</td><td>${esc(r.repo||'—')}</td><td class="mono">${esc(r.command||'—')}</td><td>${gRes(r)}</td></tr>`).join('')}</table>`}
+function gateRows(rows,hide){const n=hide?6:7;
+ return `<table class="gtab"><tr>${thT('when')}${hide==='session'?'':'<th>session</th>'}${hide==='cycle'?'':'<th>cycle</th>'}<th>repo</th><th>command</th><th>result</th><th>took</th></tr>${rows.map(r=>`<tr class="gr"><td>${gWhen(r)}</td>${hide==='session'?'':`<td>${gSes(r)}</td>`}${hide==='cycle'?'':`<td>${gCyc(r)}</td>`}<td>${esc(r.repo||'—')}</td><td class="mono">${esc(r.command||'—')}</td><td>${gRes(r)}</td><td class="n">${r.secs!=null?secs(Number(r.secs)):'—'}</td></tr>
   <tr class="glog"><td colspan="${n}">${r.log_tail==null?'<span class="dim">Its log is gone.</span>':`<pre class="gtail">${r.log_truncated?'<span class="dim">… </span>':''}${esc(r.log_tail)}</pre>`}</td></tr>`).join('')}</table>`}
 /* The host monitor (host.stats, M121): the loop's host's CPU % (from its cpu counters, once two readings give it) or else
    its CPU load against its CPUs, memory used and available, and the disk
@@ -632,7 +667,7 @@ function hostBox(){if(!S.features||!S.features.host)return '';const P=HOST[LOOP]
   <div class="mono dim">${num(x.mem_available)?esc(gib(x.mem_available))+' available ('+pc(x.mem_available,x.mem_total)+')':'not reported by this host'}</div><div class="hch" id="chHostMem"></div></div>
  <div class="c s4"><h2>DISK · LOOP ROOT</h2><div class="hv${low?' amber':''}" id="hdisk">${du!=null?esc(gib(du))+' <span class="dim" style="font-size:14px;font-weight:400">used of '+esc(gib(x.disk_total))+' · '+pc(du,x.disk_total)+' used</span>':'—'}</div>
   <div class="mono dim${low?' amber':''}" id="hfree">${num(x.disk_free)?esc(gib(x.disk_free))+' free'+(num(x.disk_total)?' ('+pc(x.disk_free,x.disk_total)+')':''):'not reported by this host'}</div>${low?`<div class="warn" id="hlow">Disk space is low on the loop's file system (under ${Math.round(DISK_LOW*100)}% or ${gib(DISK_LOW_BYTES)} free).</div>`:''}<div class="hch" id="chHostDisk"></div></div></div>
- <div class="cap" style="margin:-12px 0 18px">Host: the loop's 10km (host.stats), read every ${HOST_EVERY} s or more while the dashboard is shown; ${P.length} reading${P.length===1?'':'s'} since it opened${E?` · <span class="amber">${esc(E)}</span>`:''}.</div></div>`}
+${E?`<div class="cap amber" id="herr" style="margin:-12px 0 18px">${esc(E)}</div>`:''}</div>`}
 function hostRedraw(){const el=$('#host');if(!el)return;el.outerHTML=hostBox();hostCharts()}
 function hostCharts(){if(!window.echarts||!$('#host'))return;const P=HOST[LOOP]||[];if(!P.length)return;const o=hc(),x=P[P.length-1];
  const line=(id,name,f,unit,mark,max,warn)=>{const el=$('#'+id);if(!el)return;const ch=ec(id),data=P.map(p=>[p.at*1000,f(p)]).filter(d=>num(d[1]));

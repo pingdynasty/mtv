@@ -31,9 +31,11 @@
     in a row, of the limit, and while held until when and how long is left; when the strike limit
     stopped the loop, *resume* there too (with `--allow-actions`), whose confirmation says that it
     ends every role's streak;
-  - *Gate failures* (`#/gates`, from the sidebar and the dashboard): the latest 50 failed gate runs
-    (`gates.failures`) with their session, cycle, repo, command, exit status or *killed*, duration
-    and the end of their log; a cycle's page lists its own;
+  - *Gate failures* (`#/gates`, from the sidebar and the dashboard): a compact list of the failed
+    gate runs (`gates.failures`), 20 at a time with *load more*, with their cycle, session, repo,
+    command and exit status or *killed*; a cycle's page and a session's page list their own, with
+    duration and the end of their log (`gates.failures`' `session` and `offset` where 10km has them,
+    else the latest 200 runs, paged and filtered by mtv);
   - a host monitor on the dashboard (`host.stats`): CPU % between two readings from its CPU time
     counters where 10km gives them (else the CPU load leads), the load against the CPUs, and memory and the
     loop root's disk as used of the total with the percentage used, then available or free, in
@@ -47,6 +49,12 @@
   loop mtv watches; none for the state at load. Clicking one opens that loop and escalation.
 
 ### Changed
+
+- The issue page's RECORD box holds the severity, `urgent_if` and *assigned to* (the Planner, the
+  Curator, the operator or a schedule) with `--allow-actions`, sent together by *update*, one
+  `issues.update` with the fields that changed, asked first with the command (the severity alone on
+  a 10km whose `issues.update` takes nothing else). The issues list keeps its quick severity control.
+- The dashboard's header no longer shows the loop's root.
 
 - An open escalation to you whose assigner is a session can now be resolved from its page (not only
   answered); the confirmation says the session gets no answer to act on. The dashboard's boxes are

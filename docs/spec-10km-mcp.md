@@ -231,7 +231,7 @@ Read:
 | `docs.get` | `name=GOALS\|PLAN\|LEARNINGS` | one document from `Loop.docs()` |
 | `repos.status` | — | `Loop.repos()` |
 | `status.report` | — | `10km status` output, `{code, stdout, stderr, secs}` |
-| `gates.failures` | `cycle?, limit=20, tail_bytes=400` | new (M120, after 10km 0.5): the latest failed gate runs, each with its log's end; optional: mtv's Gate failures are hidden without it |
+| `gates.failures` | `cycle?, session?, offset=0, limit=20, tail_bytes=400` (`session` and `offset`: newer; mtv falls back without them) | new (M120, after 10km 0.5): the latest failed gate runs, each with its log's end; optional: mtv's Gate failures are hidden without it |
 | `host.stats` | — | new (M121, after 10km 0.5): the host's load, CPUs, memory and the loop root's disk; optional: mtv's host monitor is hidden without it |
 
 `q` in 0.1 is a case-insensitive substring match; keep it.
@@ -243,7 +243,7 @@ Write (operator; or as the calling session, under msm's rules). Parameters follo
 |---|---|---|
 | `issues.answer` | `id, resolution, operator?` | `msm issue update <id> {"status":"answered","resolution":…}` |
 | `issues.resolve` | `id, resolution, operator?` | `msm issue update <id> {"status":"resolved","resolution":…}` |
-| `issues.update` | `id, severity=low\|high\|blocking` | `msm issue update <id> {"severity":…}` (M117, after 10km 0.5; optional: mtv's severity control is off without it) |
+| `issues.update` | `id, severity?, urgent_if?, assignee_role?` | `msm issue update <id> {…}` with the fields given (M117, after 10km 0.5, severity only at first; optional: mtv's record controls are off without it, and offer the severity alone without the others) |
 | `issues.create` | `type, title, assignee_role, description?, severity=low\|high\|blocking, urgent_if?` | `msm issue create {…}`, stdout the created issue as JSON (after 10km 0.5, in place of `issues.create_backlog`; optional: mtv's New issue form is off without it) |
 | `loop.stop` | `reason?` | `10km pause [reason]` |
 | `loop.kill` | `reason?` | `10km pause --now [reason]` |

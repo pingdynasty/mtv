@@ -35,7 +35,9 @@ rows filtered by `cycle` and cut to `limit` as 10km does (tail_bytes is not appl
 logs are short); host.stats answers with the --sessions file's "host", else the golden host.stats
 file, else HOST, its `at` the time of the call; budget.set (a number above 0, else isError as 10km's)
 runs nothing, and with --status-writes sets the --status file's budget total (and its percent).
---fail TOOL makes that tool answer isError (a failure with its reason). --pre-m118 makes it a 10km before them: no launch_backoff, gates.failures, host.stats or budget.set.
+gates.failures takes `session` and `offset` and issues.update `urgent_if` and `assignee_role` (their
+inputSchemas list them, PARAMS: the 10km after 0.5's); --narrow makes them 10km main's of M117 and M120,
+without those, refusing them. --fail TOOL makes that tool answer isError (a failure with its reason). --pre-m118 makes it a 10km before them: no launch_backoff, gates.failures, host.stats or budget.set.
 
 --status FILE makes it a 10km 0.2 server: it lists status.get (M114), which answers with
 the file (tests/golden_status/: `10km status --json` of a fixture loop), and a missing file
@@ -280,17 +282,20 @@ def golden_schedules(golden):
         return []
 
 
-def gate_failures(golden, args):
-    """gates.failures (M120) from the golden file: its rows (newest first), those of `cycle` when
-    given, at most `limit` (default 20, capped at 200)."""
-    try:
-        rows = load(golden, 'gates.failures')['rows']
-    except Missing:
-        rows = []
+def gate_failures(golden, args, rows=None):
+    """gates.failures (M120) from the golden file, or the --sessions file's "gates" rows (newest first): those
+    of `cycle` and `session` when given, from `offset`, at most `limit` (default 20, capped at 200)."""
+    if rows is None:
+        try:
+            rows = load(golden, 'gates.failures')['rows']
+        except Missing:
+            rows = []
     if args.get('cycle') is not None:
         rows = [r for r in rows if r.get('cycle') == args['cycle']]
-    lim = args.get('limit')
-    return {'rows': rows[:min(200, max(1, 20 if lim is None else lim))]}
+    if args.get('session') is not None:
+        rows = [r for r in rows if r.get('session') == args['session']]
+    lim, off = args.get('limit'), max(0, args.get('offset') or 0)
+    return {'rows': rows[off:off + min(200, max(1, 20 if lim is None else lim))]}
 
 
 HOST_CALLS = [0]
@@ -495,7 +500,9 @@ class Sessions:
             if i is None:
                 return None
             if tool == 'issues.update':
-                i['severity'] = args['severity']
+                for k in ('severity', 'urgent_if', 'assignee_role'):
+                    if k in args:
+                        i[k] = (args[k] or None) if k == 'urgent_if' else args[k]     # '' clears urgent_if
             else:
                 done = 'answered' if tool == 'issues.answer' else 'resolved'
                 note = f"\n\n(by {args['operator']} via mtv)" if args.get('operator') else ''
@@ -684,7 +691,9 @@ def call(a, rid, name, arguments):
             return fake.result(rid, {'content': [{'type': 'text', 'text': f'{name} exited 1: msm: refused'}],
                                      'structuredContent': res, 'isError': True})
         if name == 'issues.update' and (isinstance(arguments.get('id'), bool) or not isinstance(arguments.get('id'), int)
-                                        or arguments.get('severity') not in ('low', 'high', 'blocking')):
+                                        or ('severity' in arguments or a.narrow)
+                                        and arguments.get('severity') not in ('low', 'high', 'blocking')
+                                        or set(arguments) - set(tool_params(a, name)) or len(arguments) < 2):
             return fake.result(rid, {'content': [{'type': 'text', 'text': 'issues.update: bad arguments'}],
                                      'isError': True})            # as 10km's schema (M19, M41)
         if name == 'budget.set':                          # M119: as 10km's budget_set checks it
@@ -728,6 +737,8 @@ def call(a, rid, name, arguments):
             v = search(rows, arguments, usage)
         elif name == 'host.stats':
             v = host_stats(a.golden, a.sessions.host())
+        elif name == 'gates.failures':
+            v = gate_failures(a.golden, arguments, a.sessions.load().get('gates') if a.sessions.path else None)
         elif name == 'loop.live':
             v, extra = read(a.golden, name, arguments, a.token_file, issues=a.sessions.issues(),
                             schedules=a.sessions.schedules(a.golden)), v
@@ -744,6 +755,16 @@ def call(a, rid, name, arguments):
     except Missing as e:
         fake.result(rid, {'content': [{'type': 'text', 'text': f'{name}: no such record: {e}'}],
                           'isError': True})
+
+
+# Tools whose parameters mtv checks (Loop.tool_params): the 10km after 0.5's, and with --narrow main's (NARROW).
+PARAMS = {'gates.failures': ('cycle', 'session', 'offset', 'limit', 'tail_bytes'),
+          'issues.update': ('id', 'severity', 'urgent_if', 'assignee_role')}
+NARROW = {'gates.failures': ('cycle', 'limit', 'tail_bytes'), 'issues.update': ('id', 'severity')}
+
+
+def tool_params(a, tool):
+    return (NARROW if a.narrow else PARAMS).get(tool, ())
 
 
 def tool_names(a):
@@ -771,6 +792,7 @@ def main():
     p.add_argument('--stopped')
     p.add_argument('--pre-m118', action='store_true')
     p.add_argument('--fail', action='append', default=[])
+    p.add_argument('--narrow', action='store_true')
     p.add_argument('--status-writes', action='store_true')
     a = p.parse_args()
     global STATUS_GATE, V03, STOPPED, PRE_M118
@@ -800,7 +822,9 @@ def main():
                               'capabilities': {'tools': {}}, 'instructions': 'fake loop',
                               'ttlMs': 0, 'cacheScope': 'private'})
         elif method == 'tools/list':
-            fake.result(rid, {'tools': [{'name': t, 'description': t, 'inputSchema': OBJ, 'outputSchema': OBJ}
+            fake.result(rid, {'tools': [{'name': t, 'description': t, 'outputSchema': OBJ,
+                                         'inputSchema': {'type': 'object', 'properties': {k: {} for k in tool_params(a, t)}}
+                                         if t in PARAMS else OBJ}
                                         for t in tool_names(a)], 'ttlMs': 0, 'cacheScope': 'private'})
         elif method == 'tools/call':
             threading.Thread(target=call, args=(a, rid, params.get('name'), params.get('arguments') or {}),

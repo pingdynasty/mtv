@@ -235,12 +235,15 @@ update), and everything else works.
   line says so and has *resume* (with `--allow-actions`, as the LOOP box's): `10km resume` ends
   every role's streak, and its confirmation says so whenever a role has strikes.
 - **Gate failures.** *Gate failures* in the sidebar, and *gate failures →* on the dashboard, open
-  `#/gates`: the latest 50 failed gate runs (`gates.failures`: an exit status other than 0, or
-  killed), newest first, each with when it ended (or started, for a killed run), its session and
-  cycle (links), repo, command, exit status or *killed*, how long it took, and the end of its log
-  (up to about 2000 characters) as plain text (10km strips terminal escapes; the page escapes the rest), or that its
-  log is gone. A cycle's page lists its own sessions' failed runs, when it has any.
-- **Host monitor.** The dashboard's HOST row (`host.stats`, read by the loop's 10km on the loop's
+  `#/gates`: a compact list of the failed gate runs (`gates.failures`: an exit status other than 0,
+  or killed), newest first, 20 at a time (*load more* for the next 20), each with when it ended
+  (or started, for a killed run), its cycle and session (links), repo, command, and exit status or
+  *killed*. A cycle's page and a session's page list their own failed runs, when they have any,
+  with how long each took and the end of its log (up to about 2000 characters) as plain text (10km
+  strips terminal escapes; the page escapes the rest), or that its log is gone. On a 10km whose
+  `gates.failures` has no `offset` or `session`, mtv reads the latest 200 runs and pages or filters
+  them itself, so the list and a session's runs reach back that far.
+- **Host monitor.** The dashboard's host row (`host.stats`, read by the loop's 10km on the loop's
   host): CPU %, from the host's CPU time counters (`cpu`) between two readings, once there are two
   (a reading whose counters went back or stood still is skipped; without counters, as on macOS or on
   an older 10km, the CPU load leads instead), then the CPU load (1, 5 and 15 minutes) against the
@@ -272,14 +275,18 @@ whose server lacks `schedules.run` or `schedules.update` has these two off, with
 its other actions on.
 
 Issues: an issue's page has, for any open or answered issue (backlog items and issues assigned
-to the loop's roles as well as escalations to you), its severity (low, high or blocking: *change
-severity*, `msm issue update <id> {"severity":…}`, through `issues.update`), a text, and *answer*
+to the loop's roles as well as escalations to you), in its RECORD box, its severity (low, high or
+blocking), `urgent_if` (a text; empty clears it) and *assigned to* (the Planner, the Curator, the
+operator or one of the loop's schedules), sent together by *update*: one `msm issue update <id>
+{…}` with the fields that changed, through `issues.update`, asked first with the command, and then
+the box shows what the loop holds (on a 10km whose `issues.update` takes the severity alone, the
+other two are shown as text, with why). Below it, a text, and *answer*
 (an open issue only: the role that raised it acts on the answer) and *resolve* (open or answered:
 it is closed, with the text as its resolution). The text is required; answering an issue assigned
 to another role than yours, resolving, and changing a severity ask for confirmation first. The
-issues page has the severity control in the rows of open and answered issues; the dashboard's
+issues page has a quick severity control (that field alone) in the rows of open and answered issues; the dashboard's
 escalation boxes answer and resolve as before. A resolved issue has no controls. A loop whose
-server lacks `issues.update` (a 10km before it) has the severity control off on the issue page,
+server lacks `issues.update` (a 10km before it) shows the record's values as text on the issue page,
 with the reason (the issues page shows the severity as text), and its other actions on. Without
 `--allow-actions` there are no issue controls (an escalation to you shows its box, disabled, with
 why).

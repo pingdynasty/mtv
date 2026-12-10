@@ -287,6 +287,17 @@ class Loop:
             return None
         return [t for t in tools if t not in c.tools]
 
+    def tool_params(self, tool):
+        """The parameters (inputSchema's properties) the running server's `tool` takes, as a set; empty when
+        it lacks the tool or no server is running. Newer 10kms add optional parameters to a tool (such as
+        gates.failures' session and offset, issues.update's urgent_if and assignee_role); mtv uses one only
+        when the loop's server lists it."""
+        c = self.reconnector.current
+        if c is None or not c.alive or tool not in c.tools:
+            return set()
+        props = (c.tools[tool].get('inputSchema') or {}).get('properties')
+        return set(props) if isinstance(props, dict) else set()
+
     def missing_session_tools(self):
         """SESSION_TOOLS the running server lacks; None when no server is running."""
         return self.missing_write_tools(SESSION_TOOLS)
