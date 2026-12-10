@@ -241,12 +241,13 @@ update), and everything else works.
   (up to about 2000 characters) as plain text (10km strips terminal escapes; the page escapes the rest), or that its
   log is gone. A cycle's page lists its own sessions' failed runs, when it has any.
 - **Host monitor.** The dashboard's HOST row (`host.stats`, read by the loop's 10km on the loop's
-  host): CPU load (1, 5 and 15 minutes) against the CPU count, memory used and available, and the
-  space free on the loop root's file system, each graphed since the page opened. The page keeps
+  host): CPU load (1, 5 and 15 minutes) against the CPU count, and memory and the loop root's file
+  system each as used of the total, with the percentage used, then what is available or free, in
+  binary units (GiB, TiB), each graphed since the page opened. The page keeps
   the readings itself, per loop, at most 240 (an hour at the fastest rate), and reads one with the
   live view's refresh, at most every 15 s per loop, only while the dashboard is shown and the page
   is visible. The disk is shown in amber, with a
-  warning, when less than 10% of it or less than 5 GB is free. A figure the host doesn't report
+  warning, when less than 10% of it or less than 5 GB (4.7 GiB) is free. A figure the host doesn't report
   is left out.
 - **Setting the budget.** With `--allow-actions`, the budget box on *Cost and metrics* has a
   *set budget* field: a number above 0, in the budget's unit. It asks first, showing the command

@@ -1205,11 +1205,15 @@ def check_health(p, tmp, fails):
            and page.locator('#bostop').count() == 0, txt)
         page.wait_for_selector('#host #chHostDisk canvas', timeout=10000)
         h = page.evaluate("""() => ({load: document.querySelector('#hload').innerText, mem: document.querySelector('#hmem').innerText,
-            disk: document.querySelector('#hdisk').className, low: !!document.querySelector('#hlow'),
+            disk: document.querySelector('#hdisk').className, dtext: document.querySelector('#hdisk').innerText,
+            free: document.querySelector('#hfree').innerText, avail: document.querySelector('#hmem').nextElementSibling.innerText,
+            low: !!document.querySelector('#hlow') && document.querySelector('#hlow').innerText,
             charts: ['chHostLoad', 'chHostMem', 'chHostDisk'].every(id => document.querySelector('#' + id + ' canvas'))})""")
         ok('host: load on its CPUs, memory used, a low disk in amber, each graphed',
-           h['load'].startswith('6.50') and 'on 4 CPUs' in h['load'] and h['mem'].startswith('6.0 GiB') and 'of 8.0 GiB' in h['mem']
-           and 'amber' in h['disk'].split() and h['low'] and h['charts'], h)
+           h['load'].startswith('6.50') and 'on 4 CPUs' in h['load'] and h['mem'] == '6.0 GiB used of 8.0 GiB · 75% used'
+           and h['avail'] == '2.0 GiB available (25%)' and h['dtext'] == '85.7 GiB used of 93.1 GiB · 92% used'
+           and h['free'] == '7.5 GiB free (8%)' and 'amber' in h['disk'].split() and 'under 10% or 4.7 GiB free' in h['low']
+           and h['charts'], h)
         n = page.evaluate("async () => { const n = HOST[LOOP].length; await hostPoll(true); await hostPoll(true); return [n, HOST[LOOP].length] }")
         ok('host: each reading is a point, kept in the page', n[1] == n[0] + 2, n)
         cap = page.evaluate("() => { const x = HOST[LOOP][0]; for (let i = 1; i <= HOST_MAX + 10; i++) hostAdd(LOOP, Object.assign({}, x, {at: 2e9 + i}));"
