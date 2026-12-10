@@ -42,6 +42,7 @@ from mtv.server import App, serve       # noqa: E402
 import op_sessions                      # noqa: E402
 
 FAKE = os.path.join(HERE, 'fake_loop_server.py')
+SHOTS = os.environ.get('SMOKE_SHOTS')     # a directory: screenshots of the search, budget and notifications checks
 GOLDEN = os.path.join(HERE, 'golden')
 
 
@@ -1013,6 +1014,246 @@ def check_sidebar(page, port, fails):
     page.set_viewport_size({'width': 1280, 'height': 720})
 
 
+def check_search(page, port, fails):
+    """The sidebar's search: issues, sessions and cycles of the shown loop, grouped by kind, each row linking to its
+    page; cycles matched by headline or report (cycles.list's q); the query and the results shown as text."""
+    def ok(where, cond, detail=''):
+        print(f'  {"ok  " if cond else "FAIL"} {where}')
+        if not cond:
+            fails.append(f'{where}: {detail}')
+
+    page.goto(f'http://127.0.0.1:{port}/?loop=basic#/')
+    page.wait_for_selector('#tree .it', timeout=10000)
+    page.fill('#gsearch', 'cycle')
+    page.wait_for_selector('#sr-cycles tr.r', timeout=10000)
+    page.wait_for_selector('#sr-sessions tr.r', timeout=10000)
+    page.wait_for_selector('#sr-issues .dim, #sr-issues tr.r', timeout=10000)
+    got = page.evaluate("""() => ({hash: location.hash, cycles: document.querySelectorAll('#sr-cycles tr.r').length,
+        sessions: document.querySelectorAll('#sr-sessions tr.r').length, marks: document.querySelectorAll('#sr-sessions mark').length,
+        heads: [...document.querySelectorAll('main h2')].map(h => h.textContent)})""")
+    ok('search: results grouped by kind, at #/search/<q>, matches marked',
+       got['hash'] == '#/search/cycle' and got['cycles'] == 3 and got['sessions'] >= 1 and got['marks'] >= got['sessions']
+       and [h.split(' ·')[0] for h in got['heads']] == ['ISSUES', 'SESSIONS', 'CYCLES'], got)
+    page.fill('#gsearch', 'Curated')
+    page.wait_for_function("() => location.hash === '#/search/Curated' && document.querySelectorAll('#sr-cycles tr.r').length === 2",
+                           timeout=10000)
+    ok('search: cycles by their report too, case-insensitive',
+       page.locator('#sr-sessions .dim:has-text("No matches")').count() == 1)
+    if SHOTS:
+        page.screenshot(path=os.path.join(SHOTS, 'search.png'))
+    page.go_back()
+    page.wait_for_function("() => location.hash === '#/'", timeout=10000)
+    page.go_forward()
+    page.wait_for_selector('#sr-cycles tr.r', timeout=10000)
+    ok('search: one history entry for a search, not one per keystroke', page.evaluate('location.hash') == '#/search/Curated')
+    page.click('#sr-cycles tr.r >> nth=0')
+    page.wait_for_function("() => location.hash === '#/cycle/2'", timeout=10000)
+    page.go_back()
+    page.wait_for_selector('#sr-cycles tr.r', timeout=10000)
+    ok('search: back to the results, the box shows the query', page.input_value('#gsearch') == 'Curated')
+    page.fill('#gsearch', 'license')
+    page.wait_for_selector('#sr-issues tr.r', timeout=10000)
+    page.click('#sr-issues tr.r')
+    page.wait_for_function("() => location.hash === '#/issue/2'", timeout=10000)
+    hostile = '<img src=x onerror=window.PWNED=1>"\''
+    page.fill('#gsearch', hostile)
+    page.press('#gsearch', 'Enter')
+    page.wait_for_selector('#sr-issues .dim, #sr-issues tr.r', timeout=10000)
+    page.wait_for_selector('#sr-cycles .dim, #sr-cycles tr.r', timeout=10000)
+    h1 = page.inner_text('main h1')
+    ok('search: the query is text, never markup', hostile in h1 and page.locator('main img').count() == 0
+       and not page.evaluate('!!window.PWNED'), h1)
+    marks = page.evaluate("[hl('İstanbul cycle', 'CYCLE'), hl('a.b A.B ab', '.b'), hl('x<y', '<')]")
+    ok('search: marks at the text\'s own positions, the query taken literally, escaped',
+       marks == ['İstanbul <mark>cycle</mark>', 'a<mark>.b</mark> A<mark>.B</mark> ab', 'x<mark>&lt;</mark>y'], marks)
+    page.fill('#gsearch', '')
+    page.wait_for_selector('#srnone', timeout=10000)
+    ok('search: an empty box, an empty search page', page.evaluate('location.hash') == '#/search')
+
+
+# Counts the page's requests of /api/<loop>/status, as they are made (window.STATUS_ASKED).
+COUNT_STATUS = """(() => { window.STATUS_ASKED = 0; const f = window.fetch;
+  window.fetch = (u, o) => { if (/^\\/api\\/[^/]+\\/status$/.test(String(u))) STATUS_ASKED++; return f(u, o) } })()"""
+BUDGET = {'valid': True, 'error': None, 'source': 'config.json', 'total': 40, 'spent': 24, 'unit': 'dollars',
+          'percent': 60, 'dollars_not_counted': False}
+
+
+def check_budget(p, tmp, fails, port):
+    """The budget on Cost and metrics, on 'basic' (cycles of $8 each, the third open; $8 in the last 24 hours and $24
+    since its first activity 49.5 hours ago, with the clock fixed half an hour after its last hour), with a budget of $40:
+    spent, left, per cycle, per day and when it runs out; and a loop without one."""
+    def ok(where, cond, detail=''):
+        print(f'  {"ok  " if cond else "FAIL"} {where}')
+        if not cond:
+            fails.append(f'{where}: {detail}')
+
+    with open(os.path.join(HERE, 'golden_status', 'rich.json'), encoding='utf-8') as f:
+        st = json.load(f)
+    st['budget'] = BUDGET
+    sp = os.path.join(tmp, 'budget-status.json')
+    with open(sp, 'w', encoding='utf-8') as f:
+        json.dump(st, f)
+    loop = Loop('bud', 'bud', '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--read-only', '--status', sp,
+                                              '--golden', os.path.join(GOLDEN, 'basic')])
+    app = App({'allow_actions': False, 'state_dir': os.path.join(tmp, 'state-bud')}, [loop])
+    httpd = serve(app, '127.0.0.1', 0)
+    bport = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    b = p.chromium.launch()
+    page = b.new_page()
+    page.add_init_script(COUNT_STATUS)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    try:
+        page.clock.set_fixed_time(1795168800 + 1800)       # basic's last hour bucket, plus half an hour
+        page.goto(f'http://127.0.0.1:{bport}/#/metrics')
+        page.wait_for_function("() => { const b = document.querySelector('#budget'); return b && b.innerText.includes('runs out')"
+                               " && !b.innerText.includes('…') }", timeout=10000)
+        txt = page.inner_text('#budget')
+        want = ['$24.00 of $40.00', 'left\n$16.00', '$8.00 (the last 2 closed cycles with spend)',
+                '$8.00 · $8.17 a day', '$24.00 · $11.64 a day', 'in about 1d9h', "(at the last 7 days' rate)",
+                'cycles left\nabout 2']
+        ok('budget: spent, left, per cycle, per day and when it runs out', all(w in txt for w in want) and not errors,
+           [w for w in want if w not in txt] + errors + [txt])
+        calc = page.evaluate("""() => { const B = {unit: 'credits', total: 100, spent: 100}, hr = {keys: [0], buckets: [{credits: 0}]};
+            const o = {now: 7200, first: 0, open: null};
+            return {reached: budgetCalc(B, null, hr, o).eta, none: budgetCalc(Object.assign({}, B, {spent: 50}), null, hr, o).eta,
+                    young: budgetCalc(Object.assign({}, B, {spent: 50}), null, {keys: [0], buckets: [{credits: 5}]}, {now: 600, first: 0}).eta,
+                    credits: budgetCalc(Object.assign({}, B, {spent: 50}), {keys: [1, 2], buckets: [{credits: 5, cost: 9}, {credits: 0}]},
+                                        {keys: [0, 3600], buckets: [{credits: 1}, {credits: 1}]}, o)} }""")
+        c = calc['credits']
+        ok('budget: reached; not enough data without spend or under an hour; credits never mixed with dollars',
+           calc['reached'] == 0 and calc['none'] is None and calc['young'] is None and c['perCycle'] == 5
+           and c['cycles'] == 1 and c['week'] == 2 and abs(c['r7'] - 24) < 1e-9 and abs(c['eta'] - 50 / 24 * 86400) < 1e-6, calc)
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, 'budget.png'))
+        box = page.evaluate("() => { C[LOOP + '|bud:h'] = {data: {error: 'metrics: boom'}, gen: GEN}; return budgetBox() }")
+        ok('budget: a failed hourly metrics request shows its error', box.count('metrics: boom') == 2, box)
+        page.goto(f'http://127.0.0.1:{port}/?loop=mixed#/metrics')
+        page.wait_for_selector('#budno', timeout=10000)
+        asked = page.evaluate("() => { const n = STATUS_ASKED; BUD.k = null; render(); return [n, STATUS_ASKED] }")
+        ok("budget: a loop whose 10km has no status.get, asked once", 'needs a 10km update' in page.inner_text('#budno')
+           and asked == [1, 1], asked)
+        page.goto(f'http://127.0.0.1:{port}/?loop=fresh#/metrics')
+        page.wait_for_selector('#budno', timeout=10000)
+        ok('budget: a loop without status.get, the same', 'needs a 10km update' in page.inner_text('#budno'))
+    finally:
+        b.close()
+        httpd.shutdown()
+        app.close()
+
+
+# A stub of the browser's Notification: records each one; its permission is the page's localStorage 'stub-perm'
+# (default 'default'), and requestPermission grants it.
+NOTIFY_STUB = """(() => { window.NOTES = []; window.ASKED = 0;
+  class N { constructor(t, o) { this.title = t; Object.assign(this, o || {}); this.closed = false; NOTES.push(this) }
+    close() { this.closed = true }
+    static get permission() { return localStorage.getItem('stub-perm') || 'default' }
+    static requestPermission() { ASKED++; localStorage.setItem('stub-perm', 'granted'); return Promise.resolve('granted') } }
+  window.Notification = N })()"""
+NEW_ESC = {'type': 'escalation', 'assigner_session': 'c-cur', 'assigner_role': 'curator', 'assignee_role': 'operator',
+           'severity': 'blocking', 'status': 'open', 'created_at': '2026-11-20T12:30:00Z', 'answered_at': None,
+           'resolved_at': None, 'description': 'Which way?'}
+
+
+def check_notify(p, tmp, fails):
+    """Desktop notifications (a stub Notification, no real prompt): off by default, turned on in Settings (asking for
+    permission then); none for the state at load; one per new blocking escalation to the operator, on the shown loop
+    and on another one, and one per stop; clicking one opens its loop and escalation."""
+    def ok(where, cond, detail=''):
+        if errors:
+            fails.append(f'{where}: {errors[:]}')
+            errors.clear()
+        print(f'  {"ok  " if cond else "FAIL"} {where}')
+        if not cond:
+            fails.append(f'{where}: {detail}')
+
+    files = {}
+    loops = []
+    for lid in ('alpha', 'beta'):
+        files[lid] = (os.path.join(tmp, lid + '-n.json'), os.path.join(tmp, lid + '-token'))
+        with open(files[lid][0], 'w', encoding='utf-8') as f:
+            json.dump({'sessions': {}, 'issues': []}, f)
+        with open(files[lid][1], 'w', encoding='utf-8') as f:
+            f.write('t0')
+        loops.append(Loop(lid, lid, '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--read-only', '--golden',
+                                                    os.path.join(GOLDEN, 'basic'), '--sessions', files[lid][0],
+                                                    '--token-file', files[lid][1]]))
+    app = App({'allow_actions': False, 'state_dir': os.path.join(tmp, 'state-n')}, loops)
+    httpd = serve(app, '127.0.0.1', 0)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    def escalate(lid, id, title):
+        path, token = files[lid]
+        with open(path, encoding='utf-8') as f:
+            d = json.load(f)
+        d['issues'].append(dict(NEW_ESC, id=id, title=title))
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(d, f)
+        with open(token, 'w', encoding='utf-8') as f:
+            f.write(f't{id}')
+
+    b = p.chromium.launch()
+    page = b.new_page()
+    page.add_init_script(NOTIFY_STUB)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('console', lambda m: m.type == 'error' and errors.append(m.text))
+    notes = "() => NOTES.map(n => [n.title, n.body, n.tag])"
+    try:
+        page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/settings')
+        page.wait_for_selector('#nstate', timeout=10000)
+        ok('notifications: off by default, no permission asked', page.inner_text('#nstate') == 'off'
+           and page.evaluate('ASKED') == 0 and page.inner_text('#ntog') == 'turn on')
+        page.click('#ntog')
+        page.wait_for_function("() => document.querySelector('#nstate').textContent === 'on'", timeout=10000)
+        page.wait_for_function("() => NSEEN.alpha && NSEEN.beta", timeout=10000)
+        if SHOTS:
+            page.locator('#nrow').screenshot(path=os.path.join(SHOTS, 'notify-setting.png'))
+        ok('notifications: turned on asks for permission once, kept per browser',
+           page.evaluate('ASKED') == 1 and page.evaluate("localStorage.getItem('mtv-notify')") == 'on'
+           and page.evaluate(notes) == [])
+        page.reload()
+        page.wait_for_function("() => NSEEN.alpha && NSEEN.beta", timeout=10000)
+        ok('notifications: none for the state at load (its blocking escalation, issue2)',
+           page.evaluate(notes) == [] and page.inner_text('#nstate') == 'on')
+        escalate('alpha', 60, 'Pick a <b>database</b>')
+        page.evaluate("async () => { await load(); await load() }")          # the page's own refresh may get there first
+        page.wait_for_function("() => NOTES.length >= 1", timeout=10000)
+        page.evaluate("async () => { await load(); await notePoll() }")
+        got = page.evaluate(notes)
+        ok('notifications: a new blocking escalation on the shown loop, once',
+           got == [['mtv · alpha: blocking escalation', 'Issue 60: Pick a <b>database</b>', 'mtv-alpha|60']], got)
+        escalate('beta', 61, 'done: the goals are met')
+        page.evaluate("async () => { await notePoll(); await notePoll() }")
+        page.wait_for_function("() => NOTES.length >= 2", timeout=10000)
+        page.evaluate("async () => { await load(); await notePoll() }")
+        got = page.evaluate(notes)
+        ok("notifications: another loop's, from its live state; the done escalation says so",
+           len(got) == 2 and got[1] == ['mtv · beta: done', 'Issue 61: done: the goals are met', 'mtv-beta|61'], got)
+        got = page.evaluate(f"""() => {{ const d = Object.assign({{}}, S, {{loop: Object.assign({{}}, S.loop, {{stopped: 1, reason: 'blocked'}})}});
+            notice('alpha', d); notice('alpha', d); return ({notes})() }}""")
+        ok('notifications: a running loop that stops, once, with its reason',
+           len(got) == 3 and got[2] == ['mtv · alpha: loop stopped', 'Reason: blocked', 'mtv-alpha|stop'], got)
+        page.evaluate("NOTES[1].onclick()")
+        page.wait_for_function("() => new URLSearchParams(location.search).get('loop') === 'beta' && location.hash === '#/issue/61'"
+                               " && (document.querySelector('main h1') || {}).textContent === 'done: the goals are met'",
+                               timeout=10000)
+        ok('notifications: a click opens its loop and escalation', page.evaluate('NOTES[1].closed && LOOP') == 'beta')
+        page.goto(f'http://127.0.0.1:{port}/?loop=beta#/settings')
+        page.wait_for_selector('#ntog', timeout=10000)
+        page.click('#ntog')
+        page.wait_for_function("() => document.querySelector('#nstate').textContent === 'off'", timeout=10000)
+        escalate('alpha', 62, 'Another one')
+        got = page.evaluate("async () => { const n = NOTES.length; await load(); await notePoll(); await load(); await notePoll(); return NOTES.length - n }")
+        ok('notifications: none once turned off', got == 0 and page.evaluate("localStorage.getItem('mtv-notify')") == 'off', got)
+    finally:
+        b.close()
+        httpd.shutdown()
+        app.close()
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix='mtv-smoke-')
     try:
@@ -1092,6 +1333,7 @@ def main():
                     fails.append(f'metrics {by}: {errors[:]}')
                     errors.clear()
             check_status(page, port, fails)
+            check_search(page, port, fails)
             check_sidebar(page, port, fails)
             check_stopped(page, port, fails)
             for h in ('#/', '#/issues', '#/issue/e1-0000'):
@@ -1137,6 +1379,8 @@ def main():
             check_sessions(p, tmp, fails, port)
             check_schedules(p, tmp, fails, port)
             check_issues(p, tmp, fails, port)
+            check_budget(p, tmp, fails, port)
+            check_notify(p, tmp, fails)
         httpd.shutdown()
         app.close()
         if fails:

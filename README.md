@@ -189,6 +189,37 @@ host key is known; `-T` (no terminal) is a safeguard. The remote shell re-parses
 `root` must be an absolute path without spaces. The remote `python3` must be 3.9 or later: if the default one is older, add `"PATH=/opt/python3/bin:$PATH"`
 as the prefix's last word. The settings page and mtv's startup lines show the prefix.
 
+## Search, budget and notifications
+
+- **Search.** The sidebar's search box (under *+ launch session*) searches the shown loop: its
+  issues (`issues.list`'s `q`: title, description and resolution), sessions (`sessions.search`'s
+  `q`: the session's name) and cycles (`cycles.list`'s `q`: headline and report), each matched
+  by the loop's server, case-insensitive. The results page (`#/search/<q>`) lists the first 10
+  of each kind, grouped, with the matches marked; each row opens its page, and *all N matching …*
+  opens the Issues, Sessions or Cycles page (History) filtered by the same text. It searches as
+  you type (after 0.3 s, or at Enter).
+- **Budget.** *Cost and metrics* starts with the loop's budget, from `status.get`'s `budget`
+  (`10km config set budget.total N`; 10km 0.2 and later): spent of the total and what is left,
+  in the budget's unit (dollars, or credits once any run reports them; the two are never
+  added), and the rate of spend from `metrics.buckets`: per cycle, the average of the last 5
+  closed cycles with spend; per day, over the last 24 hours and the last 7 days (hour buckets,
+  each window cut to the loop's age, and no rate under an hour); and when the budget runs out
+  at the 7 days' rate (else the 24 hours'), with about how many cycles that leaves. It says
+  *no budget* when none is set, *not enough data* without spend to project from, and *reached*
+  once spent. It is read-only, and is read again only when the loop's spend changes
+  (`status.get` is slow). On a loop whose 10km has no `status.get`, it says the loop needs a
+  10km update.
+- **Desktop notifications.** Off by default; *Settings* turns them on (kept per browser, like
+  the theme), which asks the browser's permission. While the page is open, it notifies once
+  for each new blocking escalation assigned to you on any loop mtv watches (the done one says
+  *done*), and once each time a running loop stops, with its reason; never for what it finds
+  when the page loads or the setting is turned on. It reads the shown loop's live state, as
+  the tab's dot does, and every refresh interval the other loops' (`/api/<loop>/live`, which
+  answers 304 while a loop is unchanged). Clicking a notification focuses the tab and opens
+  that loop, on the escalation's page. A loop that stops for a blocking escalation gives both, and
+  a stop made from mtv notifies too. Browsers allow notifications only over https or from
+  localhost; elsewhere the setting says it isn't available.
+
 ## Actions
 
 With `--allow-actions`, the page can manage issues, stop, kill, start, resume and
