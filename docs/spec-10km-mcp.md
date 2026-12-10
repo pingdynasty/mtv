@@ -213,7 +213,7 @@ Read:
 
 | Tool | Params | Returns (mtv 0.1 source) |
 |---|---|---|
-| `loop.live` | — | `Loop.live()` |
+| `loop.live` | — | `Loop.live()`; after 10km 0.5 with `launch_backoff`, each role's strikes in a row (M118; optional: mtv's backoff banner is hidden without it) |
 | `loop.changes` | `since?` | `{token, changed}` |
 | `loop.schema` | — | `Loop.schema()` |
 | `cycles.list` | `q?, offset=0, limit=20` | `Loop.cycles_page()`; `q` matches as in 0.1 |
@@ -231,6 +231,8 @@ Read:
 | `docs.get` | `name=GOALS\|PLAN\|LEARNINGS` | one document from `Loop.docs()` |
 | `repos.status` | — | `Loop.repos()` |
 | `status.report` | — | `10km status` output, `{code, stdout, stderr, secs}` |
+| `gates.failures` | `cycle?, limit=20, tail_bytes=400` | new (M120, after 10km 0.5): the latest failed gate runs, each with its log's end; optional: mtv's Gate failures are hidden without it |
+| `host.stats` | — | new (M121, after 10km 0.5): the host's load, CPUs, memory and the loop root's disk; optional: mtv's host monitor is hidden without it |
 
 `q` in 0.1 is a case-insensitive substring match; keep it.
 
@@ -248,6 +250,7 @@ Write (operator; or as the calling session, under msm's rules). Parameters follo
 | `loop.resume` | — | `10km resume` |
 | `loop.start` | — | `10km start`, detached (new session, stdio closed) so run-loop outlives the server |
 | `loop.dispatch` | — | `10km dispatch` |
+| `budget.set` | `total` | `10km config set budget.total <total>`, a number above 0 (M119, after 10km 0.5; optional: mtv's budget control is off without it) |
 | `sessions.start_one_shot` | `user, message` | `10km session start <user> --detach -- <message>` (§4, task A) |
 | `sessions.start_interactive`, `sessions.restart_interactive`, `sessions.terminal_*` | see §4, task B | |
 | `sessions.stop_agent` | `name` | `10km session stop <name>` (§4) |

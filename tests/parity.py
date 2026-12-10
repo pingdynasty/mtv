@@ -13,6 +13,12 @@ JSON with the golden file.
 - The 10km: `$TENKM` if set, else the sibling checkout `../10km` of this repo. Without a 10km
   that has `mcp`, exits 2 saying so. The fixture loops are schema 5 (fixtures.to_v5: schedules,
   R414, on top of to_v4's numbered issues, R409), so it must be a 10km after 0.4; 0.4 refuses them.
+- Loop health (M118-M121) has no mtv 0.1 source either: loop.live's `launch_backoff` (M118) must be a
+  list of {role, strikes, held_until, limit} and is removed before the comparison; gates.failures'
+  files (M120: the default call, and `-<cycle>` for one cycle) were made from the real server's answer
+  on the fixtures' gate runs (fixtures.GATE_RUNS) and are compared the same way; host.stats (M121)
+  follows the host, so its hand-made file is compared by shape only (host_shape: the same keys, each
+  value of the same type, or null where the host doesn't report it).
 - Schedules (M115) have no mtv 0.1 source: their golden files (schedules.list, schedules.get-<name>,
   tests/golden/<fixture>/) were made from the real server's answer on the fixtures, checked by
   hand, and are compared the same way; loop.live's `schedules` must list the same schedules.
@@ -62,12 +68,13 @@ ISSUE_NUMBERS = {v: k for k, v in MTV01_ISSUE_IDS.items()}
 READ_TOOLS = ('loop.live', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get', 'issues.list',
               'issues.get', 'sessions.get', 'sessions.log',
               'sessions.timeline', 'metrics.buckets', 'docs.get', 'repos.status',
-              'schedules.list', 'schedules.get')          # these two: no 0.1 source, hand-checked
+              'schedules.list', 'schedules.get',          # these two: no 0.1 source, hand-checked
+              'gates.failures', 'host.stats')             # M120, M121: likewise (host.stats by shape)
 # The argument a golden file's name carries, per tool (`<tool>-<arg>.json`).
-ARG_KEYS = {'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'schedules.get': 'name',
+ARG_KEYS = {'gates.failures': 'cycle', 'cycles.get': 'id', 'tasks.get': 'id', 'issues.get': 'id', 'schedules.get': 'name',
             'sessions.get': 'name', 'sessions.log': 'name', 'metrics.buckets': 'by',
             'docs.get': 'name'}
-INT_IDS = ('cycles.get',)
+INT_IDS = ('cycles.get', 'gates.failures')
 MISSING_ISSUE = 999999     # the number issues.get-missing.json stands for (M46: an unknown id)
 # The parameters generate.py's calls stand for (its docstring).
 RECORDED = {'cycles.list': {'offset': 0, 'limit': 20}, 'issues.list': {'offset': 0, 'limit': 20},
@@ -153,6 +160,8 @@ def to_mtv01(tool, out):
     - M41's wrappers, for tools whose 0.1 value isn't an object, are unwrapped;
     - M41's loop.live `loop` without `empty_cycles` (10km no longer keeps it) is checked for its
       absence (AssertionError if present) and given 0.1's back as 0;
+    - loop.live's `launch_backoff` (M118) is checked to be a list of {role, strikes, held_until, limit}
+      (AssertionError if not) and removed;
     - loop.live has `schedules` (M115) where it had `audits` (and no `audits`, `last_audit` or
       counts' `audits` and `last_audit_at`, which the golden files no longer have either): checked
       to be a list of objects with names (AssertionError if not, or if audits are there) and removed;
@@ -179,7 +188,10 @@ def to_mtv01(tool, out):
             sch = out.get('schedules')
             if not isinstance(sch, list) or not all(isinstance(r, dict) and isinstance(r.get('name'), str) for r in sch):
                 raise AssertionError(f'loop.live: schedules is not a list of schedules (M115): {sch!r:.80}')
-            out = {k: v for k, v in out.items() if k != 'schedules'}
+            lb = out.get('launch_backoff')
+            if not isinstance(lb, list) or not all(isinstance(r, dict) and set(r) == BACKOFF_KEYS for r in lb):
+                raise AssertionError(f'loop.live: launch_backoff is not a list of roles\' strikes (M118): {lb!r:.80}')
+            out = {k: v for k, v in out.items() if k not in ('schedules', 'launch_backoff')}
             loop = {**out['loop'], 'empty_cycles': 0} if out.get('loop') else out.get('loop')
             counts = {k: v for k, v in (out.get('counts') or {}).items() if k != 'sessions'}  # M43's new count
             return dict(out, loop=loop, counts=counts, sessions=[_session_to_mtv01(r) for r in out['sessions']],
@@ -203,6 +215,21 @@ def to_mtv01(tool, out):
     except (KeyError, TypeError) as e:
         raise AssertionError(f'{tool}: not the shape of M41: missing {e}') from None
     return out
+
+
+BACKOFF_KEYS = {'role', 'strikes', 'held_until', 'limit'}       # M118
+
+
+def host_shape(want, got):
+    """None when host.stats' answer `got` has the hand-made file's keys, each value of the same type
+    (numbers alike, a list of numbers for load) or null (M121: what the host doesn't report), else why."""
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    kind = lambda v: ('numbers' if isinstance(v, list) and all(map(number, v)) else 'number' if number(v)
+                      else type(v).__name__)
+    if not isinstance(got, dict) or set(got) != set(want):
+        return f'host.stats: keys {sorted(got) if isinstance(got, dict) else got!r}, want {sorted(want)}'
+    bad = [k for k in want if got[k] is not None and kind(got[k]) != kind(want[k])]
+    return f'host.stats: {", ".join(f"{k} is {got[k]!r}" for k in bad)}' if bad else None
 
 
 def substantive(value):
@@ -505,6 +532,8 @@ def check_file(tool, args, want, call, root):
     if want is None:
         return (f'mtv 0.1 gave null (not found); want a tool error (M46), got '
                 f'{json.dumps(got)[:200]}')
+    if tool == 'host.stats':                    # M121: the host's own figures, compared by shape
+        return host_shape(want, got)
     try:
         got = generate.normalise(tool, to_mtv01(tool, got), root)
     except AssertionError as e:

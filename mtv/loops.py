@@ -57,6 +57,13 @@ SCHEDULE_WRITE_TOOLS = ('schedules.update', 'schedules.run')   # mtv doesn't cre
 # Issue writes after answer and resolve (the 10km after 0.5: issues.update, M117, and issues.create),
 # likewise optional: a server without one has its controls off, with the reason, and keeps every other action.
 ISSUE_WRITE_TOOLS = ('issues.update', 'issues.create')
+# Loop health (10km's M118-M121), each optional: loop.live's launch_backoff (M118, read from loop.live
+# itself), the read tools gates.failures (M120) and host.stats (M121), and the write tool budget.set
+# (M119, `10km config set budget.total`). A loop on an older 10km has none of them: the page hides what
+# they show (the Gate failures page says the loop needs a 10km update), and everything else works.
+GATES_TOOL = 'gates.failures'
+HOST_TOOL = 'host.stats'
+BUDGET_WRITE_TOOLS = ('budget.set',)
 # A schedule as mtv's page reads it (schedules.list's rows, M115): the one place
 # that knows 10km's field names. schedule() maps a row to these, tolerating 10km's raw columns
 # (times as a JSON string, enabled as 0 or 1); fields a row lacks are null.
@@ -191,7 +198,7 @@ class Loop:
         c = self.client()
         if timeout is None:
             timeout = (WRITE_TIMEOUT if tool in WRITE_TOOLS + SESSION_TOOLS + TERMINAL_TOOLS[:4] + SCHEDULE_WRITE_TOOLS
-                       + ISSUE_WRITE_TOOLS
+                       + ISSUE_WRITE_TOOLS + BUDGET_WRITE_TOOLS
                        else SLOW.get(tool, READ_TIMEOUT))
         try:
             return unwrap(tool, c.call(tool, arguments, timeout))

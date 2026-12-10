@@ -208,7 +208,7 @@ as the prefix's last word. The settings page and mtv's startup lines show the pr
   *no budget* when none is set, *not enough data* without spend to project from, and *reached*
   once spent. It is read-only, and is read again only when the loop's spend changes
   (`status.get` is slow). On a loop whose 10km has no `status.get`, it says the loop needs a
-  10km update.
+  10km update. With `--allow-actions` it also sets the budget: see [Loop health](#loop-health).
 - **Desktop notifications.** Off by default; *Settings* turns them on (kept per browser, like
   the theme), which asks the browser's permission. While the page is open, it notifies once
   for each new blocking escalation assigned to you on any loop mtv watches (the done one says
@@ -220,10 +220,43 @@ as the prefix's last word. The settings page and mtv's startup lines show the pr
   a stop made from mtv notifies too. Browsers allow notifications only over https or from
   localhost; elsewhere the setting says it isn't available.
 
+## Loop health
+
+From the 10km after 0.5 (10km's M118-M121). Each part is optional: on a loop whose 10km lacks it,
+the page leaves it out (the Gate failures page, opened by its address, says the loop needs a 10km
+update), and everything else works.
+
+- **Launch backoff.** When any role has strikes in a row (`loop.live`'s `launch_backoff`: failed
+  launches, or sessions that ended without being done, as the Dispatcher counts them), the
+  dashboard shows a line under its heading with each such role, its strikes of the limit
+  (`LAUNCH_STRIKE_LIMIT`; *no limit* when 0) and, while its launches are held, until when and
+  how long is left; red once a role is at the limit. When the Dispatcher stopped the loop at the
+  limit, the heading shows its reason (`launch backoff: N strikes of <role> in a row`), and the
+  line says so and has *resume* (with `--allow-actions`, as the LOOP box's): `10km resume` ends
+  every role's streak, and its confirmation says so whenever a role has strikes.
+- **Gate failures.** *Gate failures* in the sidebar, and *gate failures →* on the dashboard, open
+  `#/gates`: the latest 50 failed gate runs (`gates.failures`: an exit status other than 0, or
+  killed), newest first, each with when it ended (or started, for a killed run), its session and
+  cycle (links), repo, command, exit status or *killed*, how long it took, and the end of its log
+  (up to about 2000 characters) as plain text (10km strips terminal escapes; the page escapes the rest), or that its
+  log is gone. A cycle's page lists its own sessions' failed runs, when it has any.
+- **Host monitor.** The dashboard's HOST row (`host.stats`, read by the loop's 10km on the loop's
+  host): CPU load (1, 5 and 15 minutes) against the CPU count, memory used and available, and the
+  space free on the loop root's file system, each graphed since the page opened. The page keeps
+  the readings itself, per loop, at most 240 (an hour at the fastest rate), and reads one with the
+  live view's refresh, at most every 15 s, while it is visible. The disk is shown in amber, with a
+  warning, when less than 10% of it or less than 5 GB is free. A figure the host doesn't report
+  is left out.
+- **Setting the budget.** With `--allow-actions`, the budget box on *Cost and metrics* has a
+  *set budget* field: a number above 0, in the budget's unit. It asks first, showing the command
+  (`budget.set`: `10km config set budget.total <n>`), then reads the budget again. The previous
+  total is not kept. The server takes only a JSON number, finite and above 0. A loop whose 10km
+  lacks `budget.set` has the field off, with the reason.
+
 ## Actions
 
 With `--allow-actions`, the page can manage issues, stop, kill, start, resume and
-dispatch the loop, stop or cancel an operator session, and on the Schedules page run a schedule
+dispatch the loop, set its budget (see [Loop health](#loop-health)), stop or cancel an operator session, and on the Schedules page run a schedule
 once, now (*run now*, `10km schedule run`), and change its times, prompt file, timezone, time-out
 and whether it is enabled (*edit*, `msm schedule update`, sending only the fields that changed: a change of
 times or timezone sets when it is next due from now; a blank timezone is UTC, and a blank
@@ -364,6 +397,9 @@ in mtv's environment. Run mtv inside the same sandbox as the loop, not outside i
   with `--read-only`, so they have no write tools at all, and mtv refuses every action that writes (403); the read
   *status* still works.
   The page shows why its buttons are off.
+- **`allow_actions` as the operator.** With `allow_actions`, mtv acts as an operator on the
+  loop's host: besides the loop's state, it may change the loop's settings, so far the budget
+  (`10km config set budget.total`), which only the operator may do.
 - **`allow_actions` and `allow_sessions`.** `allow_sessions` is a separate switch, off by
   default, because a session's agent runs unattended with its harness's permission checks off:
   anyone who can use the console with it on can have an agent change the loop's repos. The
@@ -461,7 +497,7 @@ sibling checkout `../10km`; without one that has `mcp`, the target fails with ex
 The server tests run against fake `10km mcp` servers (`tests/fake_loop_server.py`) that answer
 from the golden files, the pre-0.1.0 console's output on the synthetic loops of `tests/fixtures.py` (imported
 history, Kiro credits, malformed usage lines, sessions whose folder is missing, a loop that has
-never run). `tests/op_sessions.py` adds operator sessions in each state (`--sessions`). With
+never run; gate runs, failed, killed and passed, on 'basic' and 'full'). `tests/op_sessions.py` adds operator sessions in each state (`--sessions`). With
 `--status FILE` a fake server is a 10km 0.2 one, whose status.get answers with a file of
 `tests/golden_status/`: `basic.json`, a real `10km status --json` of the 'basic' fixture, and
 `rich.json`, made by hand to fill every part of the report; `make parity` checks both against a

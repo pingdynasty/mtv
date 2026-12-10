@@ -39,10 +39,17 @@ created issue as JSON; mtv passes only those fields, checked (ISSUE_LIMITS), and
 need allow_actions only, and each is refused on its own when the loop's server lacks its tool
 (ISSUE_ACTIONS), as the schedule actions are.
 
+The budget (the 10km after 0.5, M119): `budget-set` is budget.set(total), which runs `10km config set
+budget.total <total>`; `total` must be a JSON number (not a boolean or a string), finite and above 0,
+and is passed on as given. With allow_actions mtv acts as a host-local operator, who may change this
+setting. It needs allow_actions only and is refused on its own when the loop's server lacks the tool
+(BUDGET_ACTIONS), as the issue and schedule actions are.
+
 Actions mtv 0.1 had that no tool serves (`doctor`, `stop`, `metrics`) answer "not
 available"; the page shows 10km metrics' figures from sessions.search and metrics.buckets.
 """
 import json
+import math
 import os
 import threading
 import time
@@ -96,6 +103,24 @@ ISSUE_ACTIONS = {'issue-severity': 'issues.update', 'issue-create': 'issues.crea
 # optional (description, urgent_if); severity is one of SEVERITIES.
 ISSUE_LIMITS = {'type': 64, 'title': 300, 'assignee_role': 64, 'description': 20000, 'urgent_if': 2000}
 ISSUE_REQUIRED = ('type', 'title', 'assignee_role')
+BUDGET_ACTIONS = {'budget-set': 'budget.set'}           # optional: action -> tool (M119)
+
+
+def budget_total(v):
+    """A budget total as budget.set takes it: an int or float, not a boolean, finite and above 0;
+    else None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        ok = math.isfinite(v) and v > 0
+    except OverflowError:                               # an integer too large for a float
+        return None
+    return v if ok else None
+
+
+def budget_arg(v):
+    """The total as `10km config set` gets it (10km's mcpwrite.py budget_set)."""
+    return str(v) if isinstance(v, int) else repr(float(v))
 
 
 def _s(p, k):
@@ -171,6 +196,12 @@ def build(cmd, p):
                       ['msm', 'issue', 'update', str(iid), json.dumps({'severity': sev})])
     if cmd == 'issue-create':
         return _create(p)
+    if cmd == 'budget-set':                             # M119: a positive finite number only
+        total = budget_total(p.get('total'))
+        if total is None:
+            return None
+        return Action(cmd, BUDGET_ACTIONS[cmd], {'total': total},
+                      ['10km', 'config', 'set', 'budget.total', budget_arg(total)])
     if cmd in ('answer', 'resolve'):                    # M58, M59, M60, M62
         iid = issue_id(p.get('id'))                     # an integer (R409), or 10km 0.3.x's uuid
         if iid is None or not s('resolution').strip():

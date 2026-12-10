@@ -26,6 +26,20 @@
   rate of spend per cycle (the last 5 closed cycles with spend) and per day (the last 24 hours
   and 7 days, from `metrics.buckets`), and when it runs out at that rate; or *no budget*,
   *not enough data*, *reached*. Read-only.
+- Loop health, from the 10km after 0.5 (M118-M121), each part hidden on a loop whose 10km lacks it:
+  - a launch backoff line on the dashboard (`loop.live`'s `launch_backoff`): each role with strikes
+    in a row, of the limit, and while held until when and how long is left; when the strike limit
+    stopped the loop, *resume* there too (with `--allow-actions`), whose confirmation says that it
+    ends every role's streak;
+  - *Gate failures* (`#/gates`, from the sidebar and the dashboard): the latest 50 failed gate runs
+    (`gates.failures`) with their session, cycle, repo, command, exit status or *killed*, duration
+    and the end of their log; a cycle's page lists its own;
+  - a host monitor on the dashboard (`host.stats`): CPU load against the CPUs, memory used and
+    available, and the loop root's free disk, graphed since the page opened (at most 240 readings,
+    one every 15 s or more), the disk amber under 10% or 5 GB free;
+  - with `--allow-actions`, *set budget* on *Cost and metrics* (`budget.set`, `10km config set
+    budget.total <n>`): a number above 0, asked first; the server takes only a finite JSON number
+    above 0.
 - Desktop notifications, off by default (*Settings*): while the page is open, one for each new
   blocking escalation to you, and one each time a running loop stops, with its reason, on any
   loop mtv watches; none for the state at load. Clicking one opens that loop and escalation.

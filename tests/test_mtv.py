@@ -214,6 +214,19 @@ class TestActions(unittest.TestCase):
                   {'id': 'e1-0000', 'severity': 'low'}, {'id': 1.5, 'severity': 'low'}):
             self.assertIsNone(build('issue-severity', p), p)
 
+    def test_budget_set_action(self):
+        """M119: budget.set(total), a JSON number above 0 and finite only, passed on as given; argv as 10km's."""
+        a = build('budget-set', {'total': 120, 'operator': 'alice', 'unit': 'credits'})
+        self.assertEqual((a.tool, a.arguments, a.argv, a.writes, a.drives),
+                         ('budget.set', {'total': 120}, ['10km', 'config', 'set', 'budget.total', '120'], True, False))
+        self.assertEqual(build('budget-set', {'total': 12.5}).argv[-1], '12.5')
+        self.assertEqual(build('budget-set', {'total': 50.0}).argv[-1], '50.0')
+        self.assertEqual([build('budget-set', {'total': v}).argv[-1] for v in (0.000001, 2.5e-05, 1e21, 10 ** 20)],
+                         ['1e-06', '2.5e-05', '1e+21', '100000000000000000000'])   # as the page's pyNum words them
+        for p in ({}, {'total': 0}, {'total': -1}, {'total': '100'}, {'total': True}, {'total': None}, {'total': [5]},
+                  {'total': float('inf')}, {'total': float('nan')}, {'total': -0.0}, {'total': 10 ** 400}):
+            self.assertIsNone(build('budget-set', p), p)
+
     def test_issue_create_action(self):
         """issues.create: type, title and assignee_role required, severity of the enum (default low), optional
         description and urgent_if; only those, within ISSUE_LIMITS; never the operator."""
@@ -981,9 +994,95 @@ class TestServer(Tmp):
         self.assertEqual(self.calls('issues.update'), [])
         self.assertEqual(self.post('resolve', {'id': op_sessions.BACKLOG_ISSUE, 'resolution': 'Done'})[1]['code'], 0)
 
+    def set_backoff(self, rows):
+        """The fake's launch_backoff (M118), in its --sessions file; the loop's token changes with it."""
+        with open(self.sessions) as f:
+            d = json.load(f)
+        d['launch_backoff'] = rows
+        with open(self.sessions, 'w') as f:
+            json.dump(d, f)
+        with open(self.token, 'w') as f:
+            f.write('t-backoff-%d' % len(rows))
+
+    def test_loop_health_reads(self):
+        """M118, M120, M121: launch_backoff in the live view, failed gate runs (with explicit limits; a cycle's
+        own), the host's figures; the features the page shows them by."""
+        self.start()
+        live = self.json('/api/basic/live')
+        self.assertEqual((live['features'], live['launch_backoff']), ({'gates': True, 'host': True}, []))
+        g = self.json('/api/basic/gates')
+        self.assertEqual(g, self.golden('basic', 'gates.failures'))
+        self.assertEqual(self.calls('gates.failures')[-1]['arguments'], {'limit': 50, 'tail_bytes': 2000})
+        self.assertEqual([r['cycle'] for r in self.json('/api/basic/gates?cycle=3')['rows']], [3, 3])
+        self.assertEqual(self.calls('gates.failures')[-1]['arguments'], {'limit': 50, 'tail_bytes': 2000, 'cycle': 3})
+        self.json('/api/basic/gates?cycle=x')
+        self.assertNotIn('cycle', self.calls('gates.failures')[-1]['arguments'])
+        self.assertEqual(self.json('/api/mixed/gates'), {'rows': []})      # a loop without gate runs
+        h = self.json('/api/basic/host')
+        self.assertEqual({k: v for k, v in h.items() if k != 'at'},
+                         {k: v for k, v in self.golden('basic', 'host.stats').items() if k != 'at'})
+        self.set_backoff([{'role': 'worker', 'strikes': 3, 'held_until': '2026-11-20T12:05:00Z', 'limit': 8}])
+        self.assertEqual(self.json('/api/basic/live')['launch_backoff'][0]['strikes'], 3)
+
+    def test_loop_health_on_an_older_10km(self):
+        """A 10km before M118-M121: no launch_backoff, gates and host say it needs an update, the budget control is off
+        with why; the other actions stay."""
+        self.start(allow=True, extra=('--pre-m118',))
+        live = self.json('/api/basic/live')
+        self.assertEqual(live['features'], {'gates': False, 'host': False})
+        self.assertNotIn('launch_backoff', live)
+        self.assertIn('needs a 10km update', self.json('/api/basic/gates')['unsupported'])
+        self.assertIn('needs a 10km update', self.json('/api/basic/host')['unsupported'])
+        st = live['actions']
+        self.assertTrue(st['enabled'] and st['create']['enabled'])
+        self.assertEqual(st['budget'], {'enabled': False, 'reason': "The loop's MCP server lacks budget.set: "
+                                                                    'it needs a 10km update.'})
+        code, r = self.post('budget-set', {'total': 100})
+        self.assertEqual(code, 403)
+        self.assertIn('budget.set', r['error'])
+        self.assertEqual(self.calls('budget.set') + self.calls('gates.failures') + self.calls('host.stats'), [])
+
+    def test_budget_set(self):
+        """M119 with --allow-actions: a positive finite number only, logged; refused cross-origin and with actions off."""
+        self.start(allow=True)
+        self.assertEqual(self.json('/api/basic/live')['actions']['budget'], {'enabled': True, 'reason': ''})
+        code, r = self.post('budget-set', {'total': 120, 'unit': 'credits'})
+        self.assertEqual((code, r['code'], r['argv']), (200, 0, ['10km', 'config', 'set', 'budget.total', '120']))
+        self.assertEqual(self.calls('budget.set')[-1]['arguments'], {'total': 120})       # whitelisted only
+        self.assertEqual(self.post('budget-set', {'total': 7.5})[1]['argv'][-1], '7.5')
+        for body in ({'total': 0}, {'total': -5}, {'total': '100'}, {'total': True}, {}, {'total': None}):
+            self.assertEqual(self.post('budget-set', body)[0], 400, body)
+        h = {'Content-Type': 'application/json', 'Origin': f'http://127.0.0.1:{self.port}'}
+        for raw in (b'{"total": Infinity}', b'{"total": NaN}', b'{"total": 1e999}', b'{"total": 1' + b'0' * 400 + b'}'):
+            self.assertEqual(self.req('/api/basic/action/budget-set', raw, h)[0], 400, raw[:20])
+        self.assertEqual(self.post('budget-set', {'total': 50}, {'Origin': 'http://evil.example'})[0], 403)
+        self.assertEqual(len(self.calls('budget.set')), 2)
+        with open(os.path.join(self.state, 'actions.jsonl')) as f:
+            log = [json.loads(l) for l in f]
+        self.assertEqual([l['argv'] for l in log], [['10km', 'config', 'set', 'budget.total', '120'],
+                                                   ['10km', 'config', 'set', 'budget.total', '7.5']])
+
+    def test_loop_health_failures(self):
+        """A failing gates.failures or host.stats: its reason as `error`, for the page, not a 404."""
+        self.start(extra=('--fail', 'gates.failures', '--fail', 'host.stats'))
+        self.assertEqual(self.json('/api/basic/gates?cycle=3'), {'error': 'gates.failures: failed (--fail)'})
+        self.assertEqual(self.json('/api/basic/host'), {'error': 'host.stats: failed (--fail)'})
+
+    def test_resume_ends_the_streaks(self):
+        """R401 as the fake has it (mtv passes loop.live's launch_backoff on): after resume, the live view has none,
+        its cache dropped by the action."""
+        self.start(allow=True)
+        self.set_backoff([{'role': 'worker', 'strikes': 8, 'held_until': None, 'limit': 8}])
+        self.assertEqual(len(self.json('/api/basic/live')['launch_backoff']), 1)
+        self.assertEqual(self.post('resume', {})[1]['code'], 0)
+        self.assertEqual(self.json('/api/basic/live')['launch_backoff'], [])
+
     def test_issue_actions_off(self):
         self.start()
         st = self.json('/api/basic/live')['actions']
+        self.assertFalse(st['budget']['enabled'])
+        self.assertEqual(self.post('budget-set', {'total': 100})[0], 403)
+        self.assertEqual(self.calls('budget.set'), [])
         self.assertFalse(st['severity']['enabled'])
         self.assertIn('--allow-actions', st['severity']['reason'])
         self.assertFalse(st['create']['enabled'])

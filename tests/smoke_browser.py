@@ -7,7 +7,10 @@ branches, M111), and a launch from the launch page; an interactive session's ter
 the echo with the bundled xterm.js, fitted to its box by the fit addon; else the
 plain-text terminal), take over, restart and an interactive launch; and, read-only, the
 launch page disabled with its reason; and issue management (severity, answer, resolve) for
-any issue, with a loop whose 10km lacks issues.update.
+any issue, with a loop whose 10km lacks issues.update; and loop health (M118-M121): the launch
+backoff banner and its resume when the strike limit stopped the loop, the host monitor (a low
+disk), the gate failures (their page and a cycle's), setting the budget, and a loop whose 10km
+has none of them.
 
     pip install playwright && playwright install chromium
     python3 tests/smoke_browser.py            # or: make smoke
@@ -59,7 +62,7 @@ def fake_loop(fixture):
 
 VIEWS = ['#/', '#/status', '#/goals', '#/metrics', '#/cycles', '#/issues', '#/schedules', '#/settings', '#/launch',
          '#/cycle/2', '#/cycle/3', '#/task/1-1-0000-0000', '#/issue/2', '#/schedules/backup', '#/sessions',
-         '#/session/cycle3-worker1-cccc', '#/session/cycle1-worker1-cccc']
+         '#/session/cycle3-worker1-cccc', '#/session/cycle1-worker1-cccc', '#/gates']
 QUOTED = {'id': 'e9-\'q"<b>-0000', 'type': 'escalation', 'title': 'Quoted id', 'assigner_session': 'c-cur',
           'assigner_role': 'curator', 'assignee_role': 'operator', 'severity': 'high', 'status': 'open',
           'created_at': '2026-11-20T12:00:00Z', 'answered_at': None, 'resolved_at': None}
@@ -1143,6 +1146,149 @@ def check_budget(p, tmp, fails, port):
         app.close()
 
 
+HEALTH_NOW = 1795392000              # the page's clock in check_health: 2026-11-23T00:00:00Z
+BACKOFF = [{'role': 'worker', 'strikes': 3, 'held_until': '2026-11-23T00:05:00Z', 'limit': 8},   # held: 5 minutes left
+           {'role': 'planner', 'strikes': 1, 'held_until': None, 'limit': 8}]
+LOW_DISK = {'load': [6.5, 4.25, 3.0], 'cpus': 4, 'mem_total': 8 * 2 ** 30, 'mem_available': 2 * 2 ** 30,
+            'disk_total': 100 * 10 ** 9, 'disk_free': 8 * 10 ** 9}              # 8% free: under 10%, so low
+
+
+def check_health(p, tmp, fails):
+    """Loop health with --allow-actions (the page's clock fixed at HEALTH_NOW): the launch backoff banner (a held role
+    with its time left, one not held); the host monitor, graphed from readings kept in the page, at most HOST_MAX, and
+    amber for a low disk; the Gate failures page and a cycle's own failed runs, their log tails as text; setting the
+    budget, asked first with its command; a loop stopped at the strike limit, resumed from the banner (which ends the
+    streaks); and a loop whose 10km has none of these."""
+    def ok(where, cond, detail=''):
+        if errors:
+            fails.append(f'{where}: {errors[:]}')
+            errors.clear()
+        print(f'  {"ok  " if cond else "FAIL"} {where}')
+        if not cond:
+            fails.append(f'{where}: {detail}')
+
+    with open(os.path.join(HERE, 'golden_status', 'rich.json'), encoding='utf-8') as f:
+        st = json.load(f)
+    st['budget'] = BUDGET
+    loops = []
+    for lid, fixture, extra, data in (
+            ('alpha', 'basic', [], {'launch_backoff': BACKOFF, 'host': LOW_DISK}),
+            ('beta', 'fresh', ['--stopped', 'launch backoff: 8 strikes of worker in a row'],
+             {'launch_backoff': [{'role': 'worker', 'strikes': 8, 'held_until': None, 'limit': 8}]}),
+            ('old', 'basic', ['--pre-m118'], {})):
+        sp, fp = os.path.join(tmp, lid + '-hstatus.json'), os.path.join(tmp, lid + '-health.json')
+        with open(sp, 'w', encoding='utf-8') as f:
+            json.dump(st, f)
+        with open(fp, 'w', encoding='utf-8') as f:
+            json.dump(dict({'sessions': {}, 'issues': []}, **data), f)
+        loops.append(Loop(lid, lid, '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--golden', os.path.join(GOLDEN, fixture),
+                                                    '--sessions', fp, '--status', sp, '--status-writes'] + extra))
+    app = App({'allow_actions': True, 'operator': 'alice', 'state_dir': os.path.join(tmp, 'state-health')}, loops)
+    httpd = serve(app, '127.0.0.1', 0)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    b = p.chromium.launch()
+    page = b.new_page(viewport={'width': 1400, 'height': 1000})
+    errors, dialogs = [], []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('console', lambda m: m.type == 'error' and errors.append(m.text))
+    page.on('dialog', lambda dg: (dialogs.append(dg.message), dg.accept()))
+    try:
+        page.clock.set_fixed_time(HEALTH_NOW)
+        page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/')
+        page.wait_for_selector('#backoff', timeout=10000)
+        txt = page.inner_text('#backoff')
+        ok('backoff: each role with strikes, of the limit; a held one with its time left',
+           'worker: 3 of 8 strikes, held until' in txt and '(5m left)' in txt and 'planner: 1 of 8 strikes, not held' in txt
+           and page.locator('#bostop').count() == 0, txt)
+        page.wait_for_selector('#host #chHostDisk canvas', timeout=10000)
+        h = page.evaluate("""() => ({load: document.querySelector('#hload').innerText, mem: document.querySelector('#hmem').innerText,
+            disk: document.querySelector('#hdisk').className, low: !!document.querySelector('#hlow'),
+            charts: ['chHostLoad', 'chHostMem', 'chHostDisk'].every(id => document.querySelector('#' + id + ' canvas'))})""")
+        ok('host: load on its CPUs, memory used, a low disk in amber, each graphed',
+           h['load'].startswith('6.50') and 'on 4 CPUs' in h['load'] and h['mem'].startswith('6.0 GiB') and 'of 8.0 GiB' in h['mem']
+           and 'amber' in h['disk'].split() and h['low'] and h['charts'], h)
+        n = page.evaluate("async () => { const n = HOST[LOOP].length; await hostPoll(true); await hostPoll(true); return [n, HOST[LOOP].length] }")
+        ok('host: each reading is a point, kept in the page', n[1] == n[0] + 2, n)
+        cap = page.evaluate("() => { const x = HOST[LOOP][0]; for (let i = 1; i <= HOST_MAX + 10; i++) hostAdd(LOOP, Object.assign({}, x, {at: 2e9 + i}));"
+                            " hostRedraw(); return [HOST[LOOP].length, HOST_MAX, document.querySelectorAll('#host canvas').length] }")
+        ok('host: at most HOST_MAX points', cap[0] == cap[1] and cap[2] >= 3, cap)
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, 'health-dashboard.png'), full_page=True)
+        page.click('#tree .it:has-text("Gate failures")')
+        page.wait_for_selector('#gtab', timeout=10000)
+        g = page.evaluate("""() => ({h1: document.querySelector('main h1').textContent, rows: document.querySelectorAll('#gtab tr.gr').length,
+            pre: [...document.querySelectorAll('#gtab pre.gtail')].map(p => p.textContent), tags: document.querySelectorAll('#gtab pre b').length,
+            gone: document.querySelectorAll('#gtab tr.glog .dim').length, killed: document.querySelectorAll('#gtab .tag.expired').length,
+            links: [...document.querySelectorAll('#gtab a')].map(a => a.getAttribute('href'))})""")
+        ok('gates: the latest failed runs, newest first, a killed one, a gone log, log tails as text',
+           g['h1'] == 'The latest 3 failed gate runs' and g['rows'] == 3 and len(g['pre']) == 2 and g['gone'] == 1
+           and g['killed'] == 1 and "<b>AssertionError</b>" in g['pre'][0] and g['tags'] == 0
+           and '#/session/cycle3-worker1-cccc' in g['links'] and '#/cycle/3' in g['links'], g)
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, 'health-gates.png'), full_page=True)
+        cut = page.evaluate("() => gateRows([{session: 's<i>', cycle: 3, repo: 'r', command: '<x>', rc: 1, killed: false, ended_at: null,"
+                            " started_at: null, secs: null, log_tail: 'end <i>', log_truncated: true}])")
+        ok('gates: a cut log tail is marked, every field escaped', '<span class="dim">… </span>end &lt;i&gt;' in cut
+           and '&lt;x&gt;' in cut and '<i>' not in cut, cut)
+        nums = page.evaluate("[120, 12.5, 0.000001, 1e-7, 0.0001, 2.5e-5, 1e21].map(pyNum)")
+        ok("budget: the dialog's number as the server passes it on", nums == ['120', '12.5', '1e-06', '1e-07', '0.0001', '2.5e-05', '1e+21'], nums)
+        page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/cycle/3')
+        page.wait_for_selector('#cgates', timeout=10000)
+        ok("gates: a cycle's page lists its own", page.inner_text('#cgates') == 'FAILED GATE RUNS · 2'
+           and page.locator('.gtab tr.gr').count() == 2)
+        page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/cycle/2')
+        page.wait_for_function("() => C[LOOP + '|g:2'] && C[LOOP + '|g:2'].data", timeout=10000)
+        ok('gates: none on a cycle without failed runs', page.locator('#cgates').count() == 0)
+        page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/metrics')
+        page.wait_for_selector('#bud-total', timeout=10000)
+        page.fill('#bud-total', '0')
+        page.click('#bud-go')
+        page.fill('#bud-total', '120')
+        page.click('#bud-go')
+        page.wait_for_function("() => ((document.querySelector('#budspent') || {}).innerText || '').includes('$120.00')",
+                               timeout=10000)
+        ok('budget: a number above 0, asked first with the command, then read again',
+           len(dialogs) == 1 and "Set the loop's budget to $120.00?" in dialogs[0] and 'previous total ($40.00)' in dialogs[0]
+           and 'Runs: 10km config set budget.total 120' in dialogs[0], dialogs)
+        if SHOTS:
+            page.locator('#budget').screenshot(path=os.path.join(SHOTS, 'health-budget.png'))
+        dialogs.clear()
+        page.goto(f'http://127.0.0.1:{port}/?loop=beta#/')
+        page.wait_for_selector('#bostop', timeout=10000)
+        h1, txt = page.inner_text('main h1'), page.inner_text('#backoff')
+        ok('backoff: stopped at the strike limit, the reason shown, resume at hand',
+           'stopped: launch backoff: 8 strikes of worker in a row' in h1 and 'worker: 8 of 8 strikes, not held' in txt
+           and page.locator('#backoff .bo.red').count() == 1 and page.is_enabled('#boresume'), (h1, txt))
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, 'health-stopped.png'))
+        page.click('#boresume')
+        page.wait_for_function("() => (document.querySelector('#backoff') || {innerText: ''}).innerText.includes('no strikes now')",
+                               timeout=10000)
+        ok('backoff: resume asks first, saying it ends every streak; then no strikes',
+           len(dialogs) == 1 and "ends every role's streak of launch strikes (worker: 8)" in dialogs[0]
+           and 'Runs: 10km resume' in dialogs[0], dialogs)
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/')
+        page.wait_for_selector('#loopst', timeout=10000)
+        page.wait_for_function("() => S && S.features", timeout=10000)
+        ok('older 10km: no backoff banner, host monitor or Gate failures link',
+           page.locator('#backoff, #host, #gatesb').count() == 0 and page.locator('#tree .it:has-text("Gate failures")').count() == 0)
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/gates')
+        page.wait_for_selector('#gno', timeout=10000)
+        ok('older 10km: the Gate failures page says it needs a 10km update', 'needs a 10km update' in page.inner_text('#gno'))
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/cycle/3')
+        page.wait_for_selector('main h2:has-text("CURATOR")', timeout=10000)
+        ok('older 10km: no gate failures on a cycle page', page.locator('#cgates').count() == 0
+           and not page.evaluate("Object.keys(C).some(k => k.includes('|g:'))"))
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/metrics')
+        page.wait_for_selector('#budro', timeout=10000)
+        ok('older 10km: the budget control is off, with why', page.is_disabled('#bud-go') and 'budget.set' in page.inner_text('#budro'))
+    finally:
+        b.close()
+        httpd.shutdown()
+        app.close()
+
+
 # A stub of the browser's Notification: records each one; its permission is the page's localStorage 'stub-perm'
 # (default 'default'), and requestPermission grants it.
 NOTIFY_STUB = """(() => { window.NOTES = []; window.ASKED = 0;
@@ -1380,6 +1526,7 @@ def main():
             check_schedules(p, tmp, fails, port)
             check_issues(p, tmp, fails, port)
             check_budget(p, tmp, fails, port)
+            check_health(p, tmp, fails)
             check_notify(p, tmp, fails)
         httpd.shutdown()
         app.close()

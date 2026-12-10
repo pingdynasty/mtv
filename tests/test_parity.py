@@ -53,6 +53,9 @@ class TestGoldenCall(unittest.TestCase):
         self.assertEqual(parity.golden_call('issues.get-b1-0000'), ('issues.get', {'id': 3}))    # R409: numbered
         self.assertEqual(parity.golden_call('issues.get-missing'), ('issues.get', {'id': 999999}))
         self.assertEqual(parity.golden_call('docs.get-PLAN'), ('docs.get', {'name': 'PLAN'}))
+        self.assertEqual(parity.golden_call('gates.failures'), ('gates.failures', {}))         # M120
+        self.assertEqual(parity.golden_call('gates.failures-3'), ('gates.failures', {'cycle': 3}))
+        self.assertEqual(parity.golden_call('host.stats'), ('host.stats', {}))                  # M121
 
     def test_metrics_hour_passes_from_zero(self):
         """M53: a live server's hour default is the last 7 days; the golden file holds all."""
@@ -82,7 +85,7 @@ class TestToMtv01(unittest.TestCase):
         self.assertEqual(parity.to_mtv01('issues.list', {'total': 1, 'rows': [{'id': 3}]}),
                          {'total': 1, 'rows': [{'id': 'b1-0000'}]})
         live = parity.to_mtv01('loop.live', {'sessions': [], 'counts': {'sessions': 0}, 'escalations': [{'id': 4}],
-                                             'backlog': [{'id': 1}], 'schedules': []})
+                                             'backlog': [{'id': 1}], 'schedules': [], 'launch_backoff': []})
         self.assertEqual((live['escalations'], live['backlog']), ([{'id': 'e2-0000'}], [{'id': 'b2-0000'}]))
         for bad in ('e1-0000', '2', True, 99):
             with self.subTest(id=bad), self.assertRaises(AssertionError):
@@ -93,7 +96,7 @@ class TestToMtv01(unittest.TestCase):
     def test_m41_loop_live_without_empty_cycles(self):
         """M41: loop.live's loop has no empty_cycles; 0.1's 0 is given back, and one present fails."""
         live = {'loop': {'id': 1, 'cycle': 3}, 'sessions': [], 'counts': {}, 'escalations': [], 'backlog': [],
-                'schedules': []}
+                'schedules': [], 'launch_backoff': []}
         self.assertEqual(parity.to_mtv01('loop.live', live)['loop'], {'id': 1, 'cycle': 3, 'empty_cycles': 0})
         self.assertIsNone(parity.to_mtv01('loop.live', dict(live, loop=None))['loop'])
         with self.assertRaises(AssertionError):
@@ -102,7 +105,7 @@ class TestToMtv01(unittest.TestCase):
     def test_schedules_for_audits(self):
         """M115: loop.live has schedules, removed for the golden files; audits anywhere fail."""
         live = {'loop': {'id': 1}, 'sessions': [], 'counts': {'cycles': 1}, 'escalations': [], 'backlog': [],
-                'schedules': [{'name': 'auditor', 'enabled': True}]}
+                'schedules': [{'name': 'auditor', 'enabled': True}], 'launch_backoff': []}
         self.assertNotIn('schedules', parity.to_mtv01('loop.live', live))
         for bad in (dict(live, audits=[]), dict(live, loop={'id': 1, 'last_audit': 0}),
                     dict(live, counts={'audits': 1}), dict(live, counts={'last_audit_at': None}),
@@ -113,6 +116,30 @@ class TestToMtv01(unittest.TestCase):
                          [2, True, {}])
         s = parity._session_to_mtv01({'name': 'x', 'started_at': 'a', 'ended_at': None, 'kind': None})
         self.assertEqual(s, {'name': 'x', 'created_at': 'a', 'updated_at': 'a'})
+
+    def test_launch_backoff(self):
+        """M118: loop.live's launch_backoff, a list of {role, strikes, held_until, limit}, is removed; else it fails."""
+        row = {'role': 'worker', 'strikes': 3, 'held_until': '2026-11-20T12:05:00Z', 'limit': 8}
+        live = {'loop': {'id': 1}, 'sessions': [], 'counts': {}, 'escalations': [], 'backlog': [], 'schedules': [],
+                'launch_backoff': [row, dict(row, role='planner', held_until=None, limit=None)]}
+        self.assertNotIn('launch_backoff', parity.to_mtv01('loop.live', live))
+        for bad in ({k: v for k, v in live.items() if k != 'launch_backoff'}, dict(live, launch_backoff={}),
+                    dict(live, launch_backoff=[{'role': 'worker'}]), dict(live, launch_backoff=[dict(row, x=1)])):
+            with self.subTest(live=bad), self.assertRaises(AssertionError):
+                parity.to_mtv01('loop.live', bad)
+
+    def test_host_shape(self):
+        """M121: host.stats by shape: the file's keys, each a value of its type or null."""
+        want = {'load': [1.25, 0.9, 0.75], 'cpus': 8, 'mem_total': 1, 'mem_available': 1, 'disk_total': 1,
+                'disk_free': 1, 'at': 1.5}
+        self.assertIsNone(parity.host_shape(want, dict(want, load=[3, 2.5, 2], cpus=10, at=99)))
+        self.assertIsNone(parity.host_shape(want, dict(want, load=None, mem_total=None, mem_available=None)))
+        for bad in (dict(want, cpus='8'), dict(want, load=[1, 'x']), dict(want, extra=1),
+                    {k: v for k, v in want.items() if k != 'at'}, dict(want, disk_free=True), []):
+            with self.subTest(got=bad):
+                self.assertIsNotNone(parity.host_shape(want, bad))
+        self.assertIsNone(parity.check_file('host.stats', {}, want, returns(dict(want, cpus=2)), ROOT))
+        self.assertIn('load', parity.check_file('host.stats', {}, want, returns(dict(want, cpus=None, load={})), ROOT))
 
     def test_m41_wrong_shape(self):
         with self.assertRaises(AssertionError):
