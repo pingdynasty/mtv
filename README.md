@@ -244,7 +244,8 @@ update), and everything else works.
   host): CPU load (1, 5 and 15 minutes) against the CPU count, memory used and available, and the
   space free on the loop root's file system, each graphed since the page opened. The page keeps
   the readings itself, per loop, at most 240 (an hour at the fastest rate), and reads one with the
-  live view's refresh, at most every 15 s, while it is visible. The disk is shown in amber, with a
+  live view's refresh, at most every 15 s per loop, only while the dashboard is shown and the page
+  is visible. The disk is shown in amber, with a
   warning, when less than 10% of it or less than 5 GB is free. A figure the host doesn't report
   is left out.
 - **Setting the budget.** With `--allow-actions`, the budget box on *Cost and metrics* has a

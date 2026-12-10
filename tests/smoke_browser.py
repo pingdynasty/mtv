@@ -1193,6 +1193,8 @@ def check_health(p, tmp, fails):
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.on('console', lambda m: m.type == 'error' and errors.append(m.text))
     page.on('dialog', lambda dg: (dialogs.append(dg.message), dg.accept()))
+    hosts = []                              # the page's host.stats requests, by loop
+    page.on('request', lambda r: r.url.endswith('/host') and hosts.append(urllib.parse.urlparse(r.url).path.split('/')[2]))
     try:
         page.clock.set_fixed_time(HEALTH_NOW)
         page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/')
@@ -1213,6 +1215,18 @@ def check_health(p, tmp, fails):
         cap = page.evaluate("() => { const x = HOST[LOOP][0]; for (let i = 1; i <= HOST_MAX + 10; i++) hostAdd(LOOP, Object.assign({}, x, {at: 2e9 + i}));"
                             " hostRedraw(); return [HOST[LOOP].length, HOST_MAX, document.querySelectorAll('#host canvas').length] }")
         ok('host: at most HOST_MAX points', cap[0] == cap[1] and cap[2] >= 3, cap)
+        n0 = len(hosts)
+        page.evaluate("async () => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});"
+                      " await hostPoll(true); await hostPoll(); delete document.hidden;"
+                      " go('metrics'); await hostPoll(true); await hostPoll(); go('dash') }")
+        ok('host: never read while the page is hidden, nor off the dashboard', len(hosts) == n0, hosts[n0:])
+        page.evaluate("() => { history.pushState(null, '', loopURL('beta', '#/')); switchLoop('beta', true) }")
+        page.wait_for_function("() => LOOP === 'beta' && S && HOST.beta && HOST.beta.length", timeout=10000)
+        page.evaluate("() => { history.pushState(null, '', loopURL('alpha', '#/')); switchLoop('alpha', true) }")
+        page.wait_for_function("() => LOOP === 'alpha' && S && document.querySelector('#host canvas')", timeout=10000)
+        page.evaluate("async () => { await load(); await hostPoll() }")
+        ok("host: each loop's own interval: switching loops forces no reading",
+           hosts[n0:] == ['beta'] and page.evaluate('HOST.alpha.length') == cap[1], hosts[n0:])
         if SHOTS:
             page.screenshot(path=os.path.join(SHOTS, 'health-dashboard.png'), full_page=True)
         page.click('#tree .it:has-text("Gate failures")')
@@ -1249,10 +1263,17 @@ def check_health(p, tmp, fails):
         page.wait_for_function("() => ((document.querySelector('#budspent') || {}).innerText || '').includes('$120.00')",
                                timeout=10000)
         ok('budget: a number above 0, asked first with the command, then read again',
-           len(dialogs) == 1 and "Set the loop's budget to $120.00?" in dialogs[0] and 'previous total ($40.00)' in dialogs[0]
+           len(dialogs) == 1 and 'Set the budget of alpha to $120.00?' in dialogs[0] and 'previous total ($40.00)' in dialogs[0]
            and 'Runs: 10km config set budget.total 120' in dialogs[0], dialogs)
         if SHOTS:
             page.locator('#budget').screenshot(path=os.path.join(SHOTS, 'health-budget.png'))
+        page.fill('#bud-total', '77')
+        page.evaluate("() => { history.pushState(null, '', loopURL('beta', '#/metrics')); view = 'metrics'; arg = null;"
+                      " switchLoop('beta', true) }")
+        page.wait_for_selector('#bud-total[data-loop="beta"]', timeout=10000)
+        page.evaluate("() => render()")
+        ok("budget: a total typed for one loop doesn't carry over to another",
+           page.input_value('#bud-total') == '' and page.get_attribute('#bud-total', 'data-loop') == 'beta')
         dialogs.clear()
         page.goto(f'http://127.0.0.1:{port}/?loop=beta#/')
         page.wait_for_selector('#bostop', timeout=10000)

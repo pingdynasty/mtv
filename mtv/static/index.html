@@ -228,7 +228,7 @@ function urlLoop(){return new URLSearchParams(location.search).get('loop')}
 function loopURL(id,hash){const q=new URLSearchParams(location.search);q.set('loop',id);q.delete('token');return '?'+q.toString()+hash}
 function switcher(){const el=$('#loopsw');if(!el||!LOOPS)return;if(LOOPS.length<2){el.innerHTML='';return}
  el.innerHTML=`<select id="loopsel" aria-label="Loop" onchange="switchLoop(this.value)">${LOOPS.map(l=>`<option value="${esc(l.id)}" ${l.id===LOOP?'selected':''}>${esc(l.name)}${l.error?' · unavailable':''}</option>`).join('')}</select>`}
-function switchLoop(id,fromURL){if(id===LOOP)return;clearTimeout(GS_T);LOOP=id;LS.set('mtv-loop',id);switcher();ETAG='';S=null;SED=null;NI=null;STATUS_R=null;TU=null;TSP=null;HOST_AT=0;
+function switchLoop(id,fromURL){if(id===LOOP)return;clearTimeout(GS_T);LOOP=id;LS.set('mtv-loop',id);switcher();ETAG='';S=null;SED=null;NI=null;STATUS_R=null;TU=null;TSP=null;const bt=$('#bud-total');if(bt)bt.value='';   /* a total typed for one loop is never another's */
  if(!fromURL){history.pushState(null,'',loopURL(id,'#/'));view='dash';arg=null}$('#main').innerHTML=LOADING;load('init')}
 function unavailable(msg){plainTab((LOOPS.find(l=>l.id===LOOP)||{}).name);$('#tree').innerHTML='';$('#newb').innerHTML='';$('#ver').textContent='';$('#lname').textContent=' / '+(LOOPS.find(l=>l.id===LOOP)||{}).name;
  $('#main').innerHTML=`<div class="crumb">LOOP UNAVAILABLE</div><h1>mtv can't read this loop.</h1><div class="warn">${esc(msg)}</div>`;$('#live').textContent='unavailable'}
@@ -241,7 +241,7 @@ async function load(force){try{if(!LOOPS)await loops();if(!LOOP){$('#main').inne
   ETAG=r.headers.get('ETag')||'';S=d_;GEN++;notice(LOOP,S);
   $('#live').textContent='updated '+hm(new Date())+(S.actions.enabled?' · actions on':' · read-only');$('#lname').textContent=' / '+S.name;flag();$('#ver').textContent='mtv '+S.version+' · '+tkv(S.tenkm);
   if(force==='init'&&!LS.get('mtv-mb')&&S.counts.cycles>150)MB='day';
-  if(force==='init'){const [v,a]=fromHash();view=V[v]?v:'dash';arg=a}tree();if(!HOST_AT)hostPoll(true);if(force||!document.querySelector('#main textarea:focus, #main input:focus, #rng.drag')){const y=scrollY;ANIM=!!force;render();scrollTo(0,y)}}catch(e){if(String(e.message)==='401')return;$('#live').textContent='server unreachable';if(!S)$('#main').innerHTML=`<div class="crumb">mtv</div><h1>Can't reach server.</h1><div class="warn">${esc(String(e&&e.message||e))}</div><p class="dim">mtv retries every few seconds.</p>`}}
+  if(force==='init'){const [v,a]=fromHash();view=V[v]?v:'dash';arg=a}tree();if(force||!document.querySelector('#main textarea:focus, #main input:focus, #rng.drag')){const y=scrollY;ANIM=!!force;render();scrollTo(0,y)}}catch(e){if(String(e.message)==='401')return;$('#live').textContent='server unreachable';if(!S)$('#main').innerHTML=`<div class="crumb">mtv</div><h1>Can't reach server.</h1><div class="warn">${esc(String(e&&e.message||e))}</div><p class="dim">mtv retries every few seconds.</p>`}}
 async function act(cmd,body,label){const r=await api('/api/action/'+cmd,body||{});if(r.error){toast(r.error+(r.argv?' — '+r.argv.join(' '):''));return r}toast((r.code===0?'✓ ':'✗ ')+(label||r.argv.join(' ')));setTimeout(()=>load(true),800);return r}
 const curC=()=>S.cycle||{};const openEsc=()=>S.escalations.filter(x=>x.assignee_role==='operator');const otherEsc=()=>S.escalations.filter(x=>x.assignee_role!=='operator');
 // The tab shows escalations waiting for you: a count in the title and a dot on the icon,
@@ -281,9 +281,9 @@ function tree(){const c=curC(),L=S.loop,e=openEsc(),N=S.counts;newB();const ss=[
 function go(v,a=null,fromHash){if(v!=='search')clearTimeout(GS_T);   /* a search still waiting to run would take the page back */
  if(!fromHash){const h=hashOf(v,a);if(location.hash!==h)history.pushState(null,'',h)}if(v==='status')STATUS_R=null;if(v==='issues'&&a==='backlog'){IF={type:'backlog',status:'open',op:'all',q:'',off:0};a=null}ANIM=true;view=v;arg=a;if(!S)return;tree();render();window.scrollTo(0,0)}
 function renderSess(){const el=$('#sess');if(view!=='metrics'||!el)return render();const keep=VK.filter(k=>!k.includes('|tl:'));VK=keep;el.innerHTML=sessBlock();timeChart();initRange()}
-function render(){const tf=TERM&&TERM.box.contains(document.activeElement);const keep={};document.querySelectorAll('#main textarea[id], #bud-total').forEach(t=>keep[t.id]=t.value);const bf=document.activeElement&&document.activeElement.id==='bud-total';const fq=document.activeElement&&document.activeElement.id==='q'?document.activeElement.selectionStart:null;
+function render(){const tf=TERM&&TERM.box.contains(document.activeElement);const keep={};document.querySelectorAll('#main textarea[id]').forEach(t=>keep[t.id]=t.value);const bt=$('#bud-total');if(bt&&bt.dataset.loop===LOOP)keep['bud-total']=bt.value;const bf=document.activeElement&&document.activeElement.id==='bud-total';const fq=document.activeElement&&document.activeElement.id==='q'?document.activeElement.selectionStart:null;
  const m=$('#main');m.dataset.v=view;VK=[];m.innerHTML=(V[view]||V.dash)(arg);
- if(view==='metrics'){charts();timeChart();initRange()}if(view==='launch')lc();if(view==='session'&&$('#alog'))loadLog(arg);if(view==='cycle')cycleChart(arg);if(view==='dash')hostCharts();termAttach(view==='session'?arg:null);if(tf&&TERM&&TERM.x)TERM.x.focus();
+ if(view==='metrics'){charts();timeChart();initRange()}if(view==='launch')lc();if(view==='session'&&$('#alog'))loadLog(arg);if(view==='cycle')cycleChart(arg);if(view==='dash'){hostCharts();hostPoll()}termAttach(view==='session'?arg:null);if(tf&&TERM&&TERM.x)TERM.x.focus();
  Object.entries(keep).forEach(([k,v])=>{const t=document.getElementById(k);if(t)t.value=v});if(fq!=null&&$('#q')){$('#q').focus();$('#q').setSelectionRange(fq,fq)}if(bf&&$('#bud-total'))$('#bud-total').focus()}
 function hashOf(v,a){return v==='dash'&&a==null?'#/':'#/'+v+(a!=null&&(a!=='x'||v==='schedules'||v==='search')?'/'+encodeURIComponent(a):'')}
 function fromHash(){const m=location.hash.match(/^#\/([a-z]+)(?:\/(.+))?$/);if(!m)return ['dash',null];const a=m[2]?decodeURIComponent(m[2]):null;return [m[1],m[1]==='issue'&&a?a.replace(/^issue(?=\d+$)/,''):a]}
@@ -565,7 +565,7 @@ function budgetBox(){const R=budStatus(),G=R&&R.status,B=G&&G.budget,box=(b,ctl)
 const budSt=()=>S.actions.budget||{enabled:false,reason:S.actions.reason||'Read-only.'};
 function budCtl(B){if(!S.actions.enabled)return '';const st=budSt(),u=B&&B.valid&&B.unit?B.unit:null,dis=st.enabled&&!BUD.setting?'':' disabled';
  return `<div id="budset" style="margin-top:14px"><label for="bud-total">NEW TOTAL${u?', IN '+esc(u.toUpperCase()):''}</label><div style="display:flex;gap:8px;align-items:center;max-width:420px">
-  <input id="bud-total" type="number" min="0" step="any" inputmode="decimal" placeholder="${B&&B.valid&&B.total!=null?esc(String(B.total)):'a number above 0'}"${dis} onkeydown="if(event.key==='Enter')budSet()">
+  <input id="bud-total" data-loop="${esc(LOOP)}" type="number" min="0" step="any" inputmode="decimal" placeholder="${B&&B.valid&&B.total!=null?esc(String(B.total)):'a number above 0'}"${dis} onkeydown="if(event.key==='Enter')budSet()">
   <button class="b p" id="bud-go" style="margin:0;white-space:nowrap" onclick="budSet()"${dis}${st.enabled?'':` title="${esc(st.reason)}"`}>set budget</button></div>${st.enabled?'':`<div class="ro" id="budro">${esc(st.reason)}</div>`}</div>`}
 /* A number as the server passes it on (actions.budget_arg): JSON's integers as they are, other numbers as Python's repr. */
 function pyNum(v){if(Number.isInteger(v)&&Math.abs(v)<1e21)return String(v);const a=Math.abs(v);
@@ -573,7 +573,8 @@ function pyNum(v){if(Number.isInteger(v)&&Math.abs(v)<1e21)return String(v);cons
 async function budSet(){if(BUD.setting||!budSt().enabled)return;const el=$('#bud-total'),raw=el?el.value.trim():'',v=Number(raw);
  if(!raw||!isFinite(v)||v<=0){toast('The budget is a number above 0');return}
  const G=BUD.d&&BUD.d.status,B=G&&G.budget,u=B&&B.valid?B.unit:null,was=B==null?'none':B.valid?budAmt(B.total,u):'not valid';
- if(!confirm(`Set the loop's budget to ${u?budAmt(v,u):String(v)}?\n\nThe Dispatcher stops the loop when spend reaches it. The previous total (${was}) is not kept: set it again to change it back.\n\nRuns: 10km config set budget.total ${pyNum(v)}`))return;
+ const nm=((LOOPS||[]).find(l=>l.id===LOOP)||{}).name||S.name||LOOP;
+ if(!confirm(`Set the budget of ${nm} to ${u?budAmt(v,u):String(v)}?\n\nThe Dispatcher stops the loop when spend reaches it. The previous total (${was}) is not kept: set it again to change it back.\n\nRuns: 10km config set budget.total ${pyNum(v)}`))return;
  const lp=LOOP;BUD.setting=true;const g=$('#bud-go');if(g)g.disabled=true;let r;try{r=await act('budget-set',{total:v},'budget set to '+pyNum(v))}finally{BUD.setting=false}if(LOOP!==lp)return;
  if(!r.error&&r.code===0){BUD.k=null;const b=$('#budget');if(b&&view==='metrics')b.outerHTML=budgetBox()}else{if(!r.error)showOut('output',(r.out||'')+(r.err||''));const b=$('#budget');if(b&&view==='metrics')b.outerHTML=budgetBox()}}
 /* Launch backoff (loop.live's launch_backoff, M118: the roles with strikes in a row, as the Dispatcher counts them, R401):
@@ -596,11 +597,13 @@ function gateRows(rows,inCycle){const n=inCycle?6:7;
   <tr class="glog"><td colspan="${n}">${r.log_tail==null?'<span class="dim">Its log is gone.</span>':`<pre class="gtail">${r.log_truncated?'<span class="dim">… </span>':''}${esc(r.log_tail)}</pre>`}</td></tr>`).join('')}</table>`}
 /* The host monitor (host.stats, M121): the loop's host's CPU load against its CPUs, memory used and available, and the disk
    free on the loop root's file system, graphed since this page opened: the points are kept in the browser, per loop, at most
-   HOST_MAX, read at most every HOST_EVERY seconds with the live view's refresh, while the page is visible. The disk is low
+   HOST_MAX, read at most every HOST_EVERY seconds per loop with the live view's refresh, only while the dashboard is shown
+   and the page is visible. The disk is low
    (amber) under DISK_LOW of its size or under DISK_LOW_BYTES free. On a 10km without host.stats, nothing. */
-const HOST_EVERY=15,HOST_MAX=240,DISK_LOW=0.10,DISK_LOW_BYTES=5e9;let HOST={},HOSTERR={},HOST_AT=0,HOST_BUSY={};   /* HOST_BUSY: each loop's request in flight */
-function hostPoll(force){if(!S||!S.features||!S.features.host)return Promise.resolve();if(HOST_BUSY[LOOP])return HOST_BUSY[LOOP];
- if(!force&&(document.hidden||Date.now()-HOST_AT<HOST_EVERY*1000))return Promise.resolve();HOST_AT=Date.now();const lp=LOOP;
+const HOST_EVERY=15,HOST_MAX=240,DISK_LOW=0.10,DISK_LOW_BYTES=5e9;let HOST={},HOSTERR={},HOST_AT={},HOST_BUSY={};   /* per loop: when it was last read, and its request in flight */
+/* A reading of the shown loop's host: on the dashboard, while the page is visible, at most every HOST_EVERY s (force: now). */
+function hostPoll(force){if(!S||!S.features||!S.features.host||view!=='dash'||document.hidden)return Promise.resolve();if(HOST_BUSY[LOOP])return HOST_BUSY[LOOP];
+ if(!force&&Date.now()-(HOST_AT[LOOP]||0)<HOST_EVERY*1000)return Promise.resolve();const lp=LOOP;HOST_AT[lp]=Date.now();
  return HOST_BUSY[lp]=api('/api/host').then(d=>{if(!d||d.unsupported||d.error||typeof d!=='object')HOSTERR[lp]=d&&(d.unsupported||d.error)||'No answer from the loop.';else{delete HOSTERR[lp];hostAdd(lp,d)}},
   e=>{HOSTERR[lp]=String(e&&e.message||e)}).finally(()=>{delete HOST_BUSY[lp];if(lp===LOOP&&view==='dash')hostRedraw()})}
 function hostAdd(id,d){const P=HOST[id]=HOST[id]||[],t=typeof d.at==='number'&&isFinite(d.at)?d.at:Date.now()/1000;
