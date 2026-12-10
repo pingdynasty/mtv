@@ -217,7 +217,7 @@ function urlLoop(){return new URLSearchParams(location.search).get('loop')}
 function loopURL(id,hash){const q=new URLSearchParams(location.search);q.set('loop',id);q.delete('token');return '?'+q.toString()+hash}
 function switcher(){const el=$('#loopsw');if(!el||!LOOPS)return;if(LOOPS.length<2){el.innerHTML='';return}
  el.innerHTML=`<select id="loopsel" aria-label="Loop" onchange="switchLoop(this.value)">${LOOPS.map(l=>`<option value="${esc(l.id)}" ${l.id===LOOP?'selected':''}>${esc(l.name)}${l.error?' · unavailable':''}</option>`).join('')}</select>`}
-function switchLoop(id,fromURL){if(id===LOOP)return;LOOP=id;LS.set('mtv-loop',id);switcher();ETAG='';S=null;SED=null;STATUS_R=null;TU=null;TSP=null;
+function switchLoop(id,fromURL){if(id===LOOP)return;LOOP=id;LS.set('mtv-loop',id);switcher();ETAG='';S=null;SED=null;NI=null;STATUS_R=null;TU=null;TSP=null;
  if(!fromURL){history.pushState(null,'',loopURL(id,'#/'));view='dash';arg=null}$('#main').innerHTML=LOADING;load('init')}
 function unavailable(msg){plainTab((LOOPS.find(l=>l.id===LOOP)||{}).name);$('#tree').innerHTML='';$('#newb').innerHTML='';$('#ver').textContent='';$('#lname').textContent=' / '+(LOOPS.find(l=>l.id===LOOP)||{}).name;
  $('#main').innerHTML=`<div class="crumb">LOOP UNAVAILABLE</div><h1>mtv can't read this loop.</h1><div class="warn">${esc(msg)}</div>`;$('#live').textContent='unavailable'}

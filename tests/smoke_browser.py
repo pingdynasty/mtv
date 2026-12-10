@@ -465,6 +465,11 @@ def check_issues(p, tmp, fails, ro_port):
         ok('follow up: a backlog item for the planner, its description naming the issue',
            page.input_value('#ni-type') == 'backlog' and page.input_value('#ni-who') == 'planner'
            and page.input_value('#ni-desc') == f'Follow-up to issue{op_sessions.QUESTION_ISSUE}: ' and page.input_value('#ni-title') == '')
+        page.evaluate("switchLoop('old'); go('newissue')")
+        page.wait_for_function("() => S && LOOP === 'old' && document.querySelector('#niform') !== null", timeout=10000)
+        ok("follow up's form stays with its loop: another loop's New issue is a blank backlog form",
+           page.input_value('#ni-desc') == '' and page.input_value('#ni-type') == 'backlog'
+           and page.input_value('#ni-who') == 'planner' and page.input_value('#ni-title') == '', page.input_value('#ni-desc'))
         page.goto(f'http://127.0.0.1:{port}/?loop=old#/issues')
         page.wait_for_selector('#newiss', timeout=10000)
         ok('an older 10km: + backlog and new issue disabled, with why',
