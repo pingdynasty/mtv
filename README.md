@@ -209,10 +209,11 @@ severity*, `msm issue update <id> {"severity":…}`, through `issues.update`), a
 it is closed, with the text as its resolution). The text is required; answering an issue assigned
 to another role than yours, resolving, and changing a severity ask for confirmation first. The
 issues page has the severity control in the rows of open and answered issues; the dashboard's
-escalation boxes answer and resolve as before. A resolved issue has no controls. A loop whose server lacks
-`issues.update` (a 10km before it) has the severity control off on the issue page, with the reason
-(the issues page shows the severity as text), and its other actions on. Without `--allow-actions` there are no issue controls (an escalation to you shows its box,
-disabled, with why). It doesn't add backlog items or mark
+escalation boxes answer and resolve as before. A resolved issue has no controls. A loop whose
+server lacks `issues.update` (a 10km before it) has the severity control off on the issue page,
+with the reason (the issues page shows the severity as text), and its other actions on. Without
+`--allow-actions` there are no issue controls (an escalation to you shows its box, disabled, with
+why). It doesn't add backlog items or mark
 sessions done: the loop's agents do. Each is a call of one of the loop server's write
 tools (`issues.answer`, `loop.kill`, `sessions.cancel`, ...), which runs the loop's own `msm` or
 `10km` command, so the commands' own checks apply (for example, resume is refused while a blocking

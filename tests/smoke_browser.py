@@ -307,6 +307,29 @@ def check_issues(p, tmp, fails, ro_port):
            (dialogs, stored()))
         page.wait_for_function("() => document.querySelector('main .kv .tag.high') !== null", timeout=10000)
         ok('severity: the page shows the new one', page.input_value('#ictl select.sevsel') == 'high')
+        now = page.evaluate("""async () => { const c = window.confirm; window.confirm = () => true;
+            const el = document.querySelector('#ictl select.sevsel'), id = el.dataset.id;
+            try { el.focus(); el.value = 'blocking'; await sevSet(el) } finally { window.confirm = c }
+            return {was: el.dataset.was, value: el.value, cached: issueRec(id).severity, focused: document.activeElement === el,
+                    enabled: [...document.querySelectorAll('#ictl button, #ictl select')].every(e => !e.disabled)} }""")
+        ok('severity: once done, the control and the cached issue have the new one, before any refresh; it lets go, enabled',
+           now == {'was': 'blocking', 'value': 'blocking', 'cached': 'blocking', 'focused': False, 'enabled': True}
+           and stored()['severity'] == 'blocking', now)
+        flight = page.evaluate("""async () => { const f = window.fetch, during = [];
+            const ctl = () => [...document.querySelectorAll('#ictl button, #ictl select')].map(e => e.disabled);
+            window.fetch = (u, o) => { if (o && o.method === 'POST') during.push(ctl()); return f(u, o) };
+            const t = document.querySelector('#ictl textarea'), id = t.id.slice(4);
+            try { t.value = 'FAIL'; await answerI(id, 0) } finally { window.fetch = f }
+            const r = {during, after: ctl(), busy: ISSBUSY, kept: t.value}; t.value = ''; return r }""")
+        ok('answer: its buttons and the severity control are disabled while it runs, enabled again when it fails',
+           flight['during'] == [[True, True, True]] and flight['after'] == [False, False, False]
+           and flight['busy'] == 0 and flight['kept'] == 'FAIL', flight)
+        declined = page.evaluate("""async () => { const c = window.confirm; window.confirm = () => false;
+            const el = document.querySelector('#ictl select.sevsel');
+            try { el.focus(); el.value = 'low'; await sevSet(el) } finally { window.confirm = c }
+            return {value: el.value, focused: document.activeElement === el, paused: !!document.querySelector(PAUSE)} }""")
+        ok('severity declined: the control goes back and lets go, so refreshes resume',
+           declined == {'value': 'blocking', 'focused': False, 'paused': False}, declined)
         dialogs.clear()
         page.click('#ictl button:has-text("resolve")')
         page.wait_for_selector('#toast:has-text("resolution first")', timeout=10000)
@@ -337,6 +360,11 @@ def check_issues(p, tmp, fails, ro_port):
            and page.locator('main tr.r img').count() == 0 and sel.input_value() == MARKUP['severity'])
         sel.click()
         ok('issues list: the severity control opens no issue', page.evaluate('location.hash') == '#/issues')
+        page.goto(f'http://127.0.0.1:{port}/?loop=iss#/settings')
+        page.wait_for_selector('main .setrow select', timeout=10000)
+        page.focus('main .setrow select')
+        ok("settings: a focused refresh-interval dropdown doesn't pause refreshes",
+           page.evaluate("document.activeElement.tagName === 'SELECT' && !document.querySelector(PAUSE)"))
         page.goto(f'http://127.0.0.1:{port}/?loop=old#/issue/{item}')
         page.wait_for_selector('#ictl select.sevsel', timeout=10000)
         ok("an older 10km: the severity control is disabled with why; answer and resolve stay",
