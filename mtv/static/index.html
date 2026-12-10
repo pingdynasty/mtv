@@ -135,9 +135,13 @@ button.b.kill:not([disabled]){color:var(--page-red);border-color:color-mix(in sr
 /* Schedules: the row a link names (#/schedules/<name>) is marked; the edit form sits under the table. */
 tr.on td{background:var(--page-ink2)}tr.on td:first-child{box-shadow:inset 2px 0 var(--page-lime)}#schtab td{vertical-align:top}#schtab td.wrap{font-family:var(--page-sans);white-space:normal}#schform{border:1px solid var(--page-line);padding:14px 16px;margin:18px 0;max-width:760px}
 @media(max-width:860px){.app.coll{grid-template-columns:1fr}.app.coll .side{padding:6px 10px}.app.coll .sidetog{margin:0}}
+/* Search: the sidebar's box over the shown loop (#/search/<q>), matches marked in the results. */
+.gsearch{display:block;margin:0 16px 12px;width:calc(100% - 32px);font-family:var(--page-sans);font-size:13px;padding:6px 8px;background:var(--page-ink)}
+#main mark{background:color-mix(in srgb,var(--page-amber) 28%,transparent);color:inherit;padding:0 1px;border-radius:2px}
+#budget .bar{margin:8px 0 12px;max-width:520px}#budget .bar i.over{background:var(--page-red)}
 </style></head><body>
 <div class="app"><aside class="side" id="side"><button class="sidetog" id="sidetog" aria-controls="side" onclick="sideTog()"></button><div class="brand">mtv<span id="lname"></span></div><div id="loopsw"></div>
-<button class="launch" onclick="go('launch')">+ launch session</button><div id="tree"></div><div class="live" id="live">connecting…</div><div class="ver" id="ver"></div></aside>
+<button class="launch" onclick="go('launch')">+ launch session</button><input id="gsearch" class="gsearch" type="search" placeholder="Search issues, sessions, cycles" aria-label="Search this loop's issues, sessions and cycles" autocomplete="off" spellcheck="false" oninput="gsInput(this.value)" onkeydown="if(event.key==='Enter'){clearTimeout(GS_T);gsGo(this.value)}"><div id="tree"></div><div class="live" id="live">connecting…</div><div class="ver" id="ver"></div></aside>
 <main id="main"><h1>Loading the loop…</h1></main></div><div class="toast" id="toast"></div>
 <script>
 const LS={get(k){try{return window.localStorage.getItem(k)}catch(e){return null}},set(k,v){try{window.localStorage.setItem(k,v)}catch(e){}}};
@@ -220,12 +224,13 @@ function switchLoop(id,fromURL){if(id===LOOP)return;LOOP=id;LS.set('mtv-loop',id
  if(!fromURL){history.pushState(null,'',loopURL(id,'#/'));view='dash';arg=null}$('#main').innerHTML=LOADING;load('init')}
 function unavailable(msg){plainTab((LOOPS.find(l=>l.id===LOOP)||{}).name);$('#tree').innerHTML='';$('#ver').textContent='';$('#lname').textContent=' / '+(LOOPS.find(l=>l.id===LOOP)||{}).name;
  $('#main').innerHTML=`<div class="crumb">LOOP UNAVAILABLE</div><h1>mtv can't read this loop.</h1><div class="warn">${esc(msg)}</div>`;$('#live').textContent='unavailable'}
-async function load(force){try{if(!LOOPS)await loops();if(!LOOP){$('#main').innerHTML='<h1>No loops configured.</h1>';return}
+async function load(force){try{if(!LOOPS)await loops();if(!LOOP){$('#main').innerHTML='<h1>No loops configured.</h1>';return}const lp=LOOP;
   const r=await fetch(A('/live'),{cache:'no-store',headers:ETAG&&!force?{'If-None-Match':ETAG}:{}});
   if(r.status===304){$('#live').textContent='updated '+hm(new Date())+(S&&S.actions.enabled?' · actions on':' · read-only');tickT();return}
   if(r.status===503||r.status===500){const d=await r.json().catch(()=>({}));ETAG='';S=null;unavailable(d.error||('HTTP '+r.status));return}
   if(!r.ok)throw new Error('HTTP '+r.status);
-  ETAG=r.headers.get('ETag')||'';S=await r.json();GEN++;
+  const d_=await r.json();if(lp!==LOOP)return;   /* switched meanwhile: another loop's state */
+  ETAG=r.headers.get('ETag')||'';S=d_;GEN++;notice(LOOP,S);
   $('#live').textContent='updated '+hm(new Date())+(S.actions.enabled?' · actions on':' · read-only');$('#lname').textContent=' / '+S.name;flag();$('#ver').textContent='mtv '+S.version+' · '+tkv(S.tenkm);
   if(force==='init'&&!LS.get('mtv-mb')&&S.counts.cycles>150)MB='day';
   if(force==='init'){const [v,a]=fromHash();view=V[v]?v:'dash';arg=a}tree();if(force||!document.querySelector('#main textarea:focus, #main input:focus, #rng.drag')){const y=scrollY;ANIM=!!force;render();scrollTo(0,y)}}catch(e){if(String(e.message)==='401')return;$('#live').textContent='server unreachable';if(!S)$('#main').innerHTML=`<div class="crumb">mtv</div><h1>Can't reach server.</h1><div class="warn">${esc(String(e&&e.message||e))}</div><p class="dim">mtv retries every few seconds.</p>`}}
@@ -265,13 +270,14 @@ function tree(){const c=curC(),L=S.loop,e=openEsc(),N=S.counts;const ss=[...S.se
  sec('bl','Backlog',N.backlog_open,S.backlog.map(b=>it(b.title,'issue',b.id,b.severity==='low'?'waiting':b.severity)).join('')+more(N.backlog_open,S.backlog.length,'issues','backlog','open items'),0,view==='issue'&&S.backlog.some(b=>sameId(b.id,arg)))+
  sec('hist','History','',it(`Cycles · ${N.cycles}`,'cycles',null)+it(`Issues · ${N.issues}`,'issues',null)+it(N.sessions!=null?`Sessions · ${N.sessions}`:'Sessions','sessions',null),0,view==='cycles'||view==='issues'||view==='sessions')+
  '<div class="navsep">'+it('Settings','settings',null,null,'top')+'</div>'}
-function go(v,a=null,fromHash){if(!fromHash){const h=hashOf(v,a);if(location.hash!==h)history.pushState(null,'',h)}if(v==='status')STATUS_R=null;if(v==='issues'&&a==='backlog'){IF={type:'backlog',status:'open',op:'all',q:'',off:0};a=null}ANIM=true;view=v;arg=a;if(!S)return;tree();render();window.scrollTo(0,0)}
+function go(v,a=null,fromHash){if(v!=='search')clearTimeout(GS_T);   /* a search still waiting to run would take the page back */
+ if(!fromHash){const h=hashOf(v,a);if(location.hash!==h)history.pushState(null,'',h)}if(v==='status')STATUS_R=null;if(v==='issues'&&a==='backlog'){IF={type:'backlog',status:'open',op:'all',q:'',off:0};a=null}ANIM=true;view=v;arg=a;if(!S)return;tree();render();window.scrollTo(0,0)}
 function renderSess(){const el=$('#sess');if(view!=='metrics'||!el)return render();const keep=VK.filter(k=>!k.includes('|tl:'));VK=keep;el.innerHTML=sessBlock();timeChart();initRange()}
 function render(){const tf=TERM&&TERM.box.contains(document.activeElement);const keep={};document.querySelectorAll('#main textarea[id]').forEach(t=>keep[t.id]=t.value);const fq=document.activeElement&&document.activeElement.id==='q'?document.activeElement.selectionStart:null;
  const m=$('#main');m.dataset.v=view;VK=[];m.innerHTML=(V[view]||V.dash)(arg);
  if(view==='metrics'){charts();timeChart();initRange()}if(view==='launch')lc();if(view==='session'&&$('#alog'))loadLog(arg);if(view==='cycle')cycleChart(arg);termAttach(view==='session'?arg:null);if(tf&&TERM&&TERM.x)TERM.x.focus();
  Object.entries(keep).forEach(([k,v])=>{const t=document.getElementById(k);if(t)t.value=v});if(fq!=null&&$('#q')){$('#q').focus();$('#q').setSelectionRange(fq,fq)}}
-function hashOf(v,a){return v==='dash'&&a==null?'#/':'#/'+v+(a!=null&&(a!=='x'||v==='schedules')?'/'+encodeURIComponent(a):'')}
+function hashOf(v,a){return v==='dash'&&a==null?'#/':'#/'+v+(a!=null&&(a!=='x'||v==='schedules'||v==='search')?'/'+encodeURIComponent(a):'')}
 function fromHash(){const m=location.hash.match(/^#\/([a-z]+)(?:\/(.+))?$/);if(!m)return ['dash',null];const a=m[2]?decodeURIComponent(m[2]):null;return [m[1],m[1]==='issue'&&a?a.replace(/^issue(?=\d+$)/,''):a]}
 addEventListener('popstate',()=>{const [v,a]=fromHash();const u=urlLoop();
  if(u&&u!==LOOP&&LOOPS&&LOOPS.some(l=>l.id===u)){view=v;arg=a;switchLoop(u,true);return}
@@ -334,6 +340,7 @@ dash(){const L=S.loop,c=curC(),e=openEsc(),N=S.counts;
  <div class="g"><div class="c s12"><h2>REPOSITORIES</h2>${S.repos.length?'':'<div class="dim">No git repositories found in central/.</div>'}<table style="${S.repos.length?'':'display:none'}"><tr><th>repo</th><th>branch</th><th>state</th><th>commit</th>${thT('when')}<th>message</th></tr>${S.repos.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.branch)}</td><td>${r.dirty?`<span class="tag high">${esc(r.dirty)} changed</span>`:'<span class="tag">clean</span>'}${r.ahead?` <span class="tag">↑${esc(r.ahead)}</span>`:''}${r.behind?` <span class="tag high">↓${esc(r.behind)}</span>`:''}</td><td>${esc(r.commit)}</td><td>${when(r.when)}</td><td style="font-family:var(--page-sans);white-space:normal">${esc(r.message)}</td></tr>`).join('')}</table></div></div>`},
 metrics(){const M=get('m:'+MB,'/api/metrics?by='+MB);const N=S.counts;
  return `<div class="crumb">${link('dash','x','DASHBOARD')} / COST AND METRICS</div><h1>${money(N.cost,N.credits)} over ${esc(N.cycles)} cycles and ${esc(N.usage_sessions)} sessions</h1>${N.credits?'<div class="dim" style="margin:-10px 0 14px;font-size:13px">Claude sessions report dollars; Kiro sessions report credits. The two are shown separately and never added together.</div>':''}
+ ${budgetBox()}
  <div class="seg" style="max-width:460px;margin-bottom:14px">${['month','day','hour','cycle'].map(v=>`<button class="b ${MB===v?'on':''}" onclick="setMB('${v}')">per ${v}</button>`).join('')}</div>
  ${M?'':LOADING}<div class="g"><div class="c s7"><h2>TASKS PER ${MB.toUpperCase()}</h2><div id="chTasks" style="height:260px"></div><div class="cap">${MB==='cycle'?'Click a column to open the cycle. ':'By when each task was curated (or finished). '}${M&&M.keys.length>120?'Drag across the chart to zoom. ':''}Source: loop.db tasks</div></div>
  <div class="c s5"><h2>COST BY ROLE</h2><div id="chRole" style="height:260px"></div><div class="cap">Source: .10km/usage.jsonl</div></div></div>
@@ -401,14 +408,109 @@ launch(){const it=LK==='term',se=it?TT():sessSt();return `<div class="crumb">LAU
  ${it?'':`<label>INSTRUCTIONS (required)</label><textarea id="msg" oninput="lc()" placeholder="e.g. Merge origin/main into the loop branch, commit, then mark the session done"${se.enabled?'':' disabled'}></textarea>`}
  <div class="cmd" id="lcmd"></div><button class="b p" id="lb" onclick="doLaunch()"${se.enabled?'':` disabled title="${esc(se.reason)}"`}>${it?'start':'launch'}</button><button class="b" onclick="go('dash')">back</button>
  <p class="dim" style="font-size:13px" id="lnote">${it?"Creates the session (a worktree of every repo on its own branch) and runs your agent (OPERATOR_AGENT) interactively, with its permission checks off, on a terminal held in the background. You talk with it in the terminal on the session's page; closing the browser doesn't stop it, and its page replays what happened when you come back.":"Creates the session (a worktree of every repo on its own branch) and runs your agent (OPERATOR_AGENT) on these instructions, unattended and with its permission checks off, in the background: closing the browser doesn't stop it. Watch it on the session's page; stop it or cancel it there."}</p></div>`},
+search(q){return searchPage(q)},
 settings(){return `<div class="crumb">SETTINGS</div><h1>Appearance</h1><h2>LIGHT THEMES</h2><div class="tgrid">${Object.entries(TH.light).map(([k,p])=>tcard(k,p)).join('')}</div>
  <h2>DARK THEMES</h2><div class="tgrid">${Object.entries(TH.dark).map(([k,p])=>tcard(k,p)).join('')}</div>
  <h2>GENERAL</h2><div class="setrow"><div>Follow system appearance</div><button class="b" onclick="autoTheme()">use system</button></div>
  <div class="setrow"><div>Refresh interval</div><select style="width:120px" onchange="setRefresh(+this.value)">${[5,10,30,60].map(v=>`<option value="${v}" ${v===REF?'selected':''}>${v} s</option>`).join('')}</select></div>
+ <div class="setrow" id="nrow"><div>Desktop notifications</div><span><span class="mono" id="nstate">${esc(nState())}</span> <button class="b" id="ntog" style="margin:0 0 0 10px" onclick="setNotify(!NOTIFY)"${'Notification' in window?'':' disabled'}>${NOTIFY?'turn off':'turn on'}</button></span></div>
  <div class="setrow"><div>Actions</div><span class="mono">${S.actions.enabled?'enabled':esc(S.actions.reason)}</span></div>
  <div class="setrow"><div>Sessions</div><span class="mono">${sessSt().enabled?'enabled':esc(sessSt().reason)}</span></div>
  <h2 style="margin-top:18px">VERSIONS</h2><div class="setrow" id="about"><div>mtv</div><span class="mono">${esc(S.version)}</span></div>
  ${loopRows()}`}};
+/* Search (the sidebar's box, #/search/<q>): the shown loop's issues, sessions and cycles matching q, the first SEARCH_N of
+   each kind, each by its read tool's own q (issues.list: title, description, resolution; sessions.search: the session's name;
+   cycles.list: headline or report), so the loop's server does the matching. A kind is {k, h, url, cols, row, all}: another
+   kind, or another way to match one, is another entry. */
+const SEARCH_N=10;let GS_T=null;
+function hl(t,q){t=String(t??'');const lo=t.toLowerCase(),ql=String(q||'').toLowerCase();if(!ql)return esc(t);let o='',i=0,j;   /* text with q marked, escaped */
+ while((j=lo.indexOf(ql,i))>=0){o+=esc(t.slice(i,j))+'<mark>'+esc(t.slice(j,j+ql.length))+'</mark>';i=j+ql.length}return o+esc(t.slice(i))}
+const SEARCH_KINDS=[
+ {k:'issues',h:'ISSUES',url:q=>'/api/issues?'+new URLSearchParams({q,offset:0,limit:SEARCH_N}),cols:'<th>id</th><th>type</th><th>status</th><th>title</th>',
+  row:(i,q)=>`<tr class="r" tabindex="0" data-a="${esc(i.id)}" onclick="go('issue',this.dataset.a)"><td class="mono">${numId(i)?esc(i.id):escId(i)}</td><td>${esc(i.type)}</td><td><span class="tag ${esc(i.severity)}">${esc(i.severity)}</span> ${esc(i.status)}</td><td style="font-family:var(--page-sans);white-space:normal">${hl(title(i),q)}</td></tr>`,
+  all:q=>{IF={type:'all',status:'all',op:'all',q,off:0};go('issues')}},
+ {k:'sessions',h:'SESSIONS',url:q=>'/api/sessions?'+new URLSearchParams({q,offset:0,limit:SEARCH_N}),cols:'<th>session</th><th>role</th><th>cycle</th><th>status</th><th>started</th>',
+  row:(x,q)=>`<tr class="r" tabindex="0" data-name="${esc(x.name)}" onclick="go('session',this.dataset.name)"><td>${hl(x.name,q)}</td><td>${esc(x.role)}</td><td>${esc(String(x.cycle??'—'))}</td><td>${esc(x.status)}</td><td>${dt(x.started_at)}</td></tr>`,
+  all:q=>{SF={role:'all',status:'all',closed:'all',q,off:0};go('sessions')}},
+ {k:'cycles',h:'CYCLES',url:q=>'/api/cycles?'+new URLSearchParams({q,offset:0,limit:SEARCH_N}),cols:'<th>id</th><th>status</th><th>planned</th><th>headline</th>',
+  row:(c,q)=>`<tr class="r" tabindex="0" data-a="${esc(c.id)}" onclick="go('cycle',this.dataset.a)"><td>${esc(c.id)}</td><td>${esc(c.status)}</td><td>${dt(c.planned_at)}</td><td style="font-family:var(--page-sans);white-space:normal">${hl(clip(c.headline,200),q)}</td></tr>`,
+  all:q=>{CF={q,off:0};go('cycles')}}];
+function gsInput(v){clearTimeout(GS_T);GS_T=setTimeout(()=>gsGo(v),300)}
+/* Show the results for v: on the search page already, in place of the last (no history entry per keystroke). */
+function gsGo(v){const q=String(v||'').trim()||null;if(view==='search'){if(String(arg??'')===String(q??''))return;history.replaceState(null,'',hashOf('search',q));go('search',q,true)}else if(q)go('search',q)}
+function gsAll(k,q){const K=SEARCH_KINDS.find(x=>x.k===k);if(K)K.all(q)}
+function searchPage(q){q=q==null?'':String(q);const el=$('#gsearch');if(el&&document.activeElement!==el&&el.value!==q)el.value=q;
+ if(!q.trim())return `<div class="crumb">SEARCH</div><h1>Search</h1><div class="dim" id="srnone">Type in the search box, under <i>+ launch session</i>, to search this loop's issues, sessions and cycles.</div>`;
+ return `<div class="crumb">SEARCH</div><h1>Results for “${esc(q)}”</h1>`+SEARCH_KINDS.map(K=>{const R=get('sr:'+K.k+':'+q,K.url(q));
+  const body=!R?LOADING:R.error||!R.rows?`<div class="warn">${esc(R.error||'No answer from the loop.')}</div>`:!R.rows.length?'<div class="dim">No matches.</div>'
+   :`<table>${'<tr>'+K.cols+'</tr>'}${R.rows.map(x=>K.row(x,q)).join('')}</table>${Number(R.total)>R.rows.length?`<button class="b" style="margin-top:10px" data-k="${K.k}" data-q="${esc(q)}" onclick="gsAll(this.dataset.k,this.dataset.q)">all ${Number(R.total)} matching ${K.k} →</button>`:''}`;
+  return `<div class="g"><div class="c s12" id="sr-${K.k}"><h2>${K.h}${R&&R.rows?' · '+Number(R.total):''}</h2>${body}</div></div>`}).join('')}
+/* The budget, on Cost and metrics: status.get's (10km 0.2+: total, spent, unit, valid; read only when the loop's spend has
+   changed, as status.get is slow), with the rate of spend from metrics.buckets in the budget's unit (credits or dollars,
+   never added): per cycle over the last BUD_CYCLES closed cycles with spend, and per day over the last 24 hours and 7 days
+   (hour buckets from 7 days ago, the window cut to the loop's age), and when the budget runs out at the 7 days' rate (else
+   the 24 hours'). Read-only. */
+const BUD_CYCLES=5,HOUR=3600,DAY=86400;let BUD={};
+function budStatus(){const k=LOOP+'|'+S.counts.cost+'|'+S.counts.credits,lp=LOOP;
+ if(BUD.k!==k&&!BUD.busy){BUD.busy=true;BUD.k=k;const redo=()=>{const el=$('#budget');if(el&&view==='metrics')el.outerHTML=budgetBox()};
+  api('/api/status').then(d=>{BUD.busy=false;if(lp===LOOP){BUD.d=d;BUD.dk=k}redo()}).catch(()=>{BUD.busy=false;BUD.k=null})}
+ return BUD.dk&&BUD.dk.split('|')[0]===LOOP?BUD.d:null}
+/* B: status.get's budget; cyc, hr: metrics.buckets by cycle and by hour; o: {now, first: the loop's first activity (epoch s),
+   open: the current cycle while it is open}. Rates are per day; eta in seconds (0: reached), null without enough data. */
+function budgetCalc(B,cyc,hr,o){const f=B.unit==='dollars'?'cost':'credits',v=b=>Number((b||{})[f])||0,total=Number(B.total)||0,spent=Number(B.spent)||0;
+ const cs=cyc&&cyc.keys?cyc.keys.map((k,i)=>[k,v(cyc.buckets[i])]).filter(([k,x])=>k!==o.open&&x>0).slice(-BUD_CYCLES):[];
+ const perCycle=cs.length?cs.reduce((a,[,x])=>a+x,0)/cs.length:null,h0=Math.floor(o.now/HOUR)*HOUR;
+ const sum=since=>hr&&hr.keys?hr.keys.reduce((a,k,i)=>k>=since?a+v(hr.buckets[i]):a,0):null;
+ const span=t=>o.now-Math.max(t,o.first!=null?o.first:t),rate=(s,t)=>s==null||span(t)<HOUR?null:s/span(t)*DAY;   /* from t (or the loop's start) to now */
+ const d0=h0-23*HOUR,w0=h0-(7*24-1)*HOUR,day=sum(d0),week=sum(w0),r24=rate(day,d0),r7=rate(week,w0),r=r7||r24,left=Math.max(0,total-spent);
+ return {unit:B.unit,total,spent,left,percent:total?spent/total*100:null,perCycle,cycles:cs.length,cyclesLeft:perCycle?left/perCycle:null,
+  day,week,r24,r7,rateFrom:r7?'7d':r24?'24h':null,eta:spent>=total?0:r>0?left/r*DAY:null}}
+function budAmt(x,unit){return x==null?'—':unit==='dollars'?'$'+Number(x).toFixed(2):(Math.round(Number(x)*10)/10).toLocaleString()+' '+esc(unit||'')}
+function budgetBox(){const R=budStatus(),G=R&&R.status,B=G&&G.budget,box=b=>`<div class="g" id="budget"><div class="c s12"><h2>BUDGET</h2>${b}</div></div>`;
+ if(!R)return box('<div class="dim">reading the budget…</div>');
+ if(!G)return box(R.error||R.err&&R.code===null?`<div class="warn">${esc(R.error||R.err)}</div>`:R.note?`<div class="dim" id="budno">${esc(R.note)}</div>`:`<div class="dim" id="budno">This loop's 10km doesn't report its budget (status.get): it needs a 10km update.</div>`);
+ if(B==null)return box('<div class="dim" id="budno">No budget: the loop spends without a cap. Set one with <span class="mono">10km config set budget.total N</span>.</div>');
+ if(!B.valid)return box(`<div class="amber" id="budno">${esc(B.error||'The budget is not valid')} <span class="dim">(from ${esc(B.source||'?')}; not checked)</span></div>`);
+ const now=Date.now()/1000,c=S.cycle||{},from=Math.floor(now/HOUR)*HOUR-7*DAY;
+ const cyc=get('m:cycle','/api/metrics?by=cycle'),hr=get('bud:h','/api/metrics?by=hour&from='+from);
+ const X=budgetCalc(B,cyc,hr,{now,first:Math.min(S.first_session_at||Infinity,S.first_at||Infinity)<Infinity?Math.min(S.first_session_at||Infinity,S.first_at||Infinity):null,open:c.status==='open'?c.id:null}),u=X.unit,a=x=>budAmt(x,u);
+ const per=(s,r)=>s==null?'…':r==null?a(s)+' <span class="dim">(not enough data for a rate)</span>':`${a(s)} · ${a(r)} a day`;
+ const eta=X.eta===0?'<span class="red">reached</span>':X.eta==null?`<span class="dim">not enough data${hr&&!X.week?': nothing spent in the last 7 days':''}</span>`
+  :`in about ${secs(X.eta)}, ${dt(now+X.eta)} <span class="dim">(at the last ${X.rateFrom==='7d'?'7 days\'':'24 hours\''} rate${S.loop.stopped?'; the loop is stopped':''})</span>`;
+ return box(`<div class="big" id="budspent">${a(X.spent)} <span class="dim" style="font-size:20px">of ${a(X.total)}</span></div>
+  <div class="bar"><i class="${X.spent>=X.total?'over':''}" style="width:${Math.min(100,Math.max(0,X.percent||0)).toFixed(1)}%"></i></div>
+  ${kv({spent:esc(Math.round(X.percent||0)+'%'),left:a(X.left),'per cycle':X.perCycle==null?(cyc?'<span class="dim">no closed cycle with spend yet</span>':'…'):`${a(X.perCycle)} <span class="dim">(the last ${X.cycles} closed cycle${X.cycles===1?'':'s'} with spend)</span>`,
+   'last 24 hours':per(X.day,X.r24),'last 7 days':per(X.week,X.r7),'runs out':eta,...(X.cyclesLeft!=null&&X.eta!==0?{'cycles left':'about '+esc(String(Math.floor(X.cyclesLeft)))+' <span class="dim">at the per-cycle rate</span>'}:{})})}
+  ${B.dollars_not_counted?'<div class="cap">Some runs report credits: only credits count, and dollars are not counted.</div>':''}<div class="cap">From 10km status (budget.total, from ${esc(B.source||'?')}) and the usage log. Read-only: change it with <span class="mono">10km config set budget.total N</span>.</div>`)}
+/* Desktop notifications (Settings; off by default, kept per browser): while the page is open, one when a loop it watches
+   gets a new blocking escalation to the operator, once per issue, and one when a running loop stops, with its reason, once
+   per stop; never for what the page finds at load or when they are turned on. From each loop's live state: the shown
+   loop's (load()) and, every refresh interval, the others' (/api/<loop>/live with their ETags). Clicking one focuses
+   the tab and opens that loop (its escalation's page). */
+let NOTIFY=LS.get('mtv-notify')==='on',NSEEN={},NETAG={},NBUSY=null;const NDONE=new Set();
+const nPerm=()=>'Notification' in window?Notification.permission:'unsupported';
+function nState(){const p=nPerm();if(p==='unsupported')return 'not available in this browser (it needs https or localhost)';if(!NOTIFY)return 'off';
+ return p==='granted'?'on':p==='denied'?'on, but blocked by the browser: allow notifications for this site':'on, waiting for the browser\'s permission'}
+function setNotify(on){NOTIFY=!!on;LS.set('mtv-notify',NOTIFY?'on':'off');NSEEN={};NETAG={};
+ if(NOTIFY&&nPerm()==='default'){try{Promise.resolve(Notification.requestPermission()).then(()=>{if(view==='settings')render()},()=>{})}catch(e){}}
+ if(NOTIFY){if(S)notice(LOOP,S);notePoll()}if(view==='settings')render()}
+const nName=x=>typeof x.id==='number'?'Issue '+x.id:(((x.title||'').match(/\bESC\d+\b/)||[])[0]||short(x.id));   /* escHead, as plain text */
+function notice(id,d){if(!NOTIFY||!d||!d.loop)return;const name=((LOOPS||[]).find(l=>l.id===id)||{}).name||d.name||id;   /* mtv's name for it, as the switcher's */
+ const blk=(d.escalations||[]).filter(x=>x.assignee_role==='operator'&&x.severity==='blocking'&&(x.status==null||x.status==='open'));
+ const was=NSEEN[id],stopped=!!d.loop.stopped;NSEEN[id]={stopped};
+ for(const x of blk){const k=id+'|'+x.id;if(NDONE.has(k))continue;NDONE.add(k);
+  if(was)notify(`${name}: ${isDoneEsc(x)?'done':'blocking escalation'}`,`${nName(x)}: ${title(x)}`,'mtv-'+k,id,'issue',String(x.id))}
+ if(was&&!was.stopped&&stopped)notify(`${name}: loop stopped`,d.loop.reason?'Reason: '+d.loop.reason:'No reason given.','mtv-'+id+'|stop',id,'dash',null)}
+function notify(t,body,tag,id,v,a){if(!NOTIFY||nPerm()!=='granted')return;
+ try{const n=new Notification('mtv · '+t,{body,tag,icon:'/static/favicon.svg'});n.onclick=()=>{try{window.focus()}catch(e){}try{n.close()}catch(e){}openFrom(id,v,a)}}catch(e){}}
+function openFrom(id,v,a){if(id===LOOP){go(v,a);return}if(!LOOPS||!LOOPS.some(l=>l.id===id))return;
+ history.pushState(null,'',loopURL(id,hashOf(v,a)));view=v;arg=a;switchLoop(id,true)}
+/* The other loops' live state, one after the other (each a 304 while unchanged). */
+function notePoll(){if(!NOTIFY||!LOOPS)return Promise.resolve();return NBUSY||(NBUSY=notePoll_())}   /* one at a time: a call meanwhile gets the running one */
+async function notePoll_(){await null;   /* NBUSY is set before this ends */
+ try{for(const l of LOOPS){if(l.id===LOOP)continue;try{const r=await fetch('/api/'+encodeURIComponent(l.id)+'/live',{cache:'no-store',headers:NETAG[l.id]?{'If-None-Match':NETAG[l.id]}:{}});
+  if(r.status!==200)continue;const d=await r.json();if(l.id===LOOP)continue;   /* shown meanwhile: load() has it */
+  NETAG[l.id]=r.headers.get('ETag')||'';notice(l.id,d)}catch(e){}}}finally{NBUSY=null}}
 function sessTable(rows){const span=sDur,has=f=>rows.some(x=>(x.usage||{})[f]!=null);
  const C=[['agent','duration_ms'],['turns','num_turns'],['in tok','input_tokens'],['out tok','output_tokens']].filter(([,f])=>has(f));
  const n=v=>v==null?'<span class="dim">—</span>':Math.round(v).toLocaleString(),agent=u=>u&&u.duration_ms!=null?secs(u.duration_ms/1000):'<span class="dim">—</span>';
@@ -649,7 +751,7 @@ const ANSI_LIGHT={black:'#24292f',red:'#cf222e',green:'#116329',yellow:'#7d4e00'
 function termTheme(){const k=document.body.dataset.theme,light=!!TH.light[k],p=TH.light[k]||TH.dark[k]||TH.dark.Midnight;
  return Object.assign({background:p[1],foreground:p[2],cursor:p[3],cursorAccent:p[1],selectionBackground:p[3]+'40'},light?ANSI_LIGHT:{})}
 function autoTheme(){theme(matchMedia('(prefers-color-scheme: dark)').matches?'Midnight':'Ledger')}
-let REF=+(LS.get('mtv-refresh')||10),timer;function setRefresh(v){REF=v;LS.set('mtv-refresh',v);clearInterval(timer);timer=setInterval(()=>{load();liveLog()},REF*1000)}
+let REF=+(LS.get('mtv-refresh')||10),timer;function setRefresh(v){REF=v;LS.set('mtv-refresh',v);clearInterval(timer);timer=setInterval(()=>{load();liveLog();notePoll()},REF*1000)}
 function recent(){const lim=Date.now()-3*3600e3;const m={};
  (S.recent_usage||[]).forEach(u=>{const end=ts(u.recorded_at);if(!end||end<lim)return;m[u.session]={n:u.session,role:u.role,s:+end-(u.duration_ms||0),e:+end,active:false}});
  S.sessions.forEach(s=>{const st=+ts(s.started_at),en=s.status==='active'?Date.now():+ts(s.ended_at);if(en<lim)return;m[s.name]={n:s.name,role:s.role,s:m[s.name]?.s||st,e:s.status==='active'?Date.now():(m[s.name]?.e||en),active:s.status==='active'}});
@@ -780,5 +882,5 @@ function cycleChart(id){const c=C[LOOP+'|c:'+id]&&C[LOOP+'|c:'+id].data;if(!wind
  ch.on('click',p=>go('session',us[p.dataIndex].session))}
 document.body.dataset.theme=(t=>TH.light[t]||TH.dark[t]?t:'Ledger')(LS.get('mtv-theme'));sideSet(LS.get('mtv-side')==='collapsed');
 const _r=render;render=function(){_r();if(view==='status'&&STATUS_R==null&&!STATUS_BUSY)refreshStatus()};
-load('init');setRefresh(REF);
+load('init').then(()=>notePoll());setRefresh(REF);
 </script></body></html>
