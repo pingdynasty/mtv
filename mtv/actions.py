@@ -32,17 +32,27 @@ actions need allow_actions only. SCHEDULE_ACTIONS maps each to its tool.
 Issues: `answer` and `resolve` are issues.answer and issues.resolve(id, resolution, operator?)
 for any issue, not only the operator's escalations (msm's rules decide what may change), and
 `issue-severity` is issues.update(id, severity) (10km after 0.5, M117), severity one of
-SEVERITIES; it takes no operator (10km appends nothing) and an integer id only, since no 10km with
+SEVERITIES, and `issue-update` the issue page's record: issues.update(id, <the fields that changed>) of
+ISSUE_UPDATE (severity; urgent_if, a string of at most 2000 characters, trimmed, empty clearing it; and
+assignee_role, a non-empty string of at most 64; urgent_if null or empty clears it, sent as null), the last two only on a 10km whose issues.update takes
+them (the server checks its parameters); it takes no operator (10km appends nothing) and an integer id only, since no 10km with
 the tool has uuid ids. `issue-create` is issues.create(type, title, assignee_role, description?,
 severity, urgent_if?) (the 10km after 0.5), run as `msm issue create <json>`, whose stdout is the
 created issue as JSON; mtv passes only those fields, checked (ISSUE_LIMITS), and no operator. Both
 need allow_actions only, and each is refused on its own when the loop's server lacks its tool
 (ISSUE_ACTIONS), as the schedule actions are.
 
+The budget (the 10km after 0.5, M119): `budget-set` is budget.set(total), which runs `10km config set
+budget.total <total>`; `total` must be a JSON number (not a boolean or a string), finite and above 0,
+and is passed on as given. With allow_actions mtv acts as a host-local operator, who may change this
+setting. It needs allow_actions only and is refused on its own when the loop's server lacks the tool
+(BUDGET_ACTIONS), as the issue and schedule actions are.
+
 Actions mtv 0.1 had that no tool serves (`doctor`, `stop`, `metrics`) answer "not
 available"; the page shows 10km metrics' figures from sessions.search and metrics.buckets.
 """
 import json
+import math
 import os
 import threading
 import time
@@ -91,11 +101,31 @@ SCHEDULE_CHANGES = ('times', 'prompt', 'timezone', 'timeout', 'enabled')   # wha
 
 
 SEVERITIES = ('low', 'high', 'blocking')               # an issue's severities (M61, M117)
-ISSUE_ACTIONS = {'issue-severity': 'issues.update', 'issue-create': 'issues.create'}   # optional: action -> tool
+ISSUE_ACTIONS = {'issue-severity': 'issues.update', 'issue-update': 'issues.update',
+                 'issue-create': 'issues.create'}   # optional: action -> tool
 # What issue-create may give, with its longest length: required non-empty (type, title, assignee_role) or
 # optional (description, urgent_if); severity is one of SEVERITIES.
 ISSUE_LIMITS = {'type': 64, 'title': 300, 'assignee_role': 64, 'description': 20000, 'urgent_if': 2000}
 ISSUE_REQUIRED = ('type', 'title', 'assignee_role')
+ISSUE_UPDATE = ('severity', 'urgent_if', 'assignee_role')   # what issue-update may change
+BUDGET_ACTIONS = {'budget-set': 'budget.set'}           # optional: action -> tool (M119)
+
+
+def budget_total(v):
+    """A budget total as budget.set takes it: an int or float, not a boolean, finite and above 0;
+    else None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        ok = math.isfinite(v) and v > 0
+    except OverflowError:                               # an integer too large for a float
+        return None
+    return v if ok else None
+
+
+def budget_arg(v):
+    """The total as `10km config set` gets it (10km's mcpwrite.py budget_set)."""
+    return str(v) if isinstance(v, int) else repr(float(v))
 
 
 def _s(p, k):
@@ -171,6 +201,14 @@ def build(cmd, p):
                       ['msm', 'issue', 'update', str(iid), json.dumps({'severity': sev})])
     if cmd == 'issue-create':
         return _create(p)
+    if cmd == 'issue-update':
+        return _update(p)
+    if cmd == 'budget-set':                             # M119: a positive finite number only
+        total = budget_total(p.get('total'))
+        if total is None:
+            return None
+        return Action(cmd, BUDGET_ACTIONS[cmd], {'total': total},
+                      ['10km', 'config', 'set', 'budget.total', budget_arg(total)])
     if cmd in ('answer', 'resolve'):                    # M58, M59, M60, M62
         iid = issue_id(p.get('id'))                     # an integer (R409), or 10km 0.3.x's uuid
         if iid is None or not s('resolution').strip():
@@ -183,6 +221,38 @@ def build(cmd, p):
                       ['msm', 'issue', 'update', str(iid),
                        json.dumps({'status': status, 'resolution': s('resolution')})])
     return None
+
+
+def _update(p):
+    """issue-update's Action: an integer id and at least one of ISSUE_UPDATE, each checked (severity of the
+    enum; urgent_if a string within ISSUE_LIMITS, trimmed, or null, '' and null clearing it (sent as null); assignee_role a non-empty string
+    within ISSUE_LIMITS); None otherwise."""
+    iid = issue_id(p.get('id'))
+    if not isinstance(iid, int):
+        return None
+    out = {}
+    for k in ISSUE_UPDATE:
+        if k not in p:
+            continue
+        v = p[k]
+        if k == 'severity':
+            if v not in SEVERITIES:
+                return None
+        elif k == 'urgent_if' and v is None:
+            pass
+        else:
+            if not isinstance(v, str):
+                return None
+            v = v.strip()
+            if len(v) > ISSUE_LIMITS[k] or (k == 'assignee_role' and not v):
+                return None
+            if k == 'urgent_if' and not v:
+                v = None                                # cleared: null, as the page's confirmation shows it
+        out[k] = v
+    if not out:
+        return None
+    return Action('issue-update', ISSUE_ACTIONS['issue-update'], {'id': iid, **out},
+                  ['msm', 'issue', 'update', str(iid), json.dumps(out)])
 
 
 def _create(p):

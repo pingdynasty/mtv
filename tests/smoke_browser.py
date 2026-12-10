@@ -7,7 +7,10 @@ branches, M111), and a launch from the launch page; an interactive session's ter
 the echo with the bundled xterm.js, fitted to its box by the fit addon; else the
 plain-text terminal), take over, restart and an interactive launch; and, read-only, the
 launch page disabled with its reason; and issue management (severity, answer, resolve) for
-any issue, with a loop whose 10km lacks issues.update.
+any issue, with a loop whose 10km lacks issues.update; and loop health (M118-M121): the launch
+backoff banner and its resume when the strike limit stopped the loop, the host monitor (a low
+disk), the gate failures (their page and a cycle's), setting the budget, and a loop whose 10km
+has none of them.
 
     pip install playwright && playwright install chromium
     python3 tests/smoke_browser.py            # or: make smoke
@@ -59,7 +62,7 @@ def fake_loop(fixture):
 
 VIEWS = ['#/', '#/status', '#/goals', '#/metrics', '#/cycles', '#/issues', '#/schedules', '#/settings', '#/launch',
          '#/cycle/2', '#/cycle/3', '#/task/1-1-0000-0000', '#/issue/2', '#/schedules/backup', '#/sessions',
-         '#/session/cycle3-worker1-cccc', '#/session/cycle1-worker1-cccc']
+         '#/session/cycle3-worker1-cccc', '#/session/cycle1-worker1-cccc', '#/gates']
 QUOTED = {'id': 'e9-\'q"<b>-0000', 'type': 'escalation', 'title': 'Quoted id', 'assigner_session': 'c-cur',
           'assigner_role': 'curator', 'assignee_role': 'operator', 'severity': 'high', 'status': 'open',
           'created_at': '2026-11-20T12:00:00Z', 'answered_at': None, 'resolved_at': None}
@@ -152,10 +155,22 @@ def check_schedules(p, tmp, fails, ro_port):
         ok('schedules: a last run whose record is gone', 'record removed' in row('gone-run').inner_text()
            and 'after cycles' in row('gone-run').inner_text(), row('gone-run').inner_text())
         page.goto(f'http://127.0.0.1:{port}/#/session/schedule-nightly-3-q8w1')
-        page.wait_for_selector('#alog .say', timeout=10000)
+        # the link needs the schedules, the log its own read: both, on one rendering of the page (a re-render keeps the log)
+        page.wait_for_function("() => !!document.querySelector('main a[href=\"#/schedules/nightly\"]')"
+                               " && (document.querySelector('#alog .say') || {}).textContent === 'All green.'", timeout=10000)
+        got = page.evaluate("() => [document.querySelectorAll('main a[href=\"#/schedules/nightly\"]').length,"
+                            " document.querySelector('#alog').innerText]")
         ok('session page: a run links to its schedule, from its role, and shows its agent.log',
-           page.locator('main a[href="#/schedules/nightly"]').count() == 1
-           and 'nightly: 12 files' in page.inner_text('#alog'), page.inner_text('#alog'))
+           got[0] == 1 and 'nightly: 12 files' in got[1], got)
+        held = page.evaluate("() => { render(); return document.querySelector('#alog').innerText }")
+        ok('session page: a re-render keeps the agent.log shown while it is read again', 'nightly: 12 files' in held, held)
+        kept = page.evaluate("""async () => { const f = window.fetch;
+            window.fetch = (u, o) => /\\/log\\?/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({error: 'boom', unavailable: true}),
+                {status: 503, headers: {'Content-Type': 'application/json'}})) : f(u, o);
+            try { await loadLog('schedule-nightly-3-q8w1') } finally { window.fetch = f }
+            return [document.querySelector('#alog').innerText, Object.keys(LOGH)] }""")
+        ok('session page: a failed read keeps the log shown; one session\'s log kept', 'nightly: 12 files' in kept[0]
+           and kept[1] == ['sch|schedule-nightly-3-q8w1'], kept)
         asked = []
         listen = lambda r: '/schedules' in r.url and asked.append(r.url)
         page.on('request', listen)
@@ -232,8 +247,8 @@ MARKUP = {'id': 12, 'type': 'backlog', 'title': '<img src=x onerror=window.PWNED
 
 
 def check_issues(p, tmp, fails, ro_port):
-    """Issue management with actions on, for any issue (a backlog item here): the severity control
-    (issues.update, M117) and answer and resolve, each with a text and asking first; the issues
+    """Issue management with actions on, for any issue (a backlog item here): the record's severity, urgent_if
+    and assignee, sent by its update (issues.update, M117), and answer and resolve, each with a text and asking first; the issues
     list's severity control; a loop whose 10km lacks issues.update has it disabled with why; and,
     read-only, no controls."""
     path = op_sessions.write(os.path.join(tmp, 'issues.json'))
@@ -283,79 +298,86 @@ def check_issues(p, tmp, fails, ro_port):
         ok('issue page, read-only: an escalation to you keeps its box, disabled, and no severity control',
            page.is_disabled('textarea#ans-2') and page.locator('main select').count() == 0)
         page.goto(f'http://127.0.0.1:{port}/?loop=iss#/issue/{item}')
-        page.wait_for_selector('#ictl select.sevsel', timeout=10000)
-        ok('issue page: a backlog item has a severity control, a text, answer and resolve',
-           page.input_value('#ictl select.sevsel') == 'low' and page.is_enabled('#ictl select.sevsel')
+        page.wait_for_selector('#irec select#rec-sev', timeout=10000)
+        ok('issue page: a backlog item has its record\'s controls, a text, answer and resolve',
+           page.input_value('#rec-sev') == 'low' and page.is_enabled('#rec-sev') and page.input_value('#rec-who') == 'planner'
            and page.locator(f'textarea#ans-{item}').count() == 1 and buttons() == ['answer', 'resolve'], buttons())
         asked = page.evaluate("""async () => { const c = window.confirm, f = window.fetch, seen = [], posts = [];
             window.confirm = m => { seen.push(m); return false };
             window.fetch = (u, o) => { if (o && o.method === 'POST') posts.push(u); return f(u, o) };
-            const el = document.querySelector('#ictl select.sevsel');
-            try { el.value = 'blocking'; await sevSet(el);
-                  document.querySelector('#ictl textarea').value = 'x'; await answerI(el.dataset.id); await answerI(el.dataset.id, 1) }
-            finally { window.confirm = c; window.fetch = f; document.querySelector('#ictl textarea').value = '' }
-            return {seen, posts, value: el.value} }""")
-        ok('severity, answer and resolve ask first; declining posts nothing and keeps the severity',
-           len(asked['seen']) == 3 and asked['posts'] == [] and asked['value'] == 'low'
+            const id = document.querySelector('#rec-go').dataset.id;
+            try { RD.severity = 'blocking'; await recSave(id);
+                  document.querySelector('#ictl textarea').value = 'x'; await answerI(id); await answerI(id, 1) }
+            finally { window.confirm = c; window.fetch = f; document.querySelector('#ictl textarea').value = ''; RD = null; render() }
+            return {seen, posts, value: document.querySelector('#rec-sev').value} }""")
+        ok('update, answer and resolve ask first; declining posts nothing and keeps the severity',
+           len(asked['seen']) == 3 and asked['posts'] == [] and asked['value'] == 'low' and stored()['severity'] == 'low'
            and asked['seen'][1].startswith(f'Answer issue{item} for the planner?')
            and asked['seen'][2].startswith(f'Resolve issue{item}?'), asked)
         dialogs.clear()
-        page.select_option('#ictl select.sevsel', 'high')
-        page.wait_for_selector('#toast:has-text("severity high")', timeout=10000)
-        ok('severity: asks first, naming the command, then runs issues.update',
-           len(dialogs) == 1 and f'from low to high' in dialogs[0]
+        page.select_option('#rec-sev', 'high')
+        page.click('#rec-go')
+        page.wait_for_selector('#toast:has-text("updated")', timeout=10000)
+        ok('update: asks first, naming the change and the command, then runs issues.update',
+           len(dialogs) == 1 and 'severity: low → high' in dialogs[0]
            and f"msm issue update {item} '{{\"severity\":\"high\"}}'" in dialogs[0] and stored()['severity'] == 'high',
            (dialogs, stored()))
-        page.wait_for_function("() => document.querySelector('main .kv .tag.high') !== null", timeout=10000)
-        ok('severity: the page shows the new one', page.input_value('#ictl select.sevsel') == 'high')
+        page.wait_for_function("() => { const s = document.querySelector('#rec-sev'); return s && !s.disabled && s.value === 'high' }",
+                               timeout=10000)
+        ok('update: the page shows the new severity', page.input_value('#rec-sev') == 'high')
         held = page.evaluate("""() => { const f = window.fetch, c = window.confirm; window.POSTS = 0; window.confirm = () => true;
             window.fetch = (u, o) => { if (!(o && o.method === 'POST')) return f(u, o); window.POSTS++;
                 return new Promise(ok => { window.RELEASE = () => ok(f(u, o)) }) };
             window.restore = () => { window.fetch = f; window.confirm = c };
-            const el = document.querySelector('#ictl select.sevsel'); el.value = 'blocking'; window.P = sevSet(el);
-            const again = document.querySelector('#ictl select.sevsel'); again.value = 'low'; window.P2 = sevSet(again);
+            const id = document.querySelector('#rec-go').dataset.id; RD.severity = 'blocking'; window.P = recSave(id);
+            RD.severity = 'low'; window.P2 = recSave(id);
             const t = document.querySelector('#ictl textarea'); t.value = 'x'; window.P3 = answerI(t.id.slice(4), 0); t.value = '';
-            return {posts: window.POSTS, disabled: [...document.querySelectorAll('#ictl button, #ictl select')].map(e => e.disabled)} }""")
+            return {posts: window.POSTS, disabled: [...document.querySelectorAll('#ictl button, #irec select, #irec input, #irec button')].map(e => e.disabled)} }""")
         ok('pending: the issue\'s controls are disabled, and a second submission is ignored',
-           held == {'posts': 1, 'disabled': [True, True, True]}, held)
+           held == {'posts': 1, 'disabled': [True] * 6}, held)
         page.evaluate(f"switchLoop('old'); go('issue', '{item}')")
         page.wait_for_function("() => S && LOOP === 'old' && document.querySelector('#ictl button') !== null", timeout=10000)
         ok("pending: switching loops mid-request leaves the other loop's controls enabled",
            buttons() == ['answer', 'resolve'] and page.is_enabled('#ictl button:has-text("answer")')
            and page.evaluate(f"PENDING.has('iss:{item}') && !pend('{item}')"))
         page.evaluate(f"switchLoop('iss'); go('issue', '{item}')")
-        page.wait_for_function("() => S && LOOP === 'iss' && document.querySelector('#ictl select.sevsel') !== null", timeout=10000)
+        page.wait_for_function("() => S && LOOP === 'iss' && document.querySelector('#rec-sev') !== null", timeout=10000)
         ok('pending: back on its loop, the issue\'s controls are drawn disabled',
-           page.is_disabled('#ictl select.sevsel') and page.is_disabled('#ictl button:has-text("answer")'))
+           page.is_disabled('#rec-sev') and page.is_disabled('#rec-go') and page.is_disabled('#ictl button:has-text("answer")'))
         left = page.evaluate("async () => { RELEASE(); await Promise.all([P, P2, P3]); restore(); return [PENDING.size, POSTS] }")
-        page.wait_for_function("() => { const s = document.querySelector('#ictl select.sevsel'); return s && !s.disabled "
-                               "&& s.value === 'blocking' && document.querySelector('main .kv .tag.blocking') !== null }",
-                               timeout=10000)
+        page.wait_for_function("() => { const s = document.querySelector('#rec-sev'); return s && !s.disabled "
+                               "&& s.value === 'blocking' }", timeout=10000)
         ok('done: the controls are enabled again and the page shows the loop\'s new severity',
            left == [0, 1] and stored()['severity'] == 'blocking' and page.is_enabled('#ictl button:has-text("answer")'), left)
         page.evaluate("""async () => { const f = window.fetch, c = window.confirm; window.confirm = () => true;
             window.fetch = (u, o) => o && o.method === 'POST' ? Promise.reject(new TypeError('network down')) : f(u, o);
-            const el = document.querySelector('#ictl select.sevsel'); el.value = 'low';
-            try { await sevSet(el) } finally { window.fetch = f; window.confirm = c } }""")
-        page.wait_for_function("() => { const s = document.querySelector('#ictl select.sevsel'); return s && !s.disabled "
-                               "&& s.value === 'blocking' }", timeout=10000)
-        ok('a failed request: an error, the controls enabled, the page showing the loop\'s severity',
+            RD.severity = 'low';
+            try { await recSave(document.querySelector('#rec-go').dataset.id) } finally { window.fetch = f; window.confirm = c } }""")
+        page.wait_for_function("() => { const s = document.querySelector('#rec-sev'); return s && !s.disabled "
+                               "&& s.value === 'low' }", timeout=10000)
+        ok('a failed request: an error, the controls enabled, the edit kept to try again (the loop unchanged)',
            'network down' in page.inner_text('#toast') and stored()['severity'] == 'blocking')
+        page.evaluate("() => { RD = null; render() }")
         flight = page.evaluate("""async () => { const f = window.fetch, during = [];
-            const ctl = () => [...document.querySelectorAll('#ictl button, #ictl select')].map(e => e.disabled);
+            const ctl = () => [...document.querySelectorAll('#ictl button, #irec select, #irec input, #irec button')].map(e => e.disabled);
             window.fetch = (u, o) => { if (o && o.method === 'POST') during.push(ctl()); return f(u, o) };
             const t = document.querySelector('#ictl textarea');
             try { t.value = 'FAIL'; await answerI(t.id.slice(4), 0) } finally { window.fetch = f }
             return {during, kept: t.value} }""")
-        page.wait_for_function("() => [...document.querySelectorAll('#ictl button, #ictl select')].every(e => !e.disabled)",
-                               timeout=10000)
+        page.wait_for_function("() => " + "[...document.querySelectorAll('#ictl button, #irec select, #irec input, #irec button')].map(e => e.disabled)" + ".every(d => !d)", timeout=10000)
         ok('a refused answer: the controls disabled while it runs and enabled after, the text kept',
-           flight == {'during': [[True, True, True]], 'kept': 'FAIL'} and stored()['status'] == 'open', flight)
+           flight == {'during': [[True] * 6], 'kept': 'FAIL'} and stored()['status'] == 'open', flight)
         page.fill(f'textarea#ans-{item}', '')
-        declined = page.evaluate("""async () => { const c = window.confirm; window.confirm = () => false;
-            const el = document.querySelector('#ictl select.sevsel');
-            try { el.value = 'low'; await sevSet(el) } finally { window.confirm = c } return el.value }""")
-        ok('severity declined: the control goes back', declined == 'blocking', declined)
+        page.select_option('#rec-sev', 'low')
+        page.fill('#rec-urg', 'the gate fails twice')
+        page.select_option('#rec-who', 'backup')
+        declined = page.evaluate("""async () => { const c = window.confirm, seen = []; window.confirm = m => { seen.push(m); return false };
+            try { await recSave(document.querySelector('#rec-go').dataset.id) } finally { window.confirm = c }
+            render(); return [seen, document.querySelector('#rec-sev').value, document.querySelector('#rec-who').value] }""")
+        ok('update declined: nothing sent; the three changes named, still there to change', stored()['severity'] == 'blocking'
+           and declined[1:] == ['low', 'backup'] and 'urgent if: none → the gate fails twice' in declined[0][0]
+           and 'assigned to: planner → backup' in declined[0][0], declined)
+        page.evaluate("() => { RD = null; render() }")
         dialogs.clear()
         page.click('#ictl button:has-text("resolve")')
         page.wait_for_selector('#toast:has-text("resolution first")', timeout=10000)
@@ -480,12 +502,10 @@ def check_issues(p, tmp, fails, ro_port):
         page.wait_for_selector('#niform', timeout=10000)
         ok('an older 10km: the form says why, disabled', 'issues.create' in page.inner_text('#niro') and page.is_disabled('#ni-go'))
         page.goto(f'http://127.0.0.1:{port}/?loop=old#/issue/{item}')
-        page.wait_for_selector('#ictl select.sevsel', timeout=10000)
-        ok("an older 10km: the severity control is disabled with why; answer and resolve stay",
-           page.is_disabled('#ictl select.sevsel') and 'issues.update' in page.inner_text('#ictl .ro')
-           and page.is_disabled('#followup')
-           and 'issues.update' in (page.get_attribute('#ictl select.sevsel', 'title') or '')
-           and buttons() == ['answer', 'resolve'] and page.is_enabled('#ictl button:has-text("resolve")'))
+        page.wait_for_selector('#irec #recro', timeout=10000)
+        ok("an older 10km: the record's values as text, with why; answer and resolve stay",
+           page.locator('#irec select, #irec input, #irec button').count() == 0 and 'issues.update' in page.inner_text('#recro')
+           and page.is_disabled('#followup') and buttons() == ['answer', 'resolve'] and page.is_enabled('#ictl button:has-text("resolve")'))
         page.goto(f'http://127.0.0.1:{port}/?loop=old#/issues')
         page.wait_for_selector('main tr.r', timeout=10000)
         ok('an older 10km: the issues list has no severity control', page.locator('main select.sevsel').count() == 0)
@@ -1143,6 +1163,278 @@ def check_budget(p, tmp, fails, port):
         app.close()
 
 
+RECORD_ISSUE = {'id': 30, 'type': 'backlog', 'title': 'Tidy the release notes', 'description': 'Group them by area.',
+                'assigner_session': None, 'assigner_role': 'operator', 'assignee_role': 'planner', 'severity': 'low',
+                'urgent_if': None, 'status': 'open', 'resolution': None, 'created_at': '2026-11-20T12:00:00Z',
+                'answered_at': None, 'resolved_at': None, 'branch': None}
+MANY_GATES = [{'session': f'cycle{i}-worker1-zz', 'cycle': i, 'repo': 'proj', 'command': 'make test', 'rc': 1, 'killed': False,
+               'started_at': '2026-11-22T10:00:00Z', 'ended_at': '2026-11-22T10:01:00Z', 'secs': 60.0, 'log_tail': 'FAILED',
+               'log_truncated': False} for i in range(25, 0, -1)]      # 25 failed runs, newest first: two pages and a bit
+HEALTH_NOW = 1795392000              # the page's clock in check_health: 2026-11-23T00:00:00Z
+BACKOFF = [{'role': 'worker', 'strikes': 3, 'held_until': '2026-11-23T00:05:00Z', 'limit': 8},   # held: 5 minutes left
+           {'role': 'planner', 'strikes': 1, 'held_until': None, 'limit': 8}]
+LOW_DISK = {'load': [6.5, 4.25, 3.0], 'cpus': 4, 'mem_total': 8 * 2 ** 30, 'mem_available': 2 * 2 ** 30,
+            'disk_total': 100 * 10 ** 9, 'disk_free': 8 * 10 ** 9,              # 8% free: under 10%, so low
+            'cpu': {'busy': 1000, 'total': 4000}, 'cpu_step': {'busy': 25, 'total': 100}}   # 25% CPU between readings
+
+
+def check_health(p, tmp, fails):
+    """Loop health with --allow-actions (the page's clock fixed at HEALTH_NOW): the launch backoff banner (a held role
+    with its time left, one not held); the host monitor, graphed from readings kept in the page, at most HOST_MAX, and
+    amber for a low disk; the Gate failures page and a cycle's own failed runs, their log tails as text; setting the
+    budget, asked first with its command; a loop stopped at the strike limit, resumed from the banner (which ends the
+    streaks); and a loop whose 10km has none of these."""
+    def ok(where, cond, detail=''):
+        if errors:
+            fails.append(f'{where}: {errors[:]}')
+            errors.clear()
+        print(f'  {"ok  " if cond else "FAIL"} {where}')
+        if not cond:
+            fails.append(f'{where}: {detail}')
+
+    with open(os.path.join(HERE, 'golden_status', 'rich.json'), encoding='utf-8') as f:
+        st = json.load(f)
+    st['budget'] = BUDGET
+    loops, files = [], {}
+    for lid, fixture, extra, data in (
+            ('alpha', 'basic', [], {'launch_backoff': BACKOFF, 'host': LOW_DISK, 'issues': [RECORD_ISSUE]}),
+            ('beta', 'fresh', ['--stopped', 'launch backoff: 8 strikes of worker in a row'],
+             {'launch_backoff': [{'role': 'worker', 'strikes': 8, 'held_until': None, 'limit': 8}], 'gates': MANY_GATES}),
+            ('old', 'basic', ['--pre-m118', '--narrow'], {})):
+        sp, fp = os.path.join(tmp, lid + '-hstatus.json'), os.path.join(tmp, lid + '-health.json')
+        with open(sp, 'w', encoding='utf-8') as f:
+            json.dump(st, f)
+        with open(fp, 'w', encoding='utf-8') as f:
+            json.dump(dict({'sessions': {}, 'issues': []}, **data), f)
+        files[lid] = fp
+        loops.append(Loop(lid, lid, '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--golden', os.path.join(GOLDEN, fixture),
+                                                    '--sessions', fp, '--status', sp, '--status-writes'] + extra))
+    app = App({'allow_actions': True, 'operator': 'alice', 'state_dir': os.path.join(tmp, 'state-health')}, loops)
+    httpd = serve(app, '127.0.0.1', 0)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    b = p.chromium.launch()
+    page = b.new_page(viewport={'width': 1400, 'height': 1000})
+    errors, dialogs = [], []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('console', lambda m: m.type == 'error' and errors.append(m.text))
+    page.on('dialog', lambda dg: (dialogs.append(dg.message), dg.accept()))
+    hosts = []                              # the page's host.stats requests, by loop
+    page.on('request', lambda r: r.url.endswith('/host') and hosts.append(urllib.parse.urlparse(r.url).path.split('/')[2]))
+    try:
+        page.clock.set_fixed_time(HEALTH_NOW)
+        page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/')
+        page.wait_for_selector('#backoff', timeout=10000)
+        txt = page.inner_text('#backoff')
+        ok('dashboard: no loop root in the header', page.inner_text('main .crumb') == 'DASHBOARD')
+        ok('backoff: each role with strikes, of the limit; a held one with its time left',
+           'worker: 3 of 8 strikes, held until' in txt and '(5m left)' in txt and 'planner: 1 of 8 strikes, not held' in txt
+           and page.locator('#bostop').count() == 0, txt)
+        page.wait_for_selector('#host #chHostDisk canvas', timeout=10000)
+        h = page.evaluate("""() => ({load: document.querySelector('#hload').innerText, mem: document.querySelector('#hmem').innerText,
+            onereading: !document.querySelector('#hcpu'), disk: document.querySelector('#hdisk').className, dtext: document.querySelector('#hdisk').innerText,
+            free: document.querySelector('#hfree').innerText, avail: document.querySelector('#hmem').nextElementSibling.innerText,
+            low: !!document.querySelector('#hlow') && document.querySelector('#hlow').innerText,
+            charts: ['chHostLoad', 'chHostMem', 'chHostDisk'].every(id => document.querySelector('#' + id + ' canvas'))})""")
+        ok('dashboard: no host caption', page.locator('#host .cap').count() == 0 and 'host.stats' not in page.inner_text('main'))
+        ok('host: one reading, so load on its CPUs; memory used, a low disk in amber, each graphed',
+           h['onereading'] and h['load'].startswith('6.50') and 'on 4 CPUs' in h['load'] and h['mem'] == '6.0 GiB used of 8.0 GiB · 75% used'
+           and h['avail'] == '2.0 GiB available (25%)' and h['dtext'] == '85.7 GiB used of 93.1 GiB · 92% used'
+           and h['free'] == '7.5 GiB free (8%)' and 'amber' in h['disk'].split() and 'under 10% or 4.7 GiB free' in h['low']
+           and h['charts'], h)
+        n = page.evaluate("async () => { const n = HOST[LOOP].length; await hostPoll(true); await hostPoll(true); return [n, HOST[LOOP].length] }")
+        ok('host: each reading is a point, kept in the page', n[1] == n[0] + 2, n)
+        c = page.evaluate("""() => ({lead: document.querySelector('#hcpu').innerText, load: document.querySelector('#hload').innerText,
+            h2: document.querySelector('#host h2').textContent, series: echarts.getInstanceByDom(document.querySelector('#chHostLoad'))
+                .getOption().series[0].data.map(d => d[1]),
+            reset: (() => { const a = {cpu: {busy: 50, total: 100}}; return [cpuPct(a, {cpu: {busy: 40, total: 200}}),
+                cpuPct(a, {cpu: {busy: 60, total: 100}}), cpuPct(a, {cpu: null}), cpuPct({}, a), cpuPct(a, {cpu: {busy: 75, total: 200}})] })()})""")
+        ok('host: CPU % from two readings leads, graphed 0-100; the load second; resets skipped',
+           c['lead'] == '25% CPU' and c['load'] == 'load 6.50 on 4 CPUs · 1, 5, 15 min: 6.50 · 4.25 · 3.00' and c['h2'] == 'CPU'
+           and c['series'] == [25, 25] and c['reset'] == [None, None, None, None, 25], c)
+        if SHOTS:
+            page.locator('#host').screenshot(path=os.path.join(SHOTS, 'health-cpu.png'))
+        kept = page.evaluate("""() => { const P = HOST[LOOP], x = P[P.length - 1];
+            hostAdd(LOOP, Object.assign({}, x, {at: x.at + 10, cpu: {busy: 0, total: 0}})); hostRedraw();   // counters reset
+            const after = [document.querySelector('#host h2').textContent, document.querySelector('#hcpu').innerText];
+            HOST.zz = []; const add = (at, b, t) => { hostAdd('zz', {at, cpu: {busy: b, total: t}}); return HOST.zz[HOST.zz.length - 1].cpu_pct };
+            return {after, gap: [add(1000, 0, 0), add(1000 + 4 * HOST_EVERY, 10, 40), add(1000 + 9 * HOST_EVERY, 20, 80)]} }""")
+        ok('host: a reset point keeps the CPU box; no CPU % across a pause of polling',
+           kept['after'] == ['CPU', '25% CPU'] and kept['gap'] == [None, 25, None], kept)
+        cap = page.evaluate("() => { const x = HOST[LOOP][0]; for (let i = 1; i <= HOST_MAX + 10; i++) hostAdd(LOOP, Object.assign({}, x, {at: 2e9 + i}));"
+                            " hostRedraw(); return [HOST[LOOP].length, HOST_MAX, document.querySelectorAll('#host canvas').length] }")
+        ok('host: at most HOST_MAX points', cap[0] == cap[1] and cap[2] >= 3, cap)
+        n0 = len(hosts)
+        page.evaluate("async () => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});"
+                      " await hostPoll(true); await hostPoll(); delete document.hidden;"
+                      " go('metrics'); await hostPoll(true); await hostPoll(); go('dash') }")
+        ok('host: never read while the page is hidden, nor off the dashboard', len(hosts) == n0, hosts[n0:])
+        page.evaluate("() => { history.pushState(null, '', loopURL('beta', '#/')); switchLoop('beta', true) }")
+        page.wait_for_function("() => LOOP === 'beta' && S && HOST.beta && HOST.beta.length", timeout=10000)
+        page.evaluate("() => { history.pushState(null, '', loopURL('alpha', '#/')); switchLoop('alpha', true) }")
+        page.wait_for_function("() => LOOP === 'alpha' && S && document.querySelector('#host canvas')", timeout=10000)
+        page.evaluate("async () => { await load(); await hostPoll() }")
+        ok("host: each loop's own interval: switching loops forces no reading",
+           hosts[n0:] == ['beta'] and page.evaluate('HOST.alpha.length') == cap[1], hosts[n0:])
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, 'health-dashboard.png'), full_page=True)
+        page.click('#tree .it:has-text("Gate failures")')
+        page.wait_for_selector('#gtab', timeout=10000)
+        g = page.evaluate("""() => ({h1: document.querySelector('main h1').textContent, rows: document.querySelectorAll('#gtab tr.gl').length,
+            heads: [...document.querySelectorAll('#gtab th')].map(h => h.textContent.replace(' ⇄', '')),
+            pre: document.querySelectorAll('main pre').length, killed: document.querySelectorAll('#gtab .tag.expired').length,
+            more: !!document.querySelector('#gmore'), main: document.querySelector('main').innerText,
+            links: [...document.querySelectorAll('#gtab a')].map(a => a.getAttribute('href'))})""")
+        ok('gates: a compact list of the latest failed runs, newest first, without logs or a load more for 3',
+           g['h1'] == 'The latest 3 failed gate runs' and g['rows'] == 3 and g['pre'] == 0 and g['killed'] == 1
+           and g['heads'] == ['when', 'cycle', 'session', 'repo', 'command', 'result'] and not g['more']
+           and 'gates.jsonl' not in g['main'] and '#/session/cycle3-worker1-cccc' in g['links'] and '#/cycle/3' in g['links'], g)
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, 'health-gates.png'), full_page=True)
+        page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/session/cycle3-worker1-cccc')
+        page.wait_for_selector('#sgates', timeout=10000)
+        sg = page.evaluate("""() => { const t = document.querySelector('#sgates').parentNode;
+            return {h2: document.querySelector('#sgates').textContent, pre: [...t.querySelectorAll('pre.gtail')].map(p => p.textContent),
+                    tags: t.querySelectorAll('pre b').length, gone: t.querySelectorAll('tr.glog .dim').length,
+                    heads: [...t.querySelectorAll('th')].map(h => h.textContent.replace(' ⇄', ''))} }""")
+        ok("gates: a session's page lists its own, with their logs as text",
+           sg['h2'] == 'FAILED GATE RUNS · 2' and len(sg['pre']) == 1 and '<b>AssertionError</b>' in sg['pre'][0] and sg['tags'] == 0
+           and sg['gone'] == 1 and sg['heads'] == ['when', 'cycle', 'repo', 'command', 'result', 'took'], sg)
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, 'health-session-gates.png'), full_page=True)
+        page.goto(f'http://127.0.0.1:{port}/?loop=beta#/gates')
+        page.wait_for_selector('#gmore', timeout=10000)
+        first = page.locator('#gtab tr.gl').count()
+        new = dict(MANY_GATES[0], session='cycle26-worker1-zz', cycle=26)      # a run fails before load more
+        with open(files['beta'], encoding='utf-8') as f:
+            d = json.load(f)
+        d['gates'] = [new] + d['gates']
+        with open(files['beta'], 'w', encoding='utf-8') as f:
+            json.dump(d, f)
+        asked = []
+        page.on('request', lambda r: '/gates' in r.url and asked.append(urllib.parse.urlparse(r.url).query))
+        page.click('#gmore')
+        page.wait_for_function("() => document.querySelectorAll('#gtab tr.gl').length === 26", timeout=10000)
+        sess = page.evaluate("[...document.querySelectorAll('#gtab tr.gl td:nth-child(3)')].map(t => t.textContent)")
+        ok('gates: 20, then 20 more, read in one request; a run failing meanwhile shows once', first == 20
+           and page.locator('#gmore').count() == 0 and sess == ['cycle26-worker1-zz'] + [r['session'] for r in MANY_GATES]
+           and asked and set(asked) == {'pages=2'} and page.inner_text('main h1') == 'The latest 26 failed gate runs', (first, asked, sess[:3]))
+        page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/issue/30')
+        page.wait_for_selector('#irec #rec-go', timeout=10000)
+        rec = page.evaluate("""() => ({who: [...document.querySelectorAll('#rec-who option')].map(o => o.textContent),
+            sel: document.querySelector('#rec-who').value, ictl: !!document.querySelector('#ictl select')})""")
+        ok('issue record: severity, urgent_if and "assigned to" (the roles and schedules, the current one chosen)',
+           rec['who'] == ['planner', 'curator', 'operator', 'auditor (schedule)', 'backup (schedule)'] and rec['sel'] == 'planner'
+           and not rec['ictl'] and page.input_value('#rec-sev') == 'low' and page.input_value('#rec-urg') == '', rec)
+        dialogs.clear()
+        page.select_option('#rec-sev', 'high')
+        page.fill('#rec-urg', 'the release slips')
+        page.select_option('#rec-who', 'backup')
+        page.click('#rec-go')
+        page.wait_for_function("() => { const i = issueRec('30'); return i && i.assignee_role === 'backup' && document.querySelector('#rec-who')"
+                               " && document.querySelector('#rec-who').value === 'backup' && !document.querySelector('#rec-go').disabled }",
+                               timeout=10000)
+        ok('issue record: one update, asked first with the command, then the loop\'s values',
+           len(dialogs) == 1 and "msm issue update 30 '{\"severity\":\"high\",\"urgent_if\":\"the release slips\",\"assignee_role\":\"backup\"}'"
+           in dialogs[0] and page.input_value('#rec-sev') == 'high' and page.input_value('#rec-urg') == 'the release slips'
+           and 'Assigned to the backup' not in page.inner_text('main'), dialogs)
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, 'health-issue.png'), full_page=True)
+        refused = page.evaluate("""async () => { const f = window.fetch, c = window.confirm, seen = []; window.confirm = m => { seen.push(m); return true };
+            RD.urgent_if = '  the release slips again ';   // the draft, set here: a re-render can't race a typed value
+            window.fetch = (u, o) => o && o.method === 'POST' ? Promise.resolve(new Response(JSON.stringify({code: 1, out: '', err: 'msm: refused',
+                argv: ['msm']}), {headers: {'Content-Type': 'application/json'}})) : f(u, o);
+            try { await recSave('30') } finally { window.fetch = f; window.confirm = c } render();
+            return [seen, document.querySelector('#rec-urg').value] }""")
+        ok('issue record: a refused update keeps the edits; urgent_if compared trimmed, and sent trimmed',
+           refused[1] == '  the release slips again ' and len(refused[0]) == 1
+           and '"urgent_if":"the release slips again"' in refused[0][0], refused)
+        same = page.evaluate("async () => { const c = window.confirm, seen = []; window.confirm = m => { seen.push(m); return false };"
+                             " RD.urgent_if = ' the release slips '; try { await recSave('30') } finally { window.confirm = c } return seen }")
+        clear = page.evaluate("async () => { const c = window.confirm, seen = []; window.confirm = m => { seen.push(m); return false };"
+                              " RD.urgent_if = ''; try { await recSave('30') } finally { window.confirm = c } RD = null; render(); return seen }")
+        ok('issue record: urgent_if unchanged but for spaces is no change; cleared is sent as null',
+           same == [] and len(clear) == 1 and '{"urgent_if":null}' in clear[0] and 'none (cleared)' in clear[0], (same, clear))
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/issue/3')
+        page.wait_for_selector('#recro', timeout=10000)
+        ok("issue record on an older 10km: severity only, the others as values, with why", page.locator('#rec-sev').count() == 1
+           and page.locator('#rec-urg, #rec-who').count() == 0 and 'needs a 10km update' in page.inner_text('#recro'))
+        cut = page.evaluate("() => gateRows([{session: 's<i>', cycle: 3, repo: 'r', command: '<x>', rc: 1, killed: false, ended_at: null,"
+                            " started_at: null, secs: null, log_tail: 'end <i>', log_truncated: true}])")
+        ok('gates: a cut log tail is marked, every field escaped', '<span class="dim">… </span>end &lt;i&gt;' in cut
+           and '&lt;x&gt;' in cut and '<i>' not in cut, cut)
+        nums = page.evaluate("[120, 12.5, 0.000001, 1e-7, 0.0001, 2.5e-5, 1e21].map(pyNum)")
+        ok("budget: the dialog's number as the server passes it on", nums == ['120', '12.5', '1e-06', '1e-07', '0.0001', '2.5e-05', '1e+21'], nums)
+        page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/cycle/3')
+        page.wait_for_selector('#cgates', timeout=10000)
+        ok("gates: a cycle's page lists its own", page.inner_text('#cgates') == 'FAILED GATE RUNS · 2'
+           and page.locator('.gtab tr.gr').count() == 2)
+        page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/cycle/2')
+        page.wait_for_function("() => C[LOOP + '|g:2'] && C[LOOP + '|g:2'].data", timeout=10000)
+        ok('gates: none on a cycle without failed runs', page.locator('#cgates').count() == 0)
+        page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/metrics')
+        page.wait_for_selector('#bud-total', timeout=10000)
+        dialogs.clear()
+        stuck = page.evaluate("async () => { BUD.k = null; BUD.dk = null; render(); history.pushState(null, '', loopURL('beta', '#/'));"
+                              " view = 'dash'; switchLoop('beta', true); await new Promise(r => { const t = setInterval(() => {"
+                              " if (!BUD.busy) { clearInterval(t); r() } }, 20) }); return BUD.k }")
+        page.evaluate("() => { history.pushState(null, '', loopURL('alpha', '#/metrics')); view = 'metrics'; switchLoop('alpha', true) }")
+        page.wait_for_selector('#bud-total[data-loop="alpha"]', timeout=10000)
+        ok("budget: an answer that comes for a loop no longer shown is asked again on coming back", stuck is None, stuck)
+        page.fill('#bud-total', '0')
+        page.click('#bud-go')
+        page.fill('#bud-total', '120')
+        page.click('#bud-go')
+        page.wait_for_function("() => ((document.querySelector('#budspent') || {}).innerText || '').includes('$120.00')",
+                               timeout=10000)
+        ok('budget: a number above 0, asked first with the command, then read again',
+           len(dialogs) == 1 and 'Set the budget of alpha to $120.00?' in dialogs[0] and 'previous total ($40.00)' in dialogs[0]
+           and 'Runs: 10km config set budget.total 120' in dialogs[0], dialogs)
+        if SHOTS:
+            page.locator('#budget').screenshot(path=os.path.join(SHOTS, 'health-budget.png'))
+        page.fill('#bud-total', '77')
+        page.evaluate("() => { history.pushState(null, '', loopURL('beta', '#/metrics')); view = 'metrics'; arg = null;"
+                      " switchLoop('beta', true) }")
+        page.wait_for_selector('#bud-total[data-loop="beta"]', timeout=10000)
+        page.evaluate("() => render()")
+        ok("budget: a total typed for one loop doesn't carry over to another",
+           page.input_value('#bud-total') == '' and page.get_attribute('#bud-total', 'data-loop') == 'beta')
+        dialogs.clear()
+        page.goto(f'http://127.0.0.1:{port}/?loop=beta#/')
+        page.wait_for_selector('#bostop', timeout=10000)
+        h1, txt = page.inner_text('main h1'), page.inner_text('#backoff')
+        ok('backoff: stopped at the strike limit, the reason shown, resume at hand',
+           'stopped: launch backoff: 8 strikes of worker in a row' in h1 and 'worker: 8 of 8 strikes, not held' in txt
+           and page.locator('#backoff .bo.red').count() == 1 and page.is_enabled('#boresume'), (h1, txt))
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, 'health-stopped.png'))
+        page.click('#boresume')
+        page.wait_for_function("() => (document.querySelector('#backoff') || {innerText: ''}).innerText.includes('no strikes now')",
+                               timeout=10000)
+        ok('backoff: resume asks first, saying it ends every streak; then no strikes',
+           len(dialogs) == 1 and "ends every role's streak of launch strikes (worker: 8)" in dialogs[0]
+           and 'Runs: 10km resume' in dialogs[0], dialogs)
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/')
+        page.wait_for_selector('#loopst', timeout=10000)
+        page.wait_for_function("() => S && S.features", timeout=10000)
+        ok('older 10km: no backoff banner, host monitor or Gate failures link',
+           page.locator('#backoff, #host, #gatesb').count() == 0 and page.locator('#tree .it:has-text("Gate failures")').count() == 0)
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/gates')
+        page.wait_for_selector('#gno', timeout=10000)
+        ok('older 10km: the Gate failures page says it needs a 10km update', 'needs a 10km update' in page.inner_text('#gno'))
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/cycle/3')
+        page.wait_for_selector('main h2:has-text("CURATOR")', timeout=10000)
+        ok('older 10km: no gate failures on a cycle page', page.locator('#cgates').count() == 0
+           and not page.evaluate("Object.keys(C).some(k => k.includes('|g:'))"))
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/metrics')
+        page.wait_for_selector('#budro', timeout=10000)
+        ok('older 10km: the budget control is off, with why', page.is_disabled('#bud-go') and 'budget.set' in page.inner_text('#budro'))
+    finally:
+        b.close()
+        httpd.shutdown()
+        app.close()
+
+
 # A stub of the browser's Notification: records each one; its permission is the page's localStorage 'stub-perm'
 # (default 'default'), and requestPermission grants it.
 NOTIFY_STUB = """(() => { window.NOTES = []; window.ASKED = 0;
@@ -1380,6 +1672,7 @@ def main():
             check_schedules(p, tmp, fails, port)
             check_issues(p, tmp, fails, port)
             check_budget(p, tmp, fails, port)
+            check_health(p, tmp, fails)
             check_notify(p, tmp, fails)
         httpd.shutdown()
         app.close()

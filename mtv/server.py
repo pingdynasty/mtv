@@ -7,6 +7,9 @@
     GET  /api/<loop>/{cycles,issues,cycle,task,issue,sessions,session,metrics,timeline,docs,log}
     GET  /api/<loop>/schedules      schedules.list's rows (loops.schedule), or `unsupported` with why
     GET  /api/<loop>/status         status.get's object as `status` (10km 0.2), else status.report's text
+    GET  /api/<loop>/gates?pages=N  gates.failures (M120): the latest N * GATES_PAGE (at most GATES_MAX), without logs, with `more`;
+                                    ?cycle= or ?session=: those runs, with their logs; or `unsupported` with why
+    GET  /api/<loop>/host           host.stats (M121), or `unsupported` with why
     GET  /api/<loop>/worktrees?name=<session>    sessions.worktrees, with explicit limits (M84)
     GET  /api/<loop>/opsession?name=<session>    an operator session's page: state and worktrees
     GET  /api/<loop>/opsessions                  operator sessions' states, for the dashboard's sessions
@@ -42,9 +45,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 from . import __version__
-from .actions import ISSUE_ACTIONS, SCHEDULE_ACTIONS, Actions, build, issue_id
+from .actions import BUDGET_ACTIONS, ISSUE_ACTIONS, ISSUE_UPDATE, SCHEDULE_ACTIONS, Actions, build, issue_id
 from .client import ToolError
-from .loops import SCHEDULE_TOOLS, SCHEDULE_WRITE_TOOLS, STATUS_TOOL, TERMINAL_TOOLS, LoopUnavailable, schedule
+from .loops import (GATES_TOOL, HOST_TOOL, SCHEDULE_TOOLS, SCHEDULE_WRITE_TOOLS, STATUS_TOOL, TERMINAL_TOOLS,
+                    LoopUnavailable, schedule)
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
@@ -59,6 +63,11 @@ SESSION_NAME = re.compile(r'[A-Za-z0-9._-]+')
 OPERATOR_NAME = re.compile(r'operator-(.+)-[^-]+')   # operator-<user>-<suffix> (10km's docs/usage.md)
 MAX_COMMITS = 50           # sessions.worktrees' limits, passed explicitly (M84)
 MAX_FILES = 200
+GATES_PAGE = 20            # gates.failures (M120): the Gate failures page shows this many more at each load more
+GATES_LIMIT = 50           # a cycle's or session's latest failed runs (10km caps limit at 200) ...
+GATE_TAIL = 2000           # ... with the last 2000 bytes of each log (10km caps tail_bytes at 65536)
+GATES_MAX = 200            # 10km's cap on limit: on a 10km without offset or session, the most mtv can see
+UPDATE = 'needs a 10km update'
 ISSUES_FOR_SESSION = 50    # open issues naming a session, listed on its page
 TERM_POLL = 65536          # sessions.terminal_read's max_bytes for the page's polls (M97)
 TERM_REPLAY = 1 << 20      # opening the page replays the last 1 MB of terminal.log (spec §4 task B)
@@ -127,7 +136,12 @@ class NotFound(Exception):
 
 def _int(v):
     s = str(v if v is not None else '').strip()
-    return int(s) if s.lstrip('-').isdigit() else None
+    if not s.lstrip('-').isdigit():
+        return None
+    try:
+        return int(s)
+    except ValueError:  # isdigit() also accepts digits int() refuses, such as '²'
+        return None
 
 
 def _num(v):
@@ -145,8 +159,11 @@ def _page(a):
     return max(0, off), min(PAGE_MAX, max(1, lim))
 
 
-# The actions-state key of each optional issue action (the page reads S.actions.severity, .create).
-ISSUE_STATE = {'issue-severity': 'severity', 'issue-create': 'create'}
+# The actions-state key of each optional action and its tool (the page reads S.actions.severity, .create,
+# .budget): a loop whose server lacks the tool has that action off, with the reason, and keeps the others.
+OPTIONAL_STATE = {'issue-severity': 'severity', 'issue-update': 'update', 'issue-create': 'create',
+                  'budget-set': 'budget'}
+OPTIONAL_TOOLS = dict(ISSUE_ACTIONS, **BUDGET_ACTIONS)
 
 
 class App:
@@ -179,9 +196,21 @@ class App:
         st['sessions'] = self.sessions_state(loop, st)
         st['terminal'] = self.terminal_state(loop, st['sessions'])
         st['schedules'] = self.schedules_state(loop, st)
-        for cmd, tool in ISSUE_ACTIONS.items():          # M117 and issues.create: st['severity'], st['create']
-            st[ISSUE_STATE[cmd]] = self.optional_state(loop, st, (tool,))
+        for cmd, tool in OPTIONAL_TOOLS.items():         # M117, issues.create, M119: st['severity'], ['create'], ['budget']
+            st[OPTIONAL_STATE[cmd]] = self.optional_state(loop, st, (tool,))
+        st['update']['fields'] = self.update_fields(loop) if st['update']['enabled'] else []
         return st
+
+    def update_fields(self, loop):
+        """What the issue page's record may change: issues.update's parameters among ISSUE_UPDATE (severity
+        alone on a 10km before urgent_if and assignee_role)."""
+        params = loop.tool_params('issues.update') if loop is not None else set()
+        return [k for k in ISSUE_UPDATE if k in params] or ['severity']
+
+    def features(self, loop):
+        """{gates, host}: whether the loop's server has gates.failures (M120) and host.stats (M121);
+        the page shows the Gate failures link and the host monitor only then."""
+        return {'gates': loop.has_tool(GATES_TOOL), 'host': loop.has_tool(HOST_TOOL)}
 
     def optional_state(self, loop, st, tools):
         """{enabled, reason}: whether the page may use optional write tools (actions on, and the
@@ -246,11 +275,14 @@ class App:
             c = self._live.get(loop.id)
         ch = loop.call('loop.changes', {'since': c['token']} if c else {})
         actions = self.actions_state(loop)
+        features = self.features(loop)
         tenkm = loop.version()
-        if c and not ch.get('changed') and c['actions'] == actions and c['tenkm'] == tenkm:
+        if (c and not ch.get('changed') and c['actions'] == actions and c['features'] == features
+                and c['tenkm'] == tenkm):
             return c['body'], c['etag']
         d = loop.call('loop.live')
         d['actions'] = actions
+        d['features'] = features
         d['loops'] = [{'id': i, 'name': self.loops[i].name} for i in self.order]
         d['version'] = __version__                                 # mtv's
         d['tenkm'] = tenkm                                         # the loop's 10km: {version, commit} or null
@@ -258,7 +290,7 @@ class App:
         body = json.dumps(d, default=str, separators=(',', ':')).encode()
         etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
         with self._lock:
-            self._live[loop.id] = {'token': ch.get('token'), 'actions': actions, 'tenkm': tenkm,
+            self._live[loop.id] = {'token': ch.get('token'), 'actions': actions, 'features': features, 'tenkm': tenkm,
                                    'body': body, 'etag': etag}
         return body, etag
 
@@ -362,6 +394,14 @@ class App:
             return self.get(loop, 'sessions.log', {'name': name, 'tail_bytes': LOG_TAIL})
         if path == 'status':                                         # M114, else M56
             return self.status(loop)
+        if path == 'gates':                                          # M120
+            if not loop.has_tool(GATES_TOOL):
+                return {'rows': [], 'unsupported': f"This loop's 10km has no gate failures ({GATES_TOOL}): it {UPDATE}."}
+            return self.gates(loop, a)
+        if path == 'host':                                           # M121
+            if not loop.has_tool(HOST_TOOL):
+                return {'unsupported': f"This loop's 10km has no host monitor ({HOST_TOOL}): it {UPDATE}."}
+            return self.health(loop, HOST_TOOL, {})
         if path == 'worktrees':                                      # M84
             name = a.get('name') or ''
             if not SESSION_NAME.fullmatch(name):
@@ -386,6 +426,44 @@ class App:
         if path == 'opsessions':
             return self.op_sessions(loop)
         raise NotFound('not found')
+
+    def gates(self, loop, a):
+        """gates.failures for the page: with `cycle` or `session`, that one's latest GATES_LIMIT runs with their
+        logs; else the latest `pages` * GATES_PAGE runs, at most GATES_MAX, without logs, in one call (so a run
+        failing between two loads more can't show twice), and `more` when there are earlier ones within GATES_MAX.
+        gates.failures' `offset` isn't used: the list reaches back GATES_MAX runs. On a 10km whose gates.failures
+        lacks `session`, a session's runs are found among the latest GATES_MAX."""
+        params = loop.tool_params(GATES_TOOL)
+        cycle, session = _int(a.get('cycle')), a.get('session') or ''
+        if session and not SESSION_NAME.fullmatch(session):
+            return {'rows': []}
+        if cycle is not None or session:
+            args = {'limit': GATES_LIMIT, 'tail_bytes': GATE_TAIL}
+            if cycle is not None:
+                args['cycle'] = cycle
+            if session and 'session' in params:
+                args['session'] = session
+            elif session:
+                args['limit'] = GATES_MAX
+            r = self.health(loop, GATES_TOOL, args)
+            if session and 'session' not in params and 'rows' in r:
+                r['rows'] = [x for x in r['rows'] if x.get('session') == session][:GATES_LIMIT]
+            return r
+        want = min(GATES_MAX, max(1, _int(a.get('pages')) or 1) * GATES_PAGE)
+        r = self.health(loop, GATES_TOOL, {'limit': min(GATES_MAX, want + 1), 'tail_bytes': 0})
+        if 'rows' not in r:
+            return r
+        rows = r['rows']
+        return {'rows': [{k: v for k, v in x.items() if k not in ('log_tail', 'log_truncated')} for x in rows[:want]],
+                'more': len(rows) > want}
+
+    def health(self, loop, tool, args):
+        """gates.failures or host.stats; their failure (isError: say, a sysctl that timed out) as
+        `error` with its reason, for the page to show, not a 404."""
+        try:
+            return loop.call(tool, args)
+        except ToolError as e:
+            return {'error': str(e)}
 
     def status(self, loop):
         """The status view's report: from status.get (10km 0.2, M114) as `status`, the object
@@ -740,8 +818,12 @@ def make_handler(app):
             if action.cmd in SCHEDULE_ACTIONS:                       # M116
                 if not st['schedules']['enabled']:
                     return self.send(403, {'error': st['schedules']['reason'], 'argv': action.argv})
-            if action.cmd in ISSUE_ACTIONS and not st[ISSUE_STATE[action.cmd]]['enabled']:
-                return self.send(403, {'error': st[ISSUE_STATE[action.cmd]]['reason'], 'argv': action.argv})
+            if action.cmd in OPTIONAL_TOOLS and not st[OPTIONAL_STATE[action.cmd]]['enabled']:
+                return self.send(403, {'error': st[OPTIONAL_STATE[action.cmd]]['reason'], 'argv': action.argv})
+            extra = sorted(set(action.arguments) - {'id'} - set(st['update']['fields'])) if action.cmd == 'issue-update' else []
+            if extra:                                       # a 10km whose issues.update takes severity only
+                return self.send(403, {'error': f"The loop's issues.update doesn't take {', '.join(extra)}: it needs a "
+                                                '10km update.', 'argv': action.argv})
             if action.cmd in TERMINAL_CMDS and not st['terminal']['enabled']:
                 return self.send(403, {'error': st['terminal']['reason'], 'argv': action.argv})
             if action.cmd in LEASED and not app.holds(loop, p.get('name'), p.get('lease')):

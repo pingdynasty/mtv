@@ -2,7 +2,7 @@
 
     python3 tests/fake_loop_server.py --golden tests/golden/basic [--record FILE]
         [--read-only] [--die-file FILE] [--token-file FILE] [--supported V] [--drop TOOL]...
-        [--status FILE] [--status-gate FIFO] [--server-version V] [--v03]
+        [--status FILE] [--status-gate FIFO] [--status-writes] [--server-version V] [--v03] [--pre-m118]
 
 Read tools (spec §2) answer with tests/golden/<fixture>/ files, mtv 0.1's output,
 wrapped as 10km wraps non-object values (M41) and with cycles' `imported` (M73):
@@ -27,6 +27,17 @@ issues.get answers for each; loop.live adds the file's open escalations and coun
 --read-only, M31) return {code, stdout, stderr, secs}, stdout being the call as
 JSON; a write whose `resolution` or `title` is `FAIL` exits 1 (isError with the
 result, M34).
+
+Loop health is the 10km after 0.5's (M118-M121): loop.live has `launch_backoff`, the --sessions
+file's "launch_backoff" ([] without it), which loop.resume empties (R401: resume ends every
+streak); gates.failures answers from the golden gates.failures file (no rows without one), its
+rows filtered by `cycle` and cut to `limit` as 10km does (tail_bytes is not applied: the golden
+logs are short); host.stats answers with the --sessions file's "host", else the golden host.stats
+file, else HOST, its `at` the time of the call; budget.set (a number above 0, else isError as 10km's)
+runs nothing, and with --status-writes sets the --status file's budget total (and its percent).
+gates.failures takes `session` and `offset` and issues.update `urgent_if` and `assignee_role` (their
+inputSchemas list them, PARAMS: the 10km after 0.5's); --narrow makes them 10km main's of M117 and M120,
+without those, refusing them. --fail TOOL makes that tool answer isError (a failure with its reason). --pre-m118 makes it a 10km before them: no launch_backoff, gates.failures, host.stats or budget.set.
 
 --status FILE makes it a 10km 0.2 server: it lists status.get (M114), which answers with
 the file (tests/golden_status/: `10km status --json` of a fixture loop), and a missing file
@@ -95,6 +106,7 @@ import os
 import re
 import sys
 import threading
+import time
 
 import fake_mcp_server as fake
 from fixtures import MTV01_ISSUE_IDS
@@ -102,12 +114,16 @@ from fixtures import MTV01_ISSUE_IDS
 READ = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles.get', 'tasks.get',
         'issues.list', 'issues.get', 'schedules.list', 'schedules.get', 'sessions.get', 'sessions.search', 'sessions.log',
         'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
-        'status.report', 'sessions.terminal_read')
+        'status.report', 'sessions.terminal_read', 'gates.failures', 'host.stats')
 WRITE = ('issues.answer', 'issues.resolve', 'issues.update', 'issues.create', 'loop.stop', 'loop.kill',
          'loop.resume', 'loop.start', 'loop.dispatch', 'sessions.done', 'sessions.stop_agent',
          'sessions.cancel', 'sessions.start_one_shot', 'sessions.start_interactive',
          'sessions.restart_interactive', 'sessions.terminal_write', 'sessions.terminal_resize',
-         'schedules.create', 'schedules.update', 'schedules.run')
+         'schedules.create', 'schedules.update', 'schedules.run', 'budget.set')
+HEALTH_TOOLS = ('gates.failures', 'host.stats', 'budget.set')     # M119-M121: none with --pre-m118
+# host.stats (M121) when neither the --sessions file nor the golden files give it: a host with room to spare
+HOST = {'load': [0.5, 0.75, 1.0], 'cpus': 8, 'mem_total': 16 * 2 ** 30, 'mem_available': 6 * 2 ** 30,
+        'disk_total': 500 * 10 ** 9, 'disk_free': 200 * 10 ** 9, 'cpu': None, 'at': 0}
 SCHEDULE_TOOLS = ('schedules.list', 'schedules.get', 'schedules.create', 'schedules.update', 'schedules.run')
 # loop.live's schedules rows (M115): a schedules.list row's
 LIVE_SCHEDULE = ('name', 'enabled', 'due_at', 'last_session', 'last_started_at', 'last_ended_at', 'last_status')
@@ -123,6 +139,7 @@ ISSUE_SHORT = ('id', 'type', 'title', 'assigner_session', 'assigner_role', 'assi
 ISSUE_FILTERS = ('type', 'status', 'severity', 'assignee_role', 'assigner_role')
 V03 = False
 STOPPED = None        # --stopped REASON: loop.live's loop is stopped, with that reason ('' for none)
+PRE_M118 = False      # --pre-m118: a 10km before loop health (M118-M121)
 _record_lock = threading.Lock()
 STATUS_GATE = None
 GATE_TIMEOUT = 60.0
@@ -265,6 +282,44 @@ def golden_schedules(golden):
         return []
 
 
+def gate_failures(golden, args, rows=None):
+    """gates.failures (M120) from the golden file, or the --sessions file's "gates" rows (newest first): those
+    of `cycle` and `session` when given, from `offset`, at most `limit` (default 20, capped at 200)."""
+    if rows is None:
+        try:
+            rows = load(golden, 'gates.failures')['rows']
+        except Missing:
+            rows = []
+    if args.get('cycle') is not None:
+        rows = [r for r in rows if r.get('cycle') == args['cycle']]
+    if args.get('session') is not None:
+        rows = [r for r in rows if r.get('session') == args['session']]
+    lim, off = args.get('limit'), max(0, args.get('offset') or 0)
+    return {'rows': rows[off:off + min(200, max(1, 20 if lim is None else lim))]}
+
+
+HOST_CALLS = [0]
+
+
+def host_stats(golden, override=None):
+    """host.stats (M121): the override (the --sessions file's "host"), else the golden file, else HOST;
+    `at` now, as a real server reads it at the call. Its cpu counters ({busy, total}) stand still, unless
+    the override has "cpu_step" ({busy, total}, the fake's own): each call then adds it once more, so
+    each two readings give CPU % = busy / total of the step."""
+    if override is None:
+        try:
+            override = load(golden, 'host.stats')
+        except Missing:
+            override = HOST
+    out = dict(HOST, **dict(override, at=round(time.time(), 3)))
+    step = out.pop('cpu_step', None)
+    if step and isinstance(out.get('cpu'), dict):
+        n = HOST_CALLS[0]
+        HOST_CALLS[0] += 1
+        out['cpu'] = {k: out['cpu'][k] + n * step[k] for k in ('busy', 'total')}
+    return out
+
+
 def read(golden, tool, args, token_file, status_file=None, issues=(), schedules=None):
     if tool == 'loop.changes':
         token = 't0'
@@ -281,6 +336,8 @@ def read(golden, tool, args, token_file, status_file=None, issues=(), schedules=
             raise Missing('no database')
         with open(status_file, encoding='utf-8') as f:
             return json.load(f)
+    if tool == 'gates.failures':
+        return gate_failures(golden, args)
     if schedules is None:
         schedules = golden_schedules(golden)
     if tool == 'schedules.list':
@@ -345,6 +402,8 @@ def read(golden, tool, args, token_file, status_file=None, issues=(), schedules=
         v['backlog'] = [numbered(r) for r in v['backlog']]
         if not V03:                      # M115: schedules where 0.4 had audits
             v['schedules'] = [{k: r.get(k) for k in LIVE_SCHEDULE} for r in schedules]
+        if not PRE_M118:                 # M118: no role has strikes (the --sessions file may give some)
+            v['launch_backoff'] = []
         c = v['counts']
         for i in issues:                 # the file's issues: escalations and counts, as 10km's live()
             key = f"{i['type']}:{i['status']}"
@@ -441,13 +500,33 @@ class Sessions:
             if i is None:
                 return None
             if tool == 'issues.update':
-                i['severity'] = args['severity']
+                for k in ('severity', 'urgent_if', 'assignee_role'):
+                    if k in args:
+                        i[k] = (args[k] or None) if k == 'urgent_if' else args[k]     # '' clears urgent_if
             else:
                 done = 'answered' if tool == 'issues.answer' else 'resolved'
                 note = f"\n\n(by {args['operator']} via mtv)" if args.get('operator') else ''
                 i.update({'status': done, done + '_at': RUN_DUE, 'resolution': args['resolution'] + note})
             self.save(d)
         return ''
+
+    def backoff(self):
+        """The file's launch_backoff (M118; [] without it)."""
+        return list(self.load().get('launch_backoff') or []) if self.path else []
+
+    def host(self):
+        """The file's host.stats, or None."""
+        return self.load().get('host') if self.path else None
+
+    def resume(self):
+        """loop.resume ends every streak (R401): the file's launch_backoff is emptied."""
+        if not self.path:
+            return
+        with _sessions_lock:
+            d = self.load()
+            if d.get('launch_backoff'):
+                d['launch_backoff'] = []
+                self.save(d)
 
     def issues(self):
         """The file's issues ([] without --sessions)."""
@@ -604,15 +683,37 @@ def call(a, rid, name, arguments):
     tools = tool_names(a)
     if name not in tools:
         return fake.error(rid, -32602, f'Unknown tool: {name}')
+    if name in a.fail:
+        return fake.result(rid, {'content': [{'type': 'text', 'text': f'{name}: failed (--fail)'}], 'isError': True})
     if name in WRITE:
         if 'FAIL' in (arguments.get('resolution'), arguments.get('title')):
             res = {'code': 1, 'stdout': '', 'stderr': 'msm: refused', 'secs': 0.01}
             return fake.result(rid, {'content': [{'type': 'text', 'text': f'{name} exited 1: msm: refused'}],
                                      'structuredContent': res, 'isError': True})
         if name == 'issues.update' and (isinstance(arguments.get('id'), bool) or not isinstance(arguments.get('id'), int)
-                                        or arguments.get('severity') not in ('low', 'high', 'blocking')):
+                                        or ('severity' in arguments or a.narrow)
+                                        and arguments.get('severity') not in ('low', 'high', 'blocking')
+                                        or set(arguments) - set(tool_params(a, name)) or len(arguments) < 2):
             return fake.result(rid, {'content': [{'type': 'text', 'text': 'issues.update: bad arguments'}],
                                      'isError': True})            # as 10km's schema (M19, M41)
+        if name == 'budget.set':                          # M119: as 10km's budget_set checks it
+            total = arguments.get('total')
+            if isinstance(total, bool) or not isinstance(total, (int, float)) or not math.isfinite(total) or total <= 0:
+                return fake.result(rid, {'content': [{'type': 'text', 'text': 'budget.set: argument total: must be a '
+                                                                              'number above 0'}], 'isError': True})
+            if a.status_writes and a.status and os.path.exists(a.status):
+                with _sessions_lock:
+                    with open(a.status, encoding='utf-8') as f:
+                        st = json.load(f)
+                    b = st.get('budget') or {'valid': True, 'error': None, 'source': 'config.json', 'spent': 0,
+                                             'unit': 'dollars', 'dollars_not_counted': False}
+                    b.update(total=total, valid=True, error=None,
+                             percent=round(100 * (b.get('spent') or 0) / total, 1))
+                    st['budget'] = b
+                    with open(a.status, 'w', encoding='utf-8') as f:
+                        json.dump(st, f)
+        if name == 'loop.resume':
+            a.sessions.resume()
         try:
             out = (a.sessions.write_schedule(a.golden, name, arguments) if name.startswith('schedules.') and
                    a.sessions.path else a.sessions.write_issue(name, arguments, a.golden)
@@ -634,9 +735,15 @@ def call(a, rid, name, arguments):
             usage = ([u for e in a.sessions.entries() for u in e.get('usage') or []]
                      + list(a.sessions.load().get('history_usage') or []))
             v = search(rows, arguments, usage)
+        elif name == 'host.stats':
+            v = host_stats(a.golden, a.sessions.host())
+        elif name == 'gates.failures':
+            v = gate_failures(a.golden, arguments, a.sessions.load().get('gates') if a.sessions.path else None)
         elif name == 'loop.live':
             v, extra = read(a.golden, name, arguments, a.token_file, issues=a.sessions.issues(),
                             schedules=a.sessions.schedules(a.golden)), v
+            if 'launch_backoff' in v:
+                v['launch_backoff'] = a.sessions.backoff()
             golden = len(v['sessions'])
             v['sessions'] = v['sessions'] + (extra or [])
             # M43: every session, open and closed, as the fake's sessions.search counts them
@@ -650,10 +757,21 @@ def call(a, rid, name, arguments):
                           'isError': True})
 
 
+# Tools whose parameters mtv checks (Loop.tool_params): the 10km after 0.5's, and with --narrow main's (NARROW).
+PARAMS = {'gates.failures': ('cycle', 'session', 'offset', 'limit', 'tail_bytes'),
+          'issues.update': ('id', 'severity', 'urgent_if', 'assignee_role')}
+NARROW = {'gates.failures': ('cycle', 'limit', 'tail_bytes'), 'issues.update': ('id', 'severity')}
+
+
+def tool_params(a, tool):
+    return (NARROW if a.narrow else PARAMS).get(tool, ())
+
+
 def tool_names(a):
     status = ('status.get',) if a.status else ()       # 10km 0.2's (M114)
     return [t for t in READ + status + (() if a.read_only else WRITE)
-            if t not in a.drop and not (V03 and t in SCHEDULE_TOOLS)]       # 0.3.x had no schedules
+            if t not in a.drop and not (V03 and t in SCHEDULE_TOOLS)       # 0.3.x had no schedules
+            and not ((V03 or PRE_M118) and t in HEALTH_TOOLS)]
 
 
 def main():
@@ -672,11 +790,16 @@ def main():
     p.add_argument('--status-gate')
     p.add_argument('--v03', action='store_true')
     p.add_argument('--stopped')
+    p.add_argument('--pre-m118', action='store_true')
+    p.add_argument('--fail', action='append', default=[])
+    p.add_argument('--narrow', action='store_true')
+    p.add_argument('--status-writes', action='store_true')
     a = p.parse_args()
-    global STATUS_GATE, V03, STOPPED
+    global STATUS_GATE, V03, STOPPED, PRE_M118
     STATUS_GATE = a.status_gate
     STOPPED = a.stopped
     V03 = a.v03
+    PRE_M118 = a.pre_m118 or a.v03
     if a.server_version:
         fake.SERVER_INFO = dict(fake.SERVER_INFO, version=a.server_version)
     a.sessions = Sessions(a.sessions)
@@ -699,7 +822,9 @@ def main():
                               'capabilities': {'tools': {}}, 'instructions': 'fake loop',
                               'ttlMs': 0, 'cacheScope': 'private'})
         elif method == 'tools/list':
-            fake.result(rid, {'tools': [{'name': t, 'description': t, 'inputSchema': OBJ, 'outputSchema': OBJ}
+            fake.result(rid, {'tools': [{'name': t, 'description': t, 'outputSchema': OBJ,
+                                         'inputSchema': {'type': 'object', 'properties': {k: {} for k in tool_params(a, t)}}
+                                         if t in PARAMS else OBJ}
                                         for t in tool_names(a)], 'ttlMs': 0, 'cacheScope': 'private'})
         elif method == 'tools/call':
             threading.Thread(target=call, args=(a, rid, params.get('name'), params.get('arguments') or {}),

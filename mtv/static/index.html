@@ -140,6 +140,11 @@ tr.on td{background:var(--page-ink2)}tr.on td:first-child{box-shadow:inset 2px 0
 .gsearch{display:block;margin:0 16px 12px;width:calc(100% - 32px);font-family:var(--page-sans);font-size:13px;padding:6px 8px;background:var(--page-ink)}
 #main mark{background:color-mix(in srgb,var(--page-amber) 28%,transparent);color:inherit;padding:0 1px;border-radius:2px}
 #budget .bar{margin:8px 0 12px;max-width:520px}#budget .bar i.over{background:var(--page-red)}
+/* Loop health: launch backoff (a banner on the dashboard), gate failures (their log tails), the host monitor. */
+#backoff .bo{display:inline-block;margin-right:18px;white-space:nowrap}#backoff .bo.red{color:var(--page-red)}#backoff .b{margin:8px 6px 0 0}
+pre.gtail{margin:0;max-height:220px;overflow:auto;font-family:var(--page-mono);font-size:11px;line-height:1.5;background:var(--page-ink2);border:1px solid var(--page-ink3);padding:8px 10px;white-space:pre-wrap;word-break:break-word}
+#gtab tr.glog td,.gtab tr.glog td{padding-top:0;border-bottom:1px solid var(--page-line)}#gtab tr.gr td,.gtab tr.gr td{border-bottom:0}
+#host .hv{font-family:var(--page-serif);font-size:24px;font-weight:600}#host .hch{height:90px;margin-top:6px}#host .warn{margin:8px 0 0}
 </style></head><body>
 <div class="app"><aside class="side" id="side"><button class="sidetog" id="sidetog" aria-controls="side" onclick="sideTog()"></button><div class="brand">mtv<span id="lname"></span></div><div id="loopsw"></div>
 <button class="launch" onclick="go('launch')">+ launch session</button><div id="newb"></div><input id="gsearch" class="gsearch" type="search" placeholder="Search issues, sessions, cycles" aria-label="Search this loop's issues, sessions and cycles" autocomplete="off" spellcheck="false" oninput="gsInput(this.value)" onkeydown="if(event.key==='Enter'){clearTimeout(GS_T);gsGo(this.value)}"><div id="tree"></div><div class="live" id="live">connecting…</div><div class="ver" id="ver"></div></aside>
@@ -171,7 +176,9 @@ const thT=l=>`<th class="tog" tabindex="0" role="button" aria-label="${l}: showi
 function togT(th){const all=[...document.querySelectorAll('th.tog')],i=all.indexOf(th);TMODE=TMODE==='rel'?'abs':'rel';LS.set('mtv-tmode',TMODE);render();
  const now=document.querySelectorAll('th.tog');if(i>=0&&now[i])now[i].focus()}
 /* Refresh the "ago" and "so far" figures in place (the page re-renders only when the loop changes). */
-function tickT(){document.querySelectorAll('.rt').forEach(e=>{e.textContent=e.dataset.k==='ago'?ago(e.dataset.a):dur(e.dataset.a,new Date())})}
+function tickT(){document.querySelectorAll('.rt').forEach(e=>{e.textContent=e.dataset.k==='ago'?ago(e.dataset.a):e.dataset.k==='left'?left(e.dataset.a):dur(e.dataset.a,new Date())})}
+/* How long until x, as ago() words it (0s once it has passed). */
+function left(x){const d=ts(x);return d?secs((d-Date.now())/1000):'—'}
 function inl(t){return t.replace(/`([^`]+)`/g,(m,c)=>'\u0000'+btoa(unescape(encodeURIComponent(c)))+'\u0000')
  .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s.,;:)]|$)/g,'$1<i>$2</i>')
  .replace(/\u0000([^\u0000]*)\u0000/g,(m,b)=>'<code>'+decodeURIComponent(escape(atob(b)))+'</code>')}
@@ -221,7 +228,7 @@ function urlLoop(){return new URLSearchParams(location.search).get('loop')}
 function loopURL(id,hash){const q=new URLSearchParams(location.search);q.set('loop',id);q.delete('token');return '?'+q.toString()+hash}
 function switcher(){const el=$('#loopsw');if(!el||!LOOPS)return;if(LOOPS.length<2){el.innerHTML='';return}
  el.innerHTML=`<select id="loopsel" aria-label="Loop" onchange="switchLoop(this.value)">${LOOPS.map(l=>`<option value="${esc(l.id)}" ${l.id===LOOP?'selected':''}>${esc(l.name)}${l.error?' · unavailable':''}</option>`).join('')}</select>`}
-function switchLoop(id,fromURL){if(id===LOOP)return;clearTimeout(GS_T);LOOP=id;LS.set('mtv-loop',id);switcher();ETAG='';S=null;SED=null;NI=null;STATUS_R=null;TU=null;TSP=null;
+function switchLoop(id,fromURL){if(id===LOOP)return;clearTimeout(GS_T);LOOP=id;LS.set('mtv-loop',id);switcher();ETAG='';S=null;SED=null;NI=null;STATUS_R=null;TU=null;TSP=null;GPN=1;RD=null;const bt=$('#bud-total');if(bt)bt.value='';   /* a total typed for one loop is never another's */
  if(!fromURL){history.pushState(null,'',loopURL(id,'#/'));view='dash';arg=null}$('#main').innerHTML=LOADING;load('init')}
 function unavailable(msg){plainTab((LOOPS.find(l=>l.id===LOOP)||{}).name);$('#tree').innerHTML='';$('#newb').innerHTML='';$('#ver').textContent='';$('#lname').textContent=' / '+(LOOPS.find(l=>l.id===LOOP)||{}).name;
  $('#main').innerHTML=`<div class="crumb">LOOP UNAVAILABLE</div><h1>mtv can't read this loop.</h1><div class="warn">${esc(msg)}</div>`;$('#live').textContent='unavailable'}
@@ -265,7 +272,7 @@ function tree(){const c=curC(),L=S.loop,e=openEsc(),N=S.counts;newB();const ss=[
  const cst=c.status==='open'?(L.stopped?'open · loop stopped':({plan:'planning',execute:'executing',curate:'curating'}[L.phase])):'closed'+(L.stopped?' · loop stopped':L.phase==='plan'?' · planning '+planningCycle(c):'');
  const escH=e.length?`<div class="escside"><div class="eh">NEEDS YOU · ${e.length}</div>${e.map(x=>`<div class="it esci ${esc(sevCls(x))}${view==='issue'&&sameId(arg,x.id)?' on':''}" title="${esc(title(x))}" data-a="${esc(x.id)}" onclick="go('issue',this.dataset.a)"><i class="led ${esc(sevCls(x))}"></i><b>${escHead(x)}</b>&nbsp;${typeTag(x)}${esc(title(x))}</div>`).join('')}</div>`:`<div class="noesc">No escalations waiting</div>`;
  const more=(n,shown,v,a,lbl)=>n>shown?it(`all ${n} ${lbl}…`,v,a,null,'sub'):'';
- $('#tree').innerHTML=escH+it('Dashboard','dash',null,null,'top')+it('Status report','status',null,null,'top')+it('Goals and plan','goals',null,null,'top')+it('Cost and metrics','metrics',null,null,'top')+it('Schedules','schedules',null,null,'top')+
+ $('#tree').innerHTML=escH+it('Dashboard','dash',null,null,'top')+it('Status report','status',null,null,'top')+it('Goals and plan','goals',null,null,'top')+it('Cost and metrics','metrics',null,null,'top')+it('Schedules','schedules',null,null,'top')+(S.features&&S.features.gates?it('Gate failures','gates',null,null,'top'):'')+
  sec('cycle','Cycle',c.id??'—',c.id==null?'<div class="it dim">no cycles yet</div>':it(`cycle ${c.id} ${cst}`,'cycle',c.id,c.status==='open'&&!L.stopped?'active':L.stopped?stopLed(L):'accepted')+S.cycle_tasks.map(t=>it(t.shortname,'task',t.id,t.status,'sub')).join(''),0,(view==='cycle'&&arg==c.id)||(view==='task'&&S.cycle_tasks.some(t=>t.id===arg)))+
  sec('sess','Sessions',ss.filter(s=>s.status==='active').length+' active',ss.map(s=>it(s.name,'session',s.name,s.status==='active'&&s.alive===false?'blocking':s.status)).join('')||'<div class="it dim">none</div>',0,view==='session'&&ss.some(s=>s.name===arg))+
  sec('bl','Backlog',N.backlog_open,S.backlog.map(b=>it(b.title,'issue',b.id,b.severity==='low'?'waiting':b.severity)).join('')+more(N.backlog_open,S.backlog.length,'issues','backlog','open items'),0,view==='issue'&&S.backlog.some(b=>sameId(b.id,arg)))+
@@ -274,10 +281,10 @@ function tree(){const c=curC(),L=S.loop,e=openEsc(),N=S.counts;newB();const ss=[
 function go(v,a=null,fromHash){if(v!=='search')clearTimeout(GS_T);   /* a search still waiting to run would take the page back */
  if(!fromHash){const h=hashOf(v,a);if(location.hash!==h)history.pushState(null,'',h)}if(v==='status')STATUS_R=null;if(v==='issues'&&a==='backlog'){IF={type:'backlog',status:'open',op:'all',q:'',off:0};a=null}ANIM=true;view=v;arg=a;if(!S)return;tree();render();window.scrollTo(0,0)}
 function renderSess(){const el=$('#sess');if(view!=='metrics'||!el)return render();const keep=VK.filter(k=>!k.includes('|tl:'));VK=keep;el.innerHTML=sessBlock();timeChart();initRange()}
-function render(){const tf=TERM&&TERM.box.contains(document.activeElement);const keep={};document.querySelectorAll('#main textarea[id]').forEach(t=>keep[t.id]=t.value);const fq=document.activeElement&&document.activeElement.id==='q'?document.activeElement.selectionStart:null;
+function render(){const tf=TERM&&TERM.box.contains(document.activeElement);const keep={};document.querySelectorAll('#main textarea[id]').forEach(t=>keep[t.id]=t.value);const bt=$('#bud-total');if(bt&&bt.dataset.loop===LOOP)keep['bud-total']=bt.value;const bf=document.activeElement&&document.activeElement.id==='bud-total';const fq=document.activeElement&&document.activeElement.id==='q'?document.activeElement.selectionStart:null;
  const m=$('#main');m.dataset.v=view;VK=[];m.innerHTML=(V[view]||V.dash)(arg);
- if(view==='metrics'){charts();timeChart();initRange()}if(view==='launch')lc();if(view==='session'&&$('#alog'))loadLog(arg);if(view==='cycle')cycleChart(arg);termAttach(view==='session'?arg:null);if(tf&&TERM&&TERM.x)TERM.x.focus();
- Object.entries(keep).forEach(([k,v])=>{const t=document.getElementById(k);if(t)t.value=v});if(fq!=null&&$('#q')){$('#q').focus();$('#q').setSelectionRange(fq,fq)}}
+ if(view==='metrics'){charts();timeChart();initRange()}if(view==='launch')lc();if(view==='session'&&$('#alog'))loadLog(arg);if(view==='cycle')cycleChart(arg);if(view==='dash'){hostCharts();hostPoll()}termAttach(view==='session'?arg:null);if(tf&&TERM&&TERM.x)TERM.x.focus();
+ Object.entries(keep).forEach(([k,v])=>{const t=document.getElementById(k);if(t)t.value=v});if(fq!=null&&$('#q')){$('#q').focus();$('#q').setSelectionRange(fq,fq)}if(bf&&$('#bud-total'))$('#bud-total').focus()}
 function hashOf(v,a){return v==='dash'&&a==null?'#/':'#/'+v+(a!=null&&(a!=='x'||v==='schedules'||v==='search')?'/'+encodeURIComponent(a):'')}
 function fromHash(){const m=location.hash.match(/^#\/([a-z]+)(?:\/(.+))?$/);if(!m)return ['dash',null];const a=m[2]?decodeURIComponent(m[2]):null;return [m[1],m[1]==='issue'&&a?a.replace(/^issue(?=\d+$)/,''):a]}
 addEventListener('popstate',()=>{const [v,a]=fromHash();const u=urlLoop();
@@ -361,17 +368,44 @@ async function niSave(){if(pend('new'))return;const f={type:NI.type.trim(),title
 const manageable=i=>S.actions.enabled&&(i.status==='open'||i.status==='answered');
 /* The issue page's controls: with actions on, for any open or answered issue (its severity, and a text to
    answer an open one or resolve it); with actions off, an open escalation to you shows its box disabled. */
+/* The issue page's RECORD. With actions on, for an open or answered issue, its severity, urgent_if and assignee ("assigned
+   to": the planner, the curator, the operator or one of the loop's schedules) are controls, sent together by "update": one
+   issues.update with the fields that changed, of those the loop's issues.update takes (S.actions.update.fields: severity
+   alone on an older 10km, the others then shown as values, with why). Asked first, with the command; drawn disabled while
+   pending, and redrawn from what the loop then holds. Else the values as text. RD: the draft, for one issue's record as read. */
+let RD=null;
+const upSt=()=>S.actions.update||{enabled:false,reason:S.actions.reason||'Read-only.',fields:[]};
+const recKey=i=>JSON.stringify([i.id,i.severity,i.urgent_if||'',i.assignee_role||'']);
+function issueRecord(i){const st=upSt(),F=st.fields||[],on=S.actions.enabled&&manageable(i)&&numId(i)&&st.enabled,can=k=>on&&F.includes(k),dis=pend(i.id)?' disabled':'';
+ if(!RD||RD.key!==recKey(i))RD={key:recKey(i),severity:i.severity,urgent_if:i.urgent_if||'',assignee_role:i.assignee_role||''};
+ const sch=can('assignee_role')?((get('sch','/api/schedules')||{}).rows||[]).map(r=>r.name):[],who=[...new Set(['planner','curator','operator',...sch,i.assignee_role].filter(Boolean))];
+ const opts=(vs,cur,lab)=>vs.map(v=>`<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(v)}${lab?lab(v):''}</option>`).join('');
+ const sev=can('severity')?`<select id="rec-sev" class="sevsel ${esc(RD.severity)}" aria-label="Severity" onchange="RD.severity=this.value"${dis}>${opts(SEVS.includes(i.severity)?SEVS:[i.severity,...SEVS],RD.severity)}</select>`:`<span class="tag ${esc(i.severity)}">${esc(i.severity)}</span>`;
+ const urg=can('urgent_if')?`<input id="rec-urg" maxlength="2000" value="${esc(RD.urgent_if)}" placeholder="none" aria-label="Urgent if" oninput="RD.urgent_if=this.value" style="padding:3px 6px;font-family:var(--page-mono);font-size:12px"${dis}>`:esc(i.urgent_if);
+ const asg=can('assignee_role')?`<select id="rec-who" class="sevsel" aria-label="Assigned to" onchange="RD.assignee_role=this.value"${dis}>${opts(who,RD.assignee_role,v=>sch.includes(v)?' (schedule)':'')}</select>`:esc(i.assignee_role||'—');
+ return kv({id:numId(i)?esc(i.id):esc(short(i.id)),severity:sev,urgent_if:urg,'assigned to':asg,assigner:link('session',i.assigner_session),created_at:dt(i.created_at)+' · '+ago(i.created_at)+' ago',answered_at:dt(i.answered_at),resolved_at:dt(i.resolved_at),branch:esc(i.branch)})
+  +(on?`<div style="margin-top:12px"><button class="b p" id="rec-go" data-id="${esc(i.id)}" onclick="recSave(this.dataset.id)"${dis}>update</button>${F.length<3?'<div class="ro" id="recro">Changing urgent_if and the assignee needs a 10km update.</div>':''}</div>`
+   :S.actions.enabled&&manageable(i)&&numId(i)?`<div class="ro" id="recro">${esc(st.reason)}</div>`:'')}
+async function recSave(id){if(pend(id))return;const i=issueRec(id)||{},F=upSt().fields||[],f={},n=issueName(id),u=RD.urgent_if.trim();
+ if(F.includes('severity')&&RD.severity!==i.severity)f.severity=RD.severity;
+ if(F.includes('urgent_if')&&u!==(i.urgent_if||'').trim())f.urgent_if=u||null;   /* null clears it */
+ if(F.includes('assignee_role')&&RD.assignee_role&&RD.assignee_role!==i.assignee_role)f.assignee_role=RD.assignee_role;
+ if(!Object.keys(f).length){toast('Nothing changed');return}
+ const lab={severity:'severity',urgent_if:'urgent if',assignee_role:'assigned to'},was={severity:i.severity,urgent_if:i.urgent_if||'',assignee_role:i.assignee_role||''};
+ const what=Object.entries(f).map(([k,v])=>`${lab[k]}: ${was[k]||'none'} → ${v||'none (cleared)'}`).join('\n');
+ if(!confirm(`Update ${n}?\n\n${what}\n\nThe previous values are not kept.\n\nRuns: msm issue update ${shq(String(id))} ${shq(JSON.stringify(f))}`))return;
+ const r=await issueAct(id,'issue-update',Object.assign({id:issueArg(id)},f),n+' updated');if(r.code===0)RD=null;   /* then drawn from what the loop holds; else the edits stay */
+ if(!r.error&&r.code!==0)showOut('output',(r.out||'')+(r.err||''))}
 function issueCtl(i){const mine=i.status==='open'&&i.assignee_role==='operator',lab=mine?'YOUR DECISION, AS AN INSTRUCTION FOR THE LOOP':i.status==='open'?'AN ANSWER, OR A RESOLUTION THAT CLOSES IT':'A RESOLUTION THAT CLOSES IT';
  if(!S.actions.enabled)return mine?`<label>${lab}</label><div class="ro">${ROmsg()}</div><textarea id="ans-${esc(i.id)}" disabled></textarea>
  <button class="b p" disabled>answer</button>${!i.assigner_session?'<button class="b" disabled>resolve</button>':''}`:'';
- if(!manageable(i))return '';const sv=sevSt();
- return `<div id="ictl"><label>SEVERITY</label><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${numId(i)?sevSel(i):`<span class="tag ${esc(i.severity)}">${esc(i.severity)}</span>`}${sv.enabled?'':`<span class="ro" style="margin:0">${esc(sv.reason)}</span>`}</div>
- <label>${lab}</label><textarea id="ans-${esc(i.id)}" placeholder="${i.status==='open'?'Required: the answer, for the role that raised it to act on, or the resolution':'Required: the resolution'}"></textarea>
+ if(!manageable(i))return '';
+ return `<div id="ictl"><label>${lab}</label><textarea id="ans-${esc(i.id)}" placeholder="${i.status==='open'?'Required: the answer, for the role that raised it to act on, or the resolution':'Required: the resolution'}"></textarea>
  ${i.status==='open'?`<button class="b p" ${pend(i.id)?'disabled':''} data-id="${esc(i.id)}" onclick="answerI(this.dataset.id)">answer</button>`:''}<button class="b${i.status==='open'?'':' p'}" ${pend(i.id)?'disabled':''} data-id="${esc(i.id)}" onclick="answerI(this.dataset.id,1)">resolve</button></div>`}
 async function loopCtl(k){const ph=S.loop.phase,act_=S.sessions.filter(x=>x.status==='active'&&x.role!=='operator').length;const m={
  stop:['pause',{reason:'operator'},`Stop the loop?\n\nNo new agents are launched. ${act_?act_+' running agent'+(act_>1?'s':'')+' will finish '+(act_>1?'their':'its')+' work.':'No agents are running.'}\n\nRuns: 10km pause operator`],
  kill:['pause',{reason:'operator',now:1},`Kill the loop now?\n\n${act_?act_+' running agent'+(act_>1?'s':'')+' and '+(act_>1?'their':'its')+' gate runs will be stopped and '+(act_>1?'their sessions':'its session')+' expired. Unfinished work in '+(act_>1?'them':'it')+' is not merged.':'No agents are running; the loop is stopped.'}\n\nRuns: 10km pause --now operator`],
- resume:['resume',{},`Resume the loop from phase ${ph}?\n\nThe next dispatcher pass launches agents again.\n\nRuns: 10km resume`],
+ resume:['resume',{},`Resume the loop from phase ${ph}?\n\nThe next dispatcher pass launches agents again.${backoffNote()}\n\nRuns: 10km resume`],
  dispatch:['dispatch',{},`Run one dispatcher pass now?\n\nIt launches any agents that are due and expires timed-out sessions. run-loop normally does this every DISPATCH_INTERVAL seconds.\n\nRuns: 10km dispatch`],
  start:['start',{},`Start the loop?\n\nStarts run-loop (the dispatcher) if it isn't running, then starts or resumes the loop from phase ${ph}.\n\nRuns: 10km start`]}[k];
  if(m&&confirm(m[2]))await act(m[0],m[1],{stop:'loop stopped',kill:'loop killed',resume:'loop resumed',start:'loop started',dispatch:'dispatcher pass run'}[k])}
@@ -382,13 +416,13 @@ dash(){const L=S.loop,c=curC(),e=openEsc(),N=S.counts;
  const dis=S.actions.enabled?'':` disabled title="${esc(S.actions.reason)}"`;const bl=blocking?'disabled title="Answer the blocking escalation first"':dis;const ctl=L.stopped?`<button class="b p" ${bl} onclick="loopCtl('resume')">resume</button><button class="b" ${bl} onclick="loopCtl('start')" title="Also starts run-loop if it isn't running">start</button>${blocking?'<div class="dim" style="font-size:12px">Resume is refused while a blocking escalation waits for you.</div>':''}`
   :`<button class="b"${dis} onclick="loopCtl('stop')">stop</button><button class="b kill"${dis} onclick="loopCtl('kill')">kill</button>`;
  const ts_=N.task_status||{};
- return `<div class="crumb">DASHBOARD · ${esc(S.root)}</div>${note()}<h1>${head} ${e.length?`${e.length} escalation${e.length>1?'s wait':' waits'} for you.`:'Nothing is waiting for you.'}</h1>
- ${over?`<div class="warn">Dispatcher OVERDUE: last pass ${ago(disp.finished_at)} ago.</div>`:''}${missing?`<div class="ro">${missing} active session${missing>1?'s have':' has'} no folder on this machine, so ${missing>1?'their processes':'its process'} can't be checked, and the dispatcher status may be stale.</div>`:''}
+ return `<div class="crumb">DASHBOARD</div>${note()}<h1>${head} ${e.length?`${e.length} escalation${e.length>1?'s wait':' waits'} for you.`:'Nothing is waiting for you.'}</h1>
+ ${over?`<div class="warn">Dispatcher OVERDUE: last pass ${ago(disp.finished_at)} ago.</div>`:''}${backoffBox(bl)}${missing?`<div class="ro">${missing} active session${missing>1?'s have':' has'} no folder on this machine, so ${missing>1?'their processes':'its process'} can't be checked, and the dispatcher status may be stale.</div>`:''}
  <div class="g"><div class="c s4"><h2>LOOP</h2><div class="big ${L.stopped?stopCls(L):'lime'}" id="loopst">${L.stopped?'stopped':'running'}</div><div class="mono dim" style="margin-bottom:12px">phase ${esc(L.phase)} · cycle ${esc(L.current_cycle)}<br>${disp.finished_at?`dispatcher ${ago(disp.finished_at)} ago (${esc(disp.result||'?')})`:'no dispatcher record on this machine'}</div>${ctl}<button class="b"${dis} onclick="loopCtl('dispatch')">dispatch</button>${S.actions.enabled?'':`<div class="ro">${ROmsg()}</div>`}</div>
  <div class="c s5">${c.id==null?'<h2>CYCLE</h2><p class="dim" style="margin:0">No cycles yet. Start the loop to run the first Planner.</p>':`<h2>${link('cycle',''+c.id,'CYCLE '+c.id)} · ${esc(c.status)} · planned ${dt(c.planned_at)} · ${cycDur(c)}</h2><p style="margin:0 0 10px;font-size:14px;line-height:1.5">${esc(c.headline)}</p>`}${S.cycle_tasks.map(t=>`<div class="lrow" tabindex="0" role="link" style="cursor:pointer;padding:5px 0" data-a="${esc(t.id)}" onclick="go('task',this.dataset.a)"><span class="mono">${esc(t.shortname)}</span><span class="tag ${esc(t.status)}">${esc(t.status)}</span></div>`).join('')}</div>
- <div class="c s3"><h2>TOTALS</h2>${kv({cycles:esc(N.cycles),'tasks accepted':esc((ts_.accepted||0)+' / '+N.tasks),'open backlog':esc(N.backlog_open),cost:money(N.cost,N.credits)})}<button class="b" style="margin-top:12px" onclick="go('metrics')">cost and metrics →</button></div></div>
+ <div class="c s3"><h2>TOTALS</h2>${kv({cycles:esc(N.cycles),'tasks accepted':esc((ts_.accepted||0)+' / '+N.tasks),'open backlog':esc(N.backlog_open),cost:money(N.cost,N.credits)})}<button class="b" style="margin-top:12px" onclick="go('metrics')">cost and metrics →</button>${S.features&&S.features.gates?'<button class="b" id="gatesb" onclick="go(\'gates\')">gate failures →</button>':''}</div></div>
  ${e.map(x=>escCard(x)).join('')}${otherEsc().length?`<div class="oesc"><h2>OTHER OPEN ESCALATIONS · ${otherEsc().length}</h2><table id="oesc"><tr><th>id</th><th>title</th><th>from → to</th><th>severity</th></tr>${otherEsc().map(x=>`<tr class="r" tabindex="0" data-a="${esc(x.id)}" onclick="go('issue',this.dataset.a)"><td class="mono">${escHead(x)}</td><td style="font-family:var(--page-sans);white-space:normal">${esc(title(x))}</td><td class="mono dim" style="white-space:nowrap">${esc(x.assigner_role)} → ${esc(x.assignee_role)}</td><td><span class="tag ${esc(x.severity)}">${esc(x.severity)}</span></td></tr>`).join('')}</table><div class="cap">Assigned to the loop's own roles; nothing for you to answer.</div></div>`:''}
- ${dashSess()}
+ ${hostBox()}${dashSess()}
  <div class="g"><div class="c s12"><h2>REPOSITORIES</h2>${S.repos.length?'':'<div class="dim">No git repositories found in central/.</div>'}<table style="${S.repos.length?'':'display:none'}"><tr><th>repo</th><th>branch</th><th>state</th><th>commit</th>${thT('when')}<th>message</th></tr>${S.repos.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.branch)}</td><td>${r.dirty?`<span class="tag high">${esc(r.dirty)} changed</span>`:'<span class="tag">clean</span>'}${r.ahead?` <span class="tag">↑${esc(r.ahead)}</span>`:''}${r.behind?` <span class="tag high">↓${esc(r.behind)}</span>`:''}</td><td>${esc(r.commit)}</td><td>${when(r.when)}</td><td style="font-family:var(--page-sans);white-space:normal">${esc(r.message)}</td></tr>`).join('')}</table></div></div>`},
 metrics(){const M=get('m:'+MB,'/api/metrics?by='+MB);const N=S.counts;
  return `<div class="crumb">${link('dash','x','DASHBOARD')} / COST AND METRICS</div><h1>${money(N.cost,N.credits)} over ${esc(N.cycles)} cycles and ${esc(N.usage_sessions)} sessions</h1>${N.credits?'<div class="dim" style="margin:-10px 0 14px;font-size:13px">Claude sessions report dollars; Kiro sessions report credits. The two are shown separately and never added together.</div>':''}
@@ -414,6 +448,15 @@ sessions(){const f=SF,qs=new URLSearchParams({q:f.q,offset:f.off,limit:50});if(f
  ${seg('role',['all',...new Set([...ROLES(),...(f.role!=='all'?[f.role]:[])])])}${seg('status',['all','active','done','expired','cancelled'])}${seg('closed',['all','open','closed'])}
  <input id="q" placeholder="Search session names" value="${esc(f.q)}" oninput="clearTimeout(window.__qt);window.__qt=setTimeout(()=>{SF.q=this.value;SF.off=0;render()},300)" style="max-width:520px;margin-bottom:14px">
  ${!R?LOADING:R.error||!R.rows?`<div class="warn">${esc(R.error||'No answer from the loop.')}</div>`:`${(R.totals||{}).cost_usd!=null||(R.totals||{}).credits!=null?`<div class="dim" style="margin-bottom:10px">Cost of these sessions: ${money(R.totals.cost_usd,R.totals.credits)}</div>`:''}${sessTable(R.rows)}${pager(R,'SF')}`}`},
+cycGates(id){if(!S.features||!S.features.gates)return '';const R=get('g:'+id,'/api/gates?cycle='+id);if(!R||R.unsupported||!R.rows||!R.rows.length)return R&&R.error?`<div class="dim" style="margin-top:18px">Gate failures: ${esc(R.error)}</div>`:'';
+ return `<h2 style="margin-top:18px" id="cgates">FAILED GATE RUNS · ${R.rows.length}</h2>${gateRows(R.rows,'cycle')}<div class="cap"><a href="#/gates" style="color:inherit" onclick="if(event.metaKey||event.ctrlKey)return true;go('gates');return false">every failed gate run →</a></div>`},
+gates(){const N=get('gates:'+GPN,'/api/gates?pages='+GPN),R=N||GSHOWN&&GSHOWN.loop===LOOP&&GSHOWN.r;if(N)GSHOWN={loop:LOOP,r:N};   /* the shown pages, in one request; the last ones meanwhile */
+ const rows=R&&R.rows||[],n=rows.length,last=R;
+ return `<div class="crumb">GATE FAILURES</div><h1>${!R||R.error||R.unsupported?'Gate failures':n?`The latest ${n} failed gate run${n===1?'':'s'}`:'No failed gate runs'}</h1>
+ ${!R?LOADING:R.error||!R.rows?`<div class="warn">${esc(R.error||'No answer from the loop.')}</div>`:R.unsupported?`<div class="ro" id="gno">${esc(R.unsupported)}</div>`
+  :n?`${gateList(rows)}${!last?LOADING:last.error?`<div class="warn">${esc(last.error)}</div>`:last.more?`<button class="b" id="gmore" style="margin-top:12px" onclick="GPN++;render()"${N?'':' disabled'}>load more</button>`:n>=GATES_MAX?`<div class="cap">The latest ${GATES_MAX}.</div>`:''}`:'<div class="dim" id="gnone">None recorded.</div>'}`},
+sessGates(n){if(!S.features||!S.features.gates)return '';const R=get('gs:'+n,'/api/gates?session='+encodeURIComponent(n));if(!R||R.unsupported||!R.rows||!R.rows.length)return R&&R.error?`<div class="dim" style="margin-top:18px">Gate failures: ${esc(R.error)}</div>`:'';
+ return `<div class="g"><div class="c s12"><h2 id="sgates">FAILED GATE RUNS · ${R.rows.length}</h2>${gateRows(R.rows,'session')}</div></div>`},
 cycSessions(id){const R=get('cs:'+id,'/api/sessions?cycle='+id+'&limit=50');if(!R)return LOADING;if(R.error||!R.rows)return `<div class="dim" style="margin-top:18px">Sessions: ${esc(R.error||'no answer from the loop')}</div>`;if(!R.rows.length)return '';
  return `<h2 style="margin-top:18px">SESSIONS · ${Number(R.total)}</h2>${R.totals.cost_usd!=null||R.totals.credits!=null?`<div class="dim" style="margin-bottom:8px">Cost: ${money(R.totals.cost_usd,R.totals.credits)}</div>`:''}${sessTable(R.rows)}`},
 schedules(a){const R=get('sch','/api/schedules'),sa=schSt(),on=S.actions.enabled&&sa.enabled,rows=R&&R.rows||[];
@@ -428,7 +471,7 @@ cycle(id){const c=get('c:'+id,'/api/cycle?id='+id);if(!c)return LOADING;if(c.err
  <div class="c s7"><h2>TASKS</h2><table><tr><th>shortname</th><th>status</th><th>session</th><th>time</th></tr>${ts_.map(t=>`<tr class="r" tabindex="0" data-a="${esc(t.id)}" onclick="go('task',this.dataset.a)"><td>${esc(t.shortname)}</td><td><span class="tag ${esc(t.status)}">${esc(t.status)}</span></td><td>${esc(t.session||'—')}</td><td class="n">${t.started_at&&t.done_at?dur(t.started_at,t.done_at):'—'}</td></tr>`).join('')}</table></div>
  ${imp&&!c.usage.length?'':`<div class="c s12"><h2>COST BY SESSION</h2>${c.usage.length?`<div id="chCyc" style="height:${70+30*c.usage.length}px"></div>`:'<div class="dim">No usage recorded.</div>'}</div>`}
  <div class="c s12"><h2>CURATOR'S REPORT</h2><div class="md">${c.report?md(c.report):'<span class="dim">Not curated yet.</span>'}</div></div></div>
- ${V.cycSessions(c.id)}`},
+ ${V.cycSessions(c.id)}${V.cycGates(c.id)}`},
 task(id){const t=get('t:'+id,'/api/task?id='+encodeURIComponent(id));if(!t)return LOADING;if(t.error)return '<h1>No such task</h1>';const end=t.status==='rejected'?'rejected':t.status==='expired'?'expired':'accepted';
  return `<div class="crumb">${link('cycle',''+t.cycle,'CYCLE '+t.cycle)} / TASK ${esc(short(t.id))}</div><h1>${esc(t.shortname)}</h1>${(!t.session&&!t.started_at&&t.status==='accepted'?'<div class="ro">Imported from project history: no session or timings were recorded.</div>':fsm(['waiting','active','done',end],t.status))}
  <div class="g"><div class="c s8"><h2>INSTRUCTIONS</h2><div class="md">${md(t.instructions)}</div><h2 style="margin-top:16px">REPORT</h2><div class="md">${t.report?md(t.report):'<span class="dim">Not written yet.</span>'}</div></div>
@@ -442,12 +485,12 @@ session(n){const D=get('s:'+n,'/api/session?name='+encodeURIComponent(n));if(!D)
  <div class="g"><div class="c s4"><h2>RECORD</h2>${kv({role:esc(role),cycle:esc(s?s.cycle:u.cycle),status:s?esc(s.status):D.cancelled?'cancelled':'removed',handle:esc(s&&s.handle||'—'),started:s?dt(s.started_at):start?dt(start)+' <span class="dim">(from usage)</span>':'—',ended:s?(s.ended_at?dt(s.ended_at):'—'):end?dt(end):'—',duration:s?sDur(s):'—',closed:s?(s.closed?'yes: history':'no'):'record removed',task:task?link('task',task.id,task.shortname):'—',...(sch?{schedule:link('schedules',role)}:{})})}
  <h2 style="margin-top:14px">USAGE</h2>${us.length?kvs(runSums(us)):s&&s.closed&&(s.cost_usd!=null||s.credits!=null)?kv({cost:money(s.cost_usd,s.credits)}):'<div class="dim">Not recorded yet.</div>'}
  <h2 style="margin-top:14px">WORKING DIRECTORY</h2><div class="mono" style="word-break:break-all">${esc(s&&s.working_directory||'—')}</div></div>
- ${D.kind==='interactive'?'<div class="c s8"><h2>AGENT OUTPUT</h2><div class="dim">This agent runs on a terminal: its output is in the terminal above (terminal.log), not in agent.log.</div></div></div>':`<div class="c s8"><h2>AGENT.LOG ${s&&s.status==='active'?'· live':''}</h2><div class="log ev" id="alog">loading…</div></div></div>`}
-`},
+ ${D.kind==='interactive'?'<div class="c s8"><h2>AGENT OUTPUT</h2><div class="dim">This agent runs on a terminal: its output is in the terminal above (terminal.log), not in agent.log.</div></div></div>':`<div class="c s8"><h2>AGENT.LOG ${s&&s.status==='active'?'· live':''}</h2><div class="log ev" id="alog">${LOGH[LOOP+'|'+n]||'loading…'}</div></div></div>`}
+ ${V.sessGates(n)}`},
 issue(id){id=String(id).replace(/^issue(?=\d+$)/,'');const i=get('i:'+id,'/api/issue?id='+encodeURIComponent(id));if(!i)return LOADING;if(i.error)return '<h1>No such issue</h1>';
  return `<div class="crumb">${esc(String(i.type||'').toUpperCase())} ${escHead(i)} · ${esc(i.assigner_role)} → ${esc(i.assignee_role)}</div><h1>${esc(title(i))}</h1>${fsm(['open','answered','resolved'],i.status)}
  <div class="g"><div class="c s8"><h2>DESCRIPTION</h2><div class="md">${md(i.description)}</div>${i.resolution?`<h2 style="margin-top:16px">RESOLUTION</h2><div class="md">${md(i.resolution)}</div>`:''}</div>
- <div class="c s4"><h2>RECORD</h2>${kv({id:numId(i)?esc(i.id):esc(short(i.id)),severity:`<span class="tag ${esc(i.severity)}">${esc(i.severity)}</span>`,urgent_if:esc(i.urgent_if),assigner:link('session',i.assigner_session),created_at:dt(i.created_at)+' · '+ago(i.created_at)+' ago',answered_at:dt(i.answered_at),resolved_at:dt(i.resolved_at),branch:esc(i.branch)})}</div></div>
+ <div class="c s4" id="irec"><h2>RECORD</h2>${issueRecord(i)}</div></div>
  ${issueCtl(i)}${S.actions.enabled?`<div style="margin-top:14px"><button class="b" id="followup" data-id="${esc(i.id)}" ${crSt().enabled?'':`disabled title="${esc(crSt().reason)}"`} onclick="newIssue({description:'Follow-up to '+issueName(this.dataset.id)+': '})">follow up</button></div>`:''}`},
 goals(){const d=get('docs','/api/docs');if(!d)return LOADING;return `<div class="crumb">central/loop</div><div class="g"><div class="c s6"><div class="md">${md(d.GOALS)}</div></div><div class="c s6"><div class="md">${md(d.PLAN)}</div></div><div class="c s12"><div class="md">${md(d.LEARNINGS)}</div></div></div>`},
 status(){const R=STATUS_R,G=R&&R.status,txt=R?(R.out||'')+((R.err||R.error)?(R.out?'\n':'')+(R.err||R.error):''):'';
@@ -515,9 +558,10 @@ function searchPage(q){q=q==null?'':String(q);const el=$('#gsearch');if(el&&docu
    the 24 hours'). Read-only. */
 const BUD_CYCLES=5,HOUR=3600,DAY=86400;let BUD={no:{}};   /* BUD.no: loops without status.get, per page load (a loop upgraded since shows its budget after a reload) */
 function budStatus(){const k=LOOP+'|'+S.counts.cost+'|'+S.counts.credits,lp=LOOP;if(BUD.no[LOOP])return BUD.no[LOOP];
- if(BUD.k!==k&&!BUD.busy){BUD.busy=true;BUD.k=k;const redo=()=>{const el=$('#budget');if(el&&view==='metrics')el.outerHTML=budgetBox()};
+ if(BUD.k!==k&&!BUD.busy){BUD.busy=true;BUD.k=k;const redo=()=>{const el=$('#budget'),f=$('#bud-total');if(el&&view==='metrics'&&!(f&&f.value&&document.activeElement===f))el.outerHTML=budgetBox()};   /* not under a total being typed */
   api('/api/status').then(d=>{BUD.busy=false;if(d&&!d.status&&!d.error&&!(d.err&&d.code===null))BUD.no[lp]=d;   /* no status.get (its text fallback is slow): not asked again */
-   if(lp===LOOP){BUD.d=d;BUD.dk=k}redo()}).catch(()=>{BUD.busy=false;BUD.k=null})}
+   if(lp===LOOP){BUD.d=d;BUD.dk=k}else if(BUD.k===k)BUD.k=null;   /* another loop shown meanwhile: asked again on coming back */
+   redo()}).catch(()=>{BUD.busy=false;BUD.k=null})}
  return BUD.dk&&BUD.dk.split('|')[0]===LOOP?BUD.d:null}
 /* B: status.get's budget; cyc, hr: metrics.buckets by cycle and by hour; o: {now, first: the loop's first activity (epoch s),
    open: the current cycle while it is open}. Rates are per day; eta in seconds (0: reached), null without enough data. */
@@ -530,11 +574,11 @@ function budgetCalc(B,cyc,hr,o){const f=B.unit==='dollars'?'cost':'credits',v=b=
  return {unit:B.unit,total,spent,left,percent:total?spent/total*100:null,perCycle,cycles:cs.length,cyclesLeft:perCycle?left/perCycle:null,
   day,week,r24,r7,rateFrom:r7?'7d':r24?'24h':null,eta:spent>=total?0:r>0?left/r*DAY:null}}
 function budAmt(x,unit){return x==null?'—':unit==='dollars'?'$'+Number(x).toFixed(2):(Math.round(Number(x)*10)/10).toLocaleString()+' '+esc(unit||'')}
-function budgetBox(){const R=budStatus(),G=R&&R.status,B=G&&G.budget,box=b=>`<div class="g" id="budget"><div class="c s12"><h2>BUDGET</h2>${b}</div></div>`;
+function budgetBox(){const R=budStatus(),G=R&&R.status,B=G&&G.budget,box=(b,ctl)=>`<div class="g" id="budget"><div class="c s12"><h2>BUDGET</h2>${b}${ctl?budCtl(B):''}</div></div>`,set=S.actions.enabled&&budSt().enabled;
  if(!R)return box('<div class="dim">reading the budget…</div>');
  if(!G)return box(R.error||R.err&&R.code===null?`<div class="warn">${esc(R.error||R.err)}</div>`:R.note?`<div class="dim" id="budno">${esc(R.note)}</div>`:`<div class="dim" id="budno">This loop's 10km doesn't report its budget (status.get): it needs a 10km update.</div>`);
- if(B==null)return box('<div class="dim" id="budno">No budget: the loop spends without a cap. Set one with <span class="mono">10km config set budget.total N</span>.</div>');
- if(!B.valid)return box(`<div class="amber" id="budno">${esc(B.error||'The budget is not valid')} <span class="dim">(from ${esc(B.source||'?')}; not checked)</span></div>`);
+ if(B==null)return box(`<div class="dim" id="budno">No budget: the loop spends without a cap. ${set?'Set one below.':'Set one with <span class="mono">10km config set budget.total N</span>.'}</div>`,1);
+ if(!B.valid)return box(`<div class="amber" id="budno">${esc(B.error||'The budget is not valid')} <span class="dim">(from ${esc(B.source||'?')}; not checked)</span></div>`,1);
  const now=Date.now()/1000,c=S.cycle||{},from=Math.floor(now/HOUR)*HOUR-7*DAY;
  const cyc=get('m:cycle','/api/metrics?by=cycle'),hr=get('bud:h','/api/metrics?by=hour&from='+from);
  const X=budgetCalc(B,cyc,hr,{now,first:Math.min(S.first_session_at||Infinity,S.first_at||Infinity)<Infinity?Math.min(S.first_session_at||Infinity,S.first_at||Infinity):null,open:c.status==='open'?c.id:null}),u=X.unit,a=x=>budAmt(x,u);
@@ -546,7 +590,100 @@ function budgetBox(){const R=budStatus(),G=R&&R.status,B=G&&G.budget,box=b=>`<di
   <div class="bar"><i class="${X.spent>=X.total?'over':''}" style="width:${Math.min(100,Math.max(0,X.percent||0)).toFixed(1)}%"></i></div>
   ${kv({spent:esc(Math.round(X.percent||0)+'%'),left:a(X.left),'per cycle':X.perCycle==null?bad(cyc)||(cyc?'<span class="dim">no closed cycle with spend yet</span>':'…'):`${a(X.perCycle)} <span class="dim">(the last ${X.cycles} closed cycle${X.cycles===1?'':'s'} with spend)</span>`,
    'last 24 hours':per(X.day,X.r24),'last 7 days':per(X.week,X.r7),'runs out':eta,...(X.cyclesLeft!=null&&X.eta!==0?{'cycles left':'about '+esc(String(Math.floor(X.cyclesLeft)))+' <span class="dim">at the per-cycle rate</span>'}:{})})}
-  ${B.dollars_not_counted?'<div class="cap">Some runs report credits: only credits count, and dollars are not counted.</div>':''}<div class="cap">From 10km status (budget.total, from ${esc(B.source||'?')}) and the usage log. Read-only: change it with <span class="mono">10km config set budget.total N</span>.</div>`)}
+  ${B.dollars_not_counted?'<div class="cap">Some runs report credits: only credits count, and dollars are not counted.</div>':''}<div class="cap">From 10km status (budget.total, from ${esc(B.source||'?')}) and the usage log. ${set?'Change it below':'Read-only: change it with <span class="mono">10km config set budget.total N</span>'}.</div>`,1)}
+/* Setting the budget (budget.set, M119: `10km config set budget.total <n>`): with actions on, a number above 0, asked first;
+   then the budget is read again. Off, with the reason, on a loop whose server lacks the tool. */
+const budSt=()=>S.actions.budget||{enabled:false,reason:S.actions.reason||'Read-only.'};
+function budCtl(B){if(!S.actions.enabled)return '';const st=budSt(),u=B&&B.valid&&B.unit?B.unit:null,dis=st.enabled&&!BUD.setting?'':' disabled';
+ return `<div id="budset" style="margin-top:14px"><label for="bud-total">NEW TOTAL${u?', IN '+esc(u.toUpperCase()):''}</label><div style="display:flex;gap:8px;align-items:center;max-width:420px">
+  <input id="bud-total" data-loop="${esc(LOOP)}" type="number" min="0" step="any" inputmode="decimal" placeholder="${B&&B.valid&&B.total!=null?esc(String(B.total)):'a number above 0'}"${dis} onkeydown="if(event.key==='Enter')budSet()">
+  <button class="b p" id="bud-go" style="margin:0;white-space:nowrap" onclick="budSet()"${dis}${st.enabled?'':` title="${esc(st.reason)}"`}>set budget</button></div>${st.enabled?'':`<div class="ro" id="budro">${esc(st.reason)}</div>`}</div>`}
+/* A number as the server passes it on (actions.budget_arg): JSON's integers as they are, other numbers as Python's repr. */
+function pyNum(v){if(Number.isInteger(v)&&Math.abs(v)<1e21)return String(v);const a=Math.abs(v);
+ return a!==0&&a<1e-4?v.toExponential().replace(/e([+-])(\d)$/,'e$10$2'):String(v)}
+async function budSet(){if(BUD.setting||!budSt().enabled)return;const el=$('#bud-total'),raw=el?el.value.trim():'',v=Number(raw);
+ if(!raw||!isFinite(v)||v<=0){toast('The budget is a number above 0');return}
+ const G=BUD.d&&BUD.d.status,B=G&&G.budget,u=B&&B.valid?B.unit:null,was=B==null?'none':B.valid?budAmt(B.total,u):'not valid';
+ const nm=((LOOPS||[]).find(l=>l.id===LOOP)||{}).name||S.name||LOOP;
+ if(!confirm(`Set the budget of ${nm} to ${u?budAmt(v,u):String(v)}?\n\nThe Dispatcher stops the loop when spend reaches it. The previous total (${was}) is not kept: set it again to change it back.\n\nRuns: 10km config set budget.total ${pyNum(v)}`))return;
+ const lp=LOOP;BUD.setting=true;const g=$('#bud-go');if(g)g.disabled=true;let r;try{r=await act('budget-set',{total:v},'budget set to '+pyNum(v))}finally{BUD.setting=false}if(LOOP!==lp)return;
+ if(!r.error&&r.code===0){BUD.k=null;const b=$('#budget');if(b&&view==='metrics')b.outerHTML=budgetBox()}else{if(!r.error)showOut('output',(r.out||'')+(r.err||''));const b=$('#budget');if(b&&view==='metrics')b.outerHTML=budgetBox()}}
+/* Launch backoff (loop.live's launch_backoff, M118: the roles with strikes in a row, as the Dispatcher counts them, R401):
+   each role's strikes of the limit and, while its launches are held, until when and how long is left. A loop stopped at the
+   strike limit has its reason as the stop reason, and the banner's resume; resume ends every streak. On a 10km without it,
+   nothing. */
+const backoffOf=()=>Array.isArray(S.launch_backoff)?S.launch_backoff:null;
+const struckOut=L=>!!(L&&L.stopped&&/^launch backoff\b/i.test(L.reason||''));
+function backoffBox(bl){const B=backoffOf(),L=S.loop||{},out=struckOut(L);if(!B||!B.length&&!out)return '';const now=Date.now();
+ const row=x=>{const held=x.held_until&&ts(x.held_until)>now,at=x.limit!=null&&Number(x.strikes)>=Number(x.limit);
+  return `<span class="bo${at?' red':''}" data-role="${esc(x.role)}"><b>${esc(x.role)}</b>: ${esc(x.strikes)}${x.limit!=null?' of '+esc(x.limit):''} strike${Number(x.strikes)===1&&x.limit==null?'':'s'}${x.limit==null?' (no limit)':''}${held?`, held until ${hm(x.held_until)} (<span class="rt" data-k="left" data-a="${esc(x.held_until)}">${left(x.held_until)}</span> left)`:', not held'}</span>`};
+ return `<div class="warn" id="backoff"><b>LAUNCH BACKOFF</b> · ${B.length?B.map(row).join(''):'<span class="bo">no strikes now</span>'}${out?`<div id="bostop" style="margin-top:6px">The Dispatcher stopped the loop at the strike limit. Resume ends every role's streak.</div>${S.actions.enabled?`<button class="b p" id="boresume" ${bl} onclick="loopCtl('resume')">resume</button>`:`<div class="ro" style="margin:6px 0 0">${ROmsg()}</div>`}`:''}</div>`}
+function backoffNote(){const B=backoffOf();return B&&B.length?`\n\nIt also ends every role's streak of launch strikes (${B.map(x=>x.role+': '+x.strikes).join(', ')}): held roles launch again.`:struckOut(S.loop)?"\n\nIt also ends every role's streak of launch strikes.":''}
+/* Failed gate runs (gates.failures, M120): when, session, cycle, repo, command, exit status or killed, how long it took, and
+   the end of its log (plain text from 10km: shown escaped, in a <pre>). The Gate failures page (#/gates) lists them
+   compactly, without logs, GATES_PAGE more at each load more (GPN pages, read in one request); a cycle's and a session's page show their own with
+   their logs (gateRows, without the column of the page's own cycle or session). */
+const GATES_PAGE=20,GATES_MAX=200;let GPN=1,GSHOWN=null;   /* GPN pages shown, at most GATES_MAX runs */
+const gWhen=r=>r.ended_at?when(r.ended_at):r.started_at?when(r.started_at)+' <span class="dim">(started)</span>':'—';
+const gRes=r=>r.killed?`<span class="tag expired">killed (${esc(r.rc)})</span>`:`<span class="tag high">exit ${esc(r.rc)}</span>`;
+const gCyc=r=>r.cycle!=null?link('cycle',String(r.cycle),'cycle '+r.cycle):'—',gSes=r=>r.session?link('session',r.session):'—';
+function gateList(rows){return `<table id="gtab"><tr>${thT('when')}<th>cycle</th><th>session</th><th>repo</th><th>command</th><th>result</th></tr>${rows.map(r=>`<tr class="gl"><td>${gWhen(r)}</td><td>${gCyc(r)}</td><td>${gSes(r)}</td><td>${esc(r.repo||'—')}</td><td class="mono">${esc(r.command||'—')}</td><td>${gRes(r)}</td></tr>`).join('')}</table>`}
+function gateRows(rows,hide){const n=hide?6:7;
+ return `<table class="gtab"><tr>${thT('when')}${hide==='session'?'':'<th>session</th>'}${hide==='cycle'?'':'<th>cycle</th>'}<th>repo</th><th>command</th><th>result</th><th>took</th></tr>${rows.map(r=>`<tr class="gr"><td>${gWhen(r)}</td>${hide==='session'?'':`<td>${gSes(r)}</td>`}${hide==='cycle'?'':`<td>${gCyc(r)}</td>`}<td>${esc(r.repo||'—')}</td><td class="mono">${esc(r.command||'—')}</td><td>${gRes(r)}</td><td class="n">${r.secs!=null?secs(Number(r.secs)):'—'}</td></tr>
+  <tr class="glog"><td colspan="${n}">${r.log_tail==null?'<span class="dim">Its log is gone.</span>':`<pre class="gtail">${r.log_truncated?'<span class="dim">… </span>':''}${esc(r.log_tail)}</pre>`}</td></tr>`).join('')}</table>`}
+/* The host monitor (host.stats, M121): the loop's host's CPU % (from its cpu counters, once two readings give it) or else
+   its CPU load against its CPUs, memory used and available, and the disk
+   free on the loop root's file system, graphed since this page opened: the points are kept in the browser, per loop, at most
+   HOST_MAX, read at most every HOST_EVERY seconds per loop with the live view's refresh, only while the dashboard is shown
+   and the page is visible. The disk is low
+   (amber) under DISK_LOW of its size or under DISK_LOW_BYTES free. On a 10km without host.stats, nothing. */
+const HOST_EVERY=15,HOST_MAX=240,DISK_LOW=0.10,DISK_LOW_BYTES=5e9;let HOST={},HOSTERR={},HOST_AT={},HOST_BUSY={};   /* per loop: when it was last read, and its request in flight */
+/* A reading of the shown loop's host: on the dashboard, while the page is visible, at most every HOST_EVERY s (force: now). */
+function hostPoll(force){if(!S||!S.features||!S.features.host||view!=='dash'||document.hidden)return Promise.resolve();if(HOST_BUSY[LOOP])return HOST_BUSY[LOOP];
+ if(!force&&Date.now()-(HOST_AT[LOOP]||0)<HOST_EVERY*1000)return Promise.resolve();const lp=LOOP;HOST_AT[lp]=Date.now();
+ return HOST_BUSY[lp]=api('/api/host').then(d=>{if(!d||d.unsupported||d.error||typeof d!=='object')HOSTERR[lp]=d&&(d.unsupported||d.error)||'No answer from the loop.';else{delete HOSTERR[lp];hostAdd(lp,d)}},
+  e=>{HOSTERR[lp]=String(e&&e.message||e)}).finally(()=>{delete HOST_BUSY[lp];if(lp===LOOP&&view==='dash')hostRedraw()})}
+/* CPU % between two readings of a loop's host (host.stats' cpu, {busy, total}: cumulative CPU time; null on macOS or
+   when unknown, absent on an older 10km): the busy time's share of the time between them; null when either lacks the
+   counters or they went back or stood still (a reset), so that point is skipped. */
+function cpuPct(a,b){const A=a&&a.cpu,B=b&&b.cpu;if(!A||!B||!num(A.busy)||!num(A.total)||!num(B.busy)||!num(B.total))return null;
+ const db=B.busy-A.busy,dt=B.total-A.total;return dt>0&&db>=0?Math.min(100,db/dt*100):null}
+function hostAdd(id,d){const P=HOST[id]=HOST[id]||[],t=typeof d.at==='number'&&isFinite(d.at)?d.at:Date.now()/1000;
+ if(P.length&&P[P.length-1].at>=t)return;const prev=P[P.length-1];P.push(Object.assign({},d,{at:t,cpu_pct:prev&&t-prev.at<=4*HOST_EVERY?cpuPct(prev,d):null}));   /* not across a pause */if(P.length>HOST_MAX)P.splice(0,P.length-HOST_MAX)}
+const num=v=>typeof v==='number'&&isFinite(v);
+/* Memory and disk in binary units, as host monitors give them: GiB, TiB from 1 TiB. */
+const gib=b=>num(b)?b>=2**40?(b/2**40).toFixed(2)+' TiB':(b/2**30).toFixed(b>=100*2**30?0:1)+' GiB':'—';
+const diskLow=x=>num(x.disk_free)&&(x.disk_free<DISK_LOW_BYTES||num(x.disk_total)&&x.disk_total>0&&x.disk_free<x.disk_total*DISK_LOW);
+const diskUsed=x=>num(x.disk_total)&&num(x.disk_free)?Math.max(0,x.disk_total-x.disk_free):null;
+const memUsed=x=>num(x.mem_total)&&num(x.mem_available)?Math.max(0,x.mem_total-x.mem_available):null;
+function hostBox(){if(!S.features||!S.features.host)return '';const P=HOST[LOOP]||[],x=P[P.length-1],E=HOSTERR[LOOP];
+ if(!x)return `<div id="host"><div class="g"><div class="c s12"><h2>HOST</h2><div class="${E?'amber':'dim'}">${E?esc(E):'reading the host…'}</div></div></div></div>`;
+ const L=Array.isArray(x.load)&&x.load.every(num)?x.load:null,u=memUsed(x),du=diskUsed(x),lp_=[...P].reverse().find(p=>p.cpu_pct!=null),pct=lp_?lp_.cpu_pct:null,on=num(x.cpus)?` on ${esc(x.cpus)} CPU${x.cpus===1?'':'s'}`:'',low=diskLow(x),pc=(a,b)=>num(a)&&num(b)&&b>0?Math.round(a/b*100)+'%':'—';
+ return `<div id="host"><div class="g"><div class="c s4"><h2>${pct!=null?'CPU':'CPU LOAD'}</h2>${pct!=null?`<div class="hv" id="hcpu">${esc(Math.round(pct))}% <span class="dim" style="font-size:14px;font-weight:400">CPU</span></div>
+  <div class="mono dim" id="hload">${L?'load '+esc(L[0].toFixed(2)):'load —'}${on} · 1, 5, 15 min: ${L?L.map(v=>esc(v.toFixed(2))).join(' · '):'—'}</div>`
+  :`<div class="hv" id="hload">${L?esc(L[0].toFixed(2)):'—'}${num(x.cpus)?` <span class="dim" style="font-size:14px;font-weight:400">${on.trim()}</span>`:''}</div>
+  <div class="mono dim">${L?'1, 5, 15 min: '+L.map(v=>esc(v.toFixed(2))).join(' · '):'not reported by this host'}</div>`}<div class="hch" id="chHostLoad"></div></div>
+ <div class="c s4"><h2>MEMORY</h2><div class="hv" id="hmem">${u!=null?esc(gib(u)):'—'} <span class="dim" style="font-size:14px;font-weight:400">used${num(x.mem_total)?' of '+esc(gib(x.mem_total))+(u!=null?' · '+pc(u,x.mem_total)+' used':''):''}</span></div>
+  <div class="mono dim">${num(x.mem_available)?esc(gib(x.mem_available))+' available ('+pc(x.mem_available,x.mem_total)+')':'not reported by this host'}</div><div class="hch" id="chHostMem"></div></div>
+ <div class="c s4"><h2>DISK · LOOP ROOT</h2><div class="hv${low?' amber':''}" id="hdisk">${du!=null?esc(gib(du))+' <span class="dim" style="font-size:14px;font-weight:400">used of '+esc(gib(x.disk_total))+' · '+pc(du,x.disk_total)+' used</span>':'—'}</div>
+  <div class="mono dim${low?' amber':''}" id="hfree">${num(x.disk_free)?esc(gib(x.disk_free))+' free'+(num(x.disk_total)?' ('+pc(x.disk_free,x.disk_total)+')':''):'not reported by this host'}</div>${low?`<div class="warn" id="hlow">Disk space is low on the loop's file system (under ${Math.round(DISK_LOW*100)}% or ${gib(DISK_LOW_BYTES)} free).</div>`:''}<div class="hch" id="chHostDisk"></div></div></div>
+${E?`<div class="cap amber" id="herr" style="margin:-12px 0 18px">${esc(E)}</div>`:''}</div>`}
+function hostRedraw(){const el=$('#host');if(!el)return;el.outerHTML=hostBox();hostCharts()}
+function hostCharts(){if(!window.echarts||!$('#host'))return;const P=HOST[LOOP]||[];if(!P.length)return;const o=hc(),x=P[P.length-1];
+ const line=(id,name,f,unit,mark,max,warn)=>{const el=$('#'+id);if(!el)return;const ch=ec(id),data=P.map(p=>[p.at*1000,f(p)]).filter(d=>num(d[1]));
+  ch.setOption(Object.assign(base(o),{animation:false,grid:{left:4,right:8,top:8,bottom:4,containLabel:true},
+   tooltip:Object.assign(base(o).tooltip,{trigger:'axis',formatter:ps=>`${fmtT(ps[0].value[0],'hm')}<br/><b>${esc(name)}: ${esc(unit(ps[0].value[1]))}</b>`}),   /* unit: a value as the tooltip words it */
+   xAxis:axisX(o,{type:'time',axisLabel:{show:false},axisLine:{show:false}}),
+   yAxis:axisY(o,{type:'value',min:0,max:max!=null?max:undefined,splitNumber:2,axisLabel:{color:o.dm,fontFamily:o.mono,fontSize:9}}),
+   series:[{type:'line',name,data,showSymbol:data.length<2,symbolSize:4,lineStyle:{color:warn?o.am:o.acc,width:1.5},itemStyle:{color:warn?o.am:o.acc},areaStyle:{color:alpha(warn?o.am:o.acc,.12)},
+    markLine:mark?{silent:true,symbol:'none',lineStyle:{color:mark.c||o.dm,type:'dashed',width:1},label:{formatter:mark.l,color:mark.c||o.dm,fontSize:9,position:'insideEndTop'},data:[{yAxis:mark.v}]}:undefined}]}))};
+ const cpus=num(x.cpus)?x.cpus:null,lmax=Math.max(cpus||0,...P.map(p=>Array.isArray(p.load)&&num(p.load[0])?p.load[0]:0))*1.15||1;
+ if(P.some(p=>p.cpu_pct!=null))line('chHostLoad','CPU',p=>p.cpu_pct,v=>Math.round(v)+'%',null,100);   /* CPU % once there is one, else the load */
+ else line('chHostLoad','load (1 min)',p=>Array.isArray(p.load)?p.load[0]:null,v=>Number(v).toFixed(2),cpus?{v:cpus,l:cpus+' CPUs'}:null,Math.ceil(lmax));
+ const G=2**30,u=memUsed;   /* memory and disk in GiB: the axes' unit */
+ line('chHostMem','used',p=>u(p)!=null?u(p)/G:null,v=>gib(v*G),null,num(x.mem_total)?Math.ceil(x.mem_total/G):null);
+ const T=num(x.disk_total)?x.disk_total:null,low=T!=null?(T-Math.max(DISK_LOW_BYTES,T*DISK_LOW))/G:null;   /* used past this: low */
+ line('chHostDisk','used',p=>diskUsed(p)!=null?diskUsed(p)/G:null,v=>gib(v*G),low!=null&&low>0?{v:+low.toFixed(1),l:'low',c:o.am}:null,T!=null?Math.ceil(T/G):null,diskLow(x))}
 /* Desktop notifications (Settings; off by default, kept per browser): while the page is open, one when a loop it watches
    gets a new blocking escalation to the operator, once per issue, and one when a running loop stops, with its reason, once
    per stop; never for what the page finds at load or when they are turned on. From each loop's live state: the shown
@@ -626,9 +763,16 @@ function statusPage(G){const now=ts(G.generated_at),L=G.loop||{},D=G.dispatcher|
   ${sch?`<h2 style="margin-top:14px">SCHEDULES · ${sch.length}</h2><div id="stsched">${sch.length?sch.map(x=>`<div class="lrow" tabindex="0" role="link" style="cursor:pointer;padding:5px 0;grid-template-columns:minmax(0,1fr) auto" data-n="${esc(x.name)}" onclick="go('schedules',this.dataset.n)"><span><b class="mono">${esc(x.name)}</b> <span class="dim">· ${!x.enabled?'disabled':x.due_at?'due '+dt(x.due_at):'due after cycles'}${x.last_at?`, last ${dt(x.last_at)}, ${ago_(x.last_at)}`:''}${Number(x.open_issues)?` · ${Number(x.open_issues)} open issue${Number(x.open_issues)===1?'':'s'} assigned`:''}</span></span>${tag(x.last_status||'never run')}</div>`).join(''):'<div class="dim">None.</div>'}</div>`:''}</div></div>
  <div class="g"><div class="c s12" id="strepos"><h2>REPOSITORIES</h2>${repos.length?`<table><tr><th>repo</th><th>branch</th><th>commit</th>${thT('when')}<th>message</th></tr>${repos.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.branch||'—')}</td><td>${esc(r.commit||'—')}</td><td>${r.committed_at?when(r.committed_at):'—'}</td><td style="font-family:var(--page-sans);white-space:normal">${r.commit?esc(r.subject||''):'<span class="dim">(no commits)</span>'}</td></tr>`).join('')}</table>`:'<div class="dim">No repositories.</div>'}</div></div>
  <div class="cap mono" id="stver">${esc(tkv(G.version&&{version:G.version.tenkm,commit:G.version.commit}))}</div>`}
-async function loadLog(n){const r=await api('/api/log?session='+encodeURIComponent(n));const el=$('#alog');if(!el)return;const l=r.events||[];
- if(!r.exists){el.innerHTML='<span class="dim">No agent.log: the session\'s folder has been removed.</span>';return}
- el.innerHTML=(r.truncated?'<div class="dim">(showing the end of a large log)</div>':'')+(l.length?l.map(e=>`<div class="${esc(e.k)}">${e.k==='tool'?'▸ ':e.k==='result'?'■ result'+(e.cost!=null?` · $${Number(e.cost).toFixed(2)} · ${esc(e.turns)} turns`:'')+'\n':''}${e.k==='say'||e.k==='result'?`<div class="md">${md(e.t)}</div>`:esc(e.t)}</div>`).join(''):'<span class="dim">(empty)</span>');el.scrollTop=1e9}
+/* A session's agent.log, read after each render of its page: shown at once from LOGH, the last one read (one entry: the
+   shown session's, by loop and session; a re-render never blanks it), then replaced by the new one; an answer for a page no
+   longer shown is only kept. A failed read (an error, the loop unavailable) is not kept: it is shown only when no log is. */
+let LOGH={};
+async function loadLog(n){const lp=LOOP,k=lp+'|'+n;let r;try{r=await api('/api/log?session='+encodeURIComponent(n))}catch(e){r={error:String(e&&e.message||e)}}
+ const shown=()=>{const el=$('#alog');return el&&lp===LOOP&&view==='session'&&String(arg)===String(n)?el:null};
+ if(!r||r.error||!Array.isArray(r.events)){const el=shown();if(el&&LOGH[k]==null)el.innerHTML=`<span class="amber">agent.log: ${esc(r&&r.error||'no answer from the loop')}</span>`;return}
+ const l=r.events;
+ const h=!r.exists?'<span class="dim">No agent.log: the session\'s folder has been removed.</span>':(r.truncated?'<div class="dim">(showing the end of a large log)</div>':'')+(l.length?l.map(e=>`<div class="${esc(e.k)}">${e.k==='tool'?'▸ ':e.k==='result'?'■ result'+(e.cost!=null?` · $${Number(e.cost).toFixed(2)} · ${esc(e.turns)} turns`:'')+'\n':''}${e.k==='say'||e.k==='result'?`<div class="md">${md(e.t)}</div>`:esc(e.t)}</div>`).join(''):'<span class="dim">(empty)</span>');
+ LOGH={[k]:h};const el=shown();if(!el)return;el.innerHTML=h;if(r.exists)el.scrollTop=1e9}
 const sessSt=()=>(S.actions.sessions)||{enabled:false,reason:S.actions.reason||'Read-only.'};
 const shq=t=>/^[A-Za-z0-9._\/=:@%+-]+$/.test(t)?t:"'"+String(t).replace(/'/g,"'\\''")+"'";
 /* Schedules (10km after 0.4): whether the page may run them now and change their times, prompt, timezone, time-out and
@@ -808,7 +952,7 @@ function termBar(T){if(!T||!T.box)return;const tt=TT(),q=s=>T.box.querySelector(
  const rs=q('#trestart');rs.style.display=exited&&termActive(T)?'':'none';rs.disabled=!tt.enabled;rs.title=tt.enabled?'':tt.reason;
  if(T.x&&T.x.options)T.x.options.disableStdin=!T.writer||done}
 function tcard(k,p){const on=document.body.dataset.theme===k?' on':'';return `<button class="tc${on}" onclick="theme('${k}')"><div class="pv" style="background:${p[0]}"><div class="sb" style="background:${p[1]}"><i style="background:${p[3]};width:80%"></i><i style="background:${p[2]};opacity:.35;width:60%"></i><i style="background:${p[2]};opacity:.35;width:70%"></i><i style="background:${p[4]};width:45%"></i></div><div class="mn"><i style="background:${p[2]};width:70%;height:8px"></i><i style="background:${p[2]};opacity:.3;width:90%"></i><i style="background:${p[3]};width:40%;height:12px;margin-top:8px"></i></div></div><div class="nm">${k}<span>${p[3]}</span></div></button>`}
-function theme(k){document.body.dataset.theme=k;LS.set('mtv-theme',k);if(TERM&&TERM.x)TERM.x.options.theme=termTheme();if(S&&['settings','metrics','cycle'].includes(view))render()}
+function theme(k){document.body.dataset.theme=k;LS.set('mtv-theme',k);if(TERM&&TERM.x)TERM.x.options.theme=termTheme();if(S&&['settings','metrics','cycle','dash'].includes(view))render()}
 /* The terminal in the page's theme: its panel colour, text, accent cursor and selection; on light themes,
    ANSI colours dark enough to read on a light background (xterm's own suit dark ones). */
 const ANSI_LIGHT={black:'#24292f',red:'#cf222e',green:'#116329',yellow:'#7d4e00',blue:'#0969da',magenta:'#8250df',cyan:'#1b7c83',white:'#57606a',
@@ -816,7 +960,7 @@ const ANSI_LIGHT={black:'#24292f',red:'#cf222e',green:'#116329',yellow:'#7d4e00'
 function termTheme(){const k=document.body.dataset.theme,light=!!TH.light[k],p=TH.light[k]||TH.dark[k]||TH.dark.Midnight;
  return Object.assign({background:p[1],foreground:p[2],cursor:p[3],cursorAccent:p[1],selectionBackground:p[3]+'40'},light?ANSI_LIGHT:{})}
 function autoTheme(){theme(matchMedia('(prefers-color-scheme: dark)').matches?'Midnight':'Ledger')}
-let REF=+(LS.get('mtv-refresh')||10),timer;function setRefresh(v){REF=v;LS.set('mtv-refresh',v);clearInterval(timer);timer=setInterval(()=>{load();liveLog();notePoll()},REF*1000)}
+let REF=+(LS.get('mtv-refresh')||10),timer;function setRefresh(v){REF=v;LS.set('mtv-refresh',v);clearInterval(timer);timer=setInterval(()=>{load();liveLog();notePoll();hostPoll()},REF*1000)}
 function recent(){const lim=Date.now()-3*3600e3;const m={};
  (S.recent_usage||[]).forEach(u=>{const end=ts(u.recorded_at);if(!end||end<lim)return;m[u.session]={n:u.session,role:u.role,s:+end-(u.duration_ms||0),e:+end,active:false}});
  S.sessions.forEach(s=>{const st=+ts(s.started_at),en=s.status==='active'?Date.now():+ts(s.ended_at);if(en<lim)return;m[s.name]={n:s.name,role:s.role,s:m[s.name]?.s||st,e:s.status==='active'?Date.now():(m[s.name]?.e||en),active:s.status==='active'}});
@@ -827,7 +971,8 @@ function sideSet(c){const a=$('.app'),b=$('#sidetog');a.classList.toggle('coll',
 function sideTog(){const c=!$('.app').classList.contains('coll');LS.set('mtv-side',c?'collapsed':'open');sideSet(c);dispatchEvent(new Event('resize'))}   /* charts and the terminal refit to the new width */
 function hc(){const cs=getComputedStyle(document.body),c=v=>cs.getPropertyValue(v).trim();return {acc:c('--page-lime'),am:c('--page-amber'),tx:c('--page-bone'),dm:c('--page-dim'),ln:c('--page-line'),l3:c('--page-ink3'),bg:c('--page-ink'),bar:c('--page-bar')||c('--page-line'),mono:c('--page-mono'),sans:c('--page-sans')}}
 /* ECharts helpers: one instance per container, disposed on re-render; resize with the window. */
-const EC={};function ec(id){const el=document.getElementById(id);if(!el||!window.echarts)return null;const old=echarts.getInstanceByDom(el);if(old)old.dispose();const ch=echarts.init(el,null,{renderer:'canvas'});EC[id]=ch;return ch}
+const EC={};function ec(id){const el=document.getElementById(id);if(!el||!window.echarts)return null;const old=echarts.getInstanceByDom(el);if(old)old.dispose();
+ if(EC[id]&&!EC[id].isDisposed())EC[id].dispose();   /* its element replaced by a re-render: still registered, so disposed here */const ch=echarts.init(el,null,{renderer:'canvas'});EC[id]=ch;return ch}
 addEventListener('resize',()=>{for(const k in EC){try{EC[k].resize()}catch(e){}}});
 function alpha(hex,a){const m=/^#?([0-9a-f]{6})$/i.exec(hex.trim());if(!m)return hex;const n=parseInt(m[1],16);return `rgba(${n>>16},${n>>8&255},${n&255},${a})`}
 const pad=n=>String(n).padStart(2,'0'),MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],MONL=['January','February','March','April','May','June','July','August','September','October','November','December'],DOW=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];

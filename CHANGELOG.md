@@ -26,12 +26,35 @@
   rate of spend per cycle (the last 5 closed cycles with spend) and per day (the last 24 hours
   and 7 days, from `metrics.buckets`), and when it runs out at that rate; or *no budget*,
   *not enough data*, *reached*. Read-only.
+- Loop health, from the 10km after 0.5 (M118-M121), each part hidden on a loop whose 10km lacks it:
+  - a launch backoff line on the dashboard (`loop.live`'s `launch_backoff`): each role with strikes
+    in a row, of the limit, and while held until when and how long is left; when the strike limit
+    stopped the loop, *resume* there too (with `--allow-actions`), whose confirmation says that it
+    ends every role's streak;
+  - *Gate failures* (`#/gates`, from the sidebar and the dashboard): a compact list of the failed
+    gate runs (`gates.failures`), 20 more at each *load more* up to the latest 200, read in one
+    request, with their cycle, session, repo, command and exit status or *killed*; a cycle's page and
+    a session's page list their own, with duration and the end of their log (`gates.failures`'
+    `session` where 10km has it, else among the latest 200 runs);
+  - a host monitor on the dashboard (`host.stats`): CPU % between two readings from its CPU time
+    counters where 10km gives them (else the CPU load leads), the load against the CPUs, and memory and the
+    loop root's disk as used of the total with the percentage used, then available or free, in
+    binary units (GiB, TiB), graphed since the page opened (at most 240 readings,
+    one every 15 s or more, only while the dashboard is shown), the disk amber under 10% or 5 GB (4.7 GiB) free;
+  - with `--allow-actions`, *set budget* on *Cost and metrics* (`budget.set`, `10km config set
+    budget.total <n>`): a number above 0, asked first; the server takes only a finite JSON number
+    above 0.
 - Desktop notifications, off by default (*Settings*): while the page is open, one for each new
   blocking escalation to you, and one each time a running loop stops, with its reason, on any
   loop mtv watches; none for the state at load. Clicking one opens that loop and escalation.
 
 ### Changed
 
+- The issue page's RECORD box holds the severity, `urgent_if` and *assigned to* (the Planner, the
+  Curator, the operator or a schedule) with `--allow-actions`, sent together by *update*, one
+  `issues.update` with the fields that changed, asked first with the command (the severity alone on
+  a 10km whose `issues.update` takes nothing else). The issues list keeps its quick severity control.
+- The dashboard's header no longer shows the loop's root.
 - An open escalation to you whose assigner is a session can now be resolved from its page (not only
   answered); the confirmation says the session gets no answer to act on. The dashboard's boxes are
   unchanged.

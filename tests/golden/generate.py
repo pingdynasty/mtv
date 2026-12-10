@@ -33,7 +33,9 @@ Tools and the call each file records (the tools' default parameters, spec §2):
 Skipped, having no mtv 0.1 source: loop.changes, status.report, sessions.worktrees, and schedules
 (10km after 0.4, M115): their files, schedules.list and schedules.get-<name> (every schedule, plus
 'missing': null), were made from the real server's answer on the fixtures (tests/parity.py checks
-them) and are kept when the others are regenerated (HAND_MADE).
+them) and are kept when the others are regenerated (HAND_MADE). Likewise loop health (M120, M121):
+gates.failures and gates.failures-3 (cycle 3), the real server's answer on the fixtures' gate runs
+(fixtures.GATE_RUNS; normalise()d), and basic/host.stats, made by hand (parity compares its shape).
 
 Removed since 10km's schedules (R414): audits. 0.1's audits.list and audits.get files are no longer
 made, and loop.live's audits, counts.audits, counts.last_audit_at and loop.last_audit are dropped
@@ -80,7 +82,7 @@ FROZEN_TZ = 'EST5EDT,M3.2.0,M11.1.0'
 BUCKETS = ('cycle', 'hour', 'day', 'month')
 DOCS = ('GOALS', 'PLAN', 'LEARNINGS')
 ROOT_MARK, BOOL_MARK, NOW_MARK = '<ROOT>', '<bool>', '<now>'
-HAND_MADE = ('schedules.',)               # file name prefixes generate() keeps: no 0.1 source
+HAND_MADE = ('schedules.', 'gates.', 'host.')   # file name prefixes generate() keeps: no 0.1 source
 
 
 def without_audits(tool, value):

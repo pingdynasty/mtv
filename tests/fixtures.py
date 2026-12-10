@@ -2,7 +2,8 @@
 
 make_loop(root, kind) builds a loop root with .10km/loop.db (WAL mode),
 usage.jsonl and dispatch.json. Kinds cover what real loops showed:
-  'basic'    a few cycles, an open escalation, Claude usage
+  'basic'    a few cycles, an open escalation, Claude usage, and gate runs (GATE_RUNS, as 'full': failed
+             ones with and without their logs, a killed one, one that passed)
   'mixed'    imported history cycles, Kiro credits, a broken harness field,
              an active session whose folder doesn't exist here
   'fresh'    created but never run: one loop row, no cycles
@@ -195,6 +196,35 @@ PRAGMA user_version = 5;
     con.commit()
 
 
+# Gate runs as 10km's gate.py records them in <state dir>/evidence/gates.jsonl (R362), oldest first:
+# (session, repo, command, rc, started_at, ended_at, secs, log name, log bytes or None for a missing log).
+# cycle3-worker1-cccc is in loop.db (cycle 3); cycle2-worker2-cccc is known from usage only (no cycle).
+GATE_RUNS = (
+    ('cycle2-worker2-cccc', 'proj', 'make test', 1, '2026-11-19T09:40:00Z', '2026-11-19T09:41:30Z', 90.0,
+     'cycle2-worker2-cccc-proj-1.log', b'collected 16 items\n1 failed, 15 passed in 0.52s\n'),
+    ('cycle3-worker1-cccc', 'proj', 'make lint', 0, '2026-11-20T09:20:00Z', '2026-11-20T09:20:05Z', 5.0,
+     'cycle3-worker1-cccc-proj-1.log', b'ok\n'),
+    ('cycle3-worker1-cccc', 'proj', 'make test', 2, '2026-11-20T09:30:00Z', '2026-11-20T09:31:12Z', 72.0,
+     'cycle3-worker1-cccc-proj-2.log',
+     b"\x1b[31mFAILED\x1b[0m tests/test_parser.py::test_split - <b>AssertionError</b>: 'a b' != ['a', 'b']\r\n"
+     b'2 failed, 14 passed in 0.31s\n'),
+    ('cycle3-worker1-cccc', 'loop', 'make docs', 137, '2026-11-20T09:40:00Z', None, None,
+     'cycle3-worker1-cccc-loop-1.log', None),
+)
+
+
+def _write_gates(dot):
+    evidence = os.path.join(dot, 'evidence')
+    os.makedirs(evidence, exist_ok=True)
+    with open(os.path.join(evidence, 'gates.jsonl'), 'w') as f:
+        for session, repo, command, rc, start, end, secs, log, text in GATE_RUNS:
+            if text is not None:
+                with open(os.path.join(evidence, log), 'wb') as g:
+                    g.write(text)
+            f.write(json.dumps({'session': session, 'repo': repo, 'command': command, 'rc': rc, 'killed': rc >= 128,
+                                'started_at': start, 'ended_at': end, 'secs': secs, 'log': log}) + '\n')
+
+
 def make_loop(root, kind='basic', schema=5):
     """schema 3 or 4: the loop as 10km 0.3.x or 0.4 has it, before to_v4 or to_v5."""
     dot = os.path.join(root, '.10km')
@@ -280,6 +310,8 @@ def make_loop(root, kind='basic', schema=5):
         to_v5(con, kind)
     con.close()
     _write_usage(dot, usage)
+    if kind in ('basic', 'full'):
+        _write_gates(dot)
     if kind == 'full':
         _make_central(root)
     return root
