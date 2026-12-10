@@ -236,13 +236,13 @@ update), and everything else works.
   every role's streak, and its confirmation says so whenever a role has strikes.
 - **Gate failures.** *Gate failures* in the sidebar, and *gate failures →* on the dashboard, open
   `#/gates`: a compact list of the failed gate runs (`gates.failures`: an exit status other than 0,
-  or killed), newest first, 20 at a time (*load more* for the next 20), each with when it ended
+  or killed), newest first, 20 at first and 20 more at each *load more*, up to the latest 200 (each
+  time the shown ones are read again in one request, so a run failing meanwhile can't show twice), each with when it ended
   (or started, for a killed run), its cycle and session (links), repo, command, and exit status or
   *killed*. A cycle's page and a session's page list their own failed runs, when they have any,
   with how long each took and the end of its log (up to about 2000 characters) as plain text (10km
   strips terminal escapes; the page escapes the rest), or that its log is gone. On a 10km whose
-  `gates.failures` has no `offset` or `session`, mtv reads the latest 200 runs and pages or filters
-  them itself, so the list and a session's runs reach back that far.
+  `gates.failures` has no `session`, mtv finds a session's runs among the latest 200.
 - **Host monitor.** The dashboard's host row (`host.stats`, read by the loop's 10km on the loop's
   host): CPU %, from the host's CPU time counters (`cpu`) between two readings, once there are two
   (a reading whose counters went back or stood still is skipped; without counters, as on macOS or on
@@ -276,7 +276,7 @@ its other actions on.
 
 Issues: an issue's page has, for any open or answered issue (backlog items and issues assigned
 to the loop's roles as well as escalations to you), in its RECORD box, its severity (low, high or
-blocking), `urgent_if` (a text; empty clears it) and *assigned to* (the Planner, the Curator, the
+blocking), `urgent_if` (a text; empty clears it, sent as null) and *assigned to* (the Planner, the Curator, the
 operator or one of the loop's schedules), sent together by *update*: one `msm issue update <id>
 {…}` with the fields that changed, through `issues.update`, asked first with the command, and then
 the box shows what the loop holds (on a 10km whose `issues.update` takes the severity alone, the

@@ -388,13 +388,13 @@ function issueRecord(i){const st=upSt(),F=st.fields||[],on=S.actions.enabled&&ma
    :S.actions.enabled&&manageable(i)&&numId(i)?`<div class="ro" id="recro">${esc(st.reason)}</div>`:'')}
 async function recSave(id){if(pend(id))return;const i=issueRec(id)||{},F=upSt().fields||[],f={},n=issueName(id),u=RD.urgent_if.trim();
  if(F.includes('severity')&&RD.severity!==i.severity)f.severity=RD.severity;
- if(F.includes('urgent_if')&&u!==(i.urgent_if||''))f.urgent_if=u;
+ if(F.includes('urgent_if')&&u!==(i.urgent_if||'').trim())f.urgent_if=u||null;   /* null clears it */
  if(F.includes('assignee_role')&&RD.assignee_role&&RD.assignee_role!==i.assignee_role)f.assignee_role=RD.assignee_role;
  if(!Object.keys(f).length){toast('Nothing changed');return}
  const lab={severity:'severity',urgent_if:'urgent if',assignee_role:'assigned to'},was={severity:i.severity,urgent_if:i.urgent_if||'',assignee_role:i.assignee_role||''};
  const what=Object.entries(f).map(([k,v])=>`${lab[k]}: ${was[k]||'none'} → ${v||'none (cleared)'}`).join('\n');
  if(!confirm(`Update ${n}?\n\n${what}\n\nThe previous values are not kept.\n\nRuns: msm issue update ${shq(String(id))} ${shq(JSON.stringify(f))}`))return;
- const r=await issueAct(id,'issue-update',Object.assign({id:issueArg(id)},f),n+' updated');RD=null;   /* then drawn from what the loop holds */
+ const r=await issueAct(id,'issue-update',Object.assign({id:issueArg(id)},f),n+' updated');if(r.code===0)RD=null;   /* then drawn from what the loop holds; else the edits stay */
  if(!r.error&&r.code!==0)showOut('output',(r.out||'')+(r.err||''))}
 function issueCtl(i){const mine=i.status==='open'&&i.assignee_role==='operator',lab=mine?'YOUR DECISION, AS AN INSTRUCTION FOR THE LOOP':i.status==='open'?'AN ANSWER, OR A RESOLUTION THAT CLOSES IT':'A RESOLUTION THAT CLOSES IT';
  if(!S.actions.enabled)return mine?`<label>${lab}</label><div class="ro">${ROmsg()}</div><textarea id="ans-${esc(i.id)}" disabled></textarea>
@@ -450,11 +450,11 @@ sessions(){const f=SF,qs=new URLSearchParams({q:f.q,offset:f.off,limit:50});if(f
  ${!R?LOADING:R.error||!R.rows?`<div class="warn">${esc(R.error||'No answer from the loop.')}</div>`:`${(R.totals||{}).cost_usd!=null||(R.totals||{}).credits!=null?`<div class="dim" style="margin-bottom:10px">Cost of these sessions: ${money(R.totals.cost_usd,R.totals.credits)}</div>`:''}${sessTable(R.rows)}${pager(R,'SF')}`}`},
 cycGates(id){if(!S.features||!S.features.gates)return '';const R=get('g:'+id,'/api/gates?cycle='+id);if(!R||R.unsupported||!R.rows||!R.rows.length)return R&&R.error?`<div class="dim" style="margin-top:18px">Gate failures: ${esc(R.error)}</div>`:'';
  return `<h2 style="margin-top:18px" id="cgates">FAILED GATE RUNS · ${R.rows.length}</h2>${gateRows(R.rows,'cycle')}<div class="cap"><a href="#/gates" style="color:inherit" onclick="if(event.metaKey||event.ctrlKey)return true;go('gates');return false">every failed gate run →</a></div>`},
-gates(){const Ps=[];for(let k=0;k<GPN;k++){const R=get('gates:'+k*GATES_PAGE,'/api/gates?offset='+k*GATES_PAGE);Ps.push(R);if(!R||!R.rows||!R.more)break}
- const R=Ps[0],last=Ps[Ps.length-1],rows=Ps.flatMap(p=>p&&p.rows||[]),n=rows.length;
+gates(){const N=get('gates:'+GPN,'/api/gates?pages='+GPN),R=N||GSHOWN&&GSHOWN.loop===LOOP&&GSHOWN.r;if(N)GSHOWN={loop:LOOP,r:N};   /* the shown pages, in one request; the last ones meanwhile */
+ const rows=R&&R.rows||[],n=rows.length,last=R;
  return `<div class="crumb">GATE FAILURES</div><h1>${!R||R.error||R.unsupported?'Gate failures':n?`The latest ${n} failed gate run${n===1?'':'s'}`:'No failed gate runs'}</h1>
  ${!R?LOADING:R.error||!R.rows?`<div class="warn">${esc(R.error||'No answer from the loop.')}</div>`:R.unsupported?`<div class="ro" id="gno">${esc(R.unsupported)}</div>`
-  :n?`${gateList(rows)}${!last?LOADING:last.error?`<div class="warn">${esc(last.error)}</div>`:last.more?'<button class="b" id="gmore" style="margin-top:12px" onclick="GPN++;render()">load more</button>':''}`:'<div class="dim" id="gnone">None recorded.</div>'}`},
+  :n?`${gateList(rows)}${!last?LOADING:last.error?`<div class="warn">${esc(last.error)}</div>`:last.more?`<button class="b" id="gmore" style="margin-top:12px" onclick="GPN++;render()"${N?'':' disabled'}>load more</button>`:n>=GATES_MAX?`<div class="cap">The latest ${GATES_MAX}.</div>`:''}`:'<div class="dim" id="gnone">None recorded.</div>'}`},
 sessGates(n){if(!S.features||!S.features.gates)return '';const R=get('gs:'+n,'/api/gates?session='+encodeURIComponent(n));if(!R||R.unsupported||!R.rows||!R.rows.length)return R&&R.error?`<div class="dim" style="margin-top:18px">Gate failures: ${esc(R.error)}</div>`:'';
  return `<div class="g"><div class="c s12"><h2 id="sgates">FAILED GATE RUNS · ${R.rows.length}</h2>${gateRows(R.rows,'session')}</div></div>`},
 cycSessions(id){const R=get('cs:'+id,'/api/sessions?cycle='+id+'&limit=50');if(!R)return LOADING;if(R.error||!R.rows)return `<div class="dim" style="margin-top:18px">Sessions: ${esc(R.error||'no answer from the loop')}</div>`;if(!R.rows.length)return '';
@@ -621,9 +621,9 @@ function backoffBox(bl){const B=backoffOf(),L=S.loop||{},out=struckOut(L);if(!B|
 function backoffNote(){const B=backoffOf();return B&&B.length?`\n\nIt also ends every role's streak of launch strikes (${B.map(x=>x.role+': '+x.strikes).join(', ')}): held roles launch again.`:struckOut(S.loop)?"\n\nIt also ends every role's streak of launch strikes.":''}
 /* Failed gate runs (gates.failures, M120): when, session, cycle, repo, command, exit status or killed, how long it took, and
    the end of its log (plain text from 10km: shown escaped, in a <pre>). The Gate failures page (#/gates) lists them
-   compactly, without logs, GATES_PAGE at a time (GPN pages: load more); a cycle's and a session's page show their own with
+   compactly, without logs, GATES_PAGE more at each load more (GPN pages, read in one request); a cycle's and a session's page show their own with
    their logs (gateRows, without the column of the page's own cycle or session). */
-const GATES_PAGE=20;let GPN=1;
+const GATES_PAGE=20,GATES_MAX=200;let GPN=1,GSHOWN=null;   /* GPN pages shown, at most GATES_MAX runs */
 const gWhen=r=>r.ended_at?when(r.ended_at):r.started_at?when(r.started_at)+' <span class="dim">(started)</span>':'—';
 const gRes=r=>r.killed?`<span class="tag expired">killed (${esc(r.rc)})</span>`:`<span class="tag high">exit ${esc(r.rc)}</span>`;
 const gCyc=r=>r.cycle!=null?link('cycle',String(r.cycle),'cycle '+r.cycle):'—',gSes=r=>r.session?link('session',r.session):'—';
@@ -649,7 +649,7 @@ function hostPoll(force){if(!S||!S.features||!S.features.host||view!=='dash'||do
 function cpuPct(a,b){const A=a&&a.cpu,B=b&&b.cpu;if(!A||!B||!num(A.busy)||!num(A.total)||!num(B.busy)||!num(B.total))return null;
  const db=B.busy-A.busy,dt=B.total-A.total;return dt>0&&db>=0?Math.min(100,db/dt*100):null}
 function hostAdd(id,d){const P=HOST[id]=HOST[id]||[],t=typeof d.at==='number'&&isFinite(d.at)?d.at:Date.now()/1000;
- if(P.length&&P[P.length-1].at>=t)return;const prev=P[P.length-1];P.push(Object.assign({},d,{at:t,cpu_pct:prev?cpuPct(prev,d):null}));if(P.length>HOST_MAX)P.splice(0,P.length-HOST_MAX)}
+ if(P.length&&P[P.length-1].at>=t)return;const prev=P[P.length-1];P.push(Object.assign({},d,{at:t,cpu_pct:prev&&t-prev.at<=4*HOST_EVERY?cpuPct(prev,d):null}));   /* not across a pause */if(P.length>HOST_MAX)P.splice(0,P.length-HOST_MAX)}
 const num=v=>typeof v==='number'&&isFinite(v);
 /* Memory and disk in binary units, as host monitors give them: GiB, TiB from 1 TiB. */
 const gib=b=>num(b)?b>=2**40?(b/2**40).toFixed(2)+' TiB':(b/2**30).toFixed(b>=100*2**30?0:1)+' GiB':'—';
@@ -658,7 +658,7 @@ const diskUsed=x=>num(x.disk_total)&&num(x.disk_free)?Math.max(0,x.disk_total-x.
 const memUsed=x=>num(x.mem_total)&&num(x.mem_available)?Math.max(0,x.mem_total-x.mem_available):null;
 function hostBox(){if(!S.features||!S.features.host)return '';const P=HOST[LOOP]||[],x=P[P.length-1],E=HOSTERR[LOOP];
  if(!x)return `<div id="host"><div class="g"><div class="c s12"><h2>HOST</h2><div class="${E?'amber':'dim'}">${E?esc(E):'reading the host…'}</div></div></div></div>`;
- const L=Array.isArray(x.load)&&x.load.every(num)?x.load:null,u=memUsed(x),du=diskUsed(x),pct=x.cpu_pct,on=num(x.cpus)?` on ${esc(x.cpus)} CPU${x.cpus===1?'':'s'}`:'',low=diskLow(x),pc=(a,b)=>num(a)&&num(b)&&b>0?Math.round(a/b*100)+'%':'—';
+ const L=Array.isArray(x.load)&&x.load.every(num)?x.load:null,u=memUsed(x),du=diskUsed(x),lp_=[...P].reverse().find(p=>p.cpu_pct!=null),pct=lp_?lp_.cpu_pct:null,on=num(x.cpus)?` on ${esc(x.cpus)} CPU${x.cpus===1?'':'s'}`:'',low=diskLow(x),pc=(a,b)=>num(a)&&num(b)&&b>0?Math.round(a/b*100)+'%':'—';
  return `<div id="host"><div class="g"><div class="c s4"><h2>${pct!=null?'CPU':'CPU LOAD'}</h2>${pct!=null?`<div class="hv" id="hcpu">${esc(Math.round(pct))}% <span class="dim" style="font-size:14px;font-weight:400">CPU</span></div>
   <div class="mono dim" id="hload">${L?'load '+esc(L[0].toFixed(2)):'load —'}${on} · 1, 5, 15 min: ${L?L.map(v=>esc(v.toFixed(2))).join(' · '):'—'}</div>`
   :`<div class="hv" id="hload">${L?esc(L[0].toFixed(2)):'—'}${num(x.cpus)?` <span class="dim" style="font-size:14px;font-weight:400">${on.trim()}</span>`:''}</div>

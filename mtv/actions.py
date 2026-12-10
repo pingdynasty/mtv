@@ -34,7 +34,7 @@ for any issue, not only the operator's escalations (msm's rules decide what may 
 `issue-severity` is issues.update(id, severity) (10km after 0.5, M117), severity one of
 SEVERITIES, and `issue-update` the issue page's record: issues.update(id, <the fields that changed>) of
 ISSUE_UPDATE (severity; urgent_if, a string of at most 2000 characters, trimmed, empty clearing it; and
-assignee_role, a non-empty string of at most 64), the last two only on a 10km whose issues.update takes
+assignee_role, a non-empty string of at most 64; urgent_if null or empty clears it, sent as null), the last two only on a 10km whose issues.update takes
 them (the server checks its parameters); it takes no operator (10km appends nothing) and an integer id only, since no 10km with
 the tool has uuid ids. `issue-create` is issues.create(type, title, assignee_role, description?,
 severity, urgent_if?) (the 10km after 0.5), run as `msm issue create <json>`, whose stdout is the
@@ -225,7 +225,7 @@ def build(cmd, p):
 
 def _update(p):
     """issue-update's Action: an integer id and at least one of ISSUE_UPDATE, each checked (severity of the
-    enum; urgent_if a string within ISSUE_LIMITS, trimmed, '' clearing it; assignee_role a non-empty string
+    enum; urgent_if a string within ISSUE_LIMITS, trimmed, or null, '' and null clearing it (sent as null); assignee_role a non-empty string
     within ISSUE_LIMITS); None otherwise."""
     iid = issue_id(p.get('id'))
     if not isinstance(iid, int):
@@ -238,12 +238,16 @@ def _update(p):
         if k == 'severity':
             if v not in SEVERITIES:
                 return None
+        elif k == 'urgent_if' and v is None:
+            pass
         else:
             if not isinstance(v, str):
                 return None
             v = v.strip()
             if len(v) > ISSUE_LIMITS[k] or (k == 'assignee_role' and not v):
                 return None
+            if k == 'urgent_if' and not v:
+                v = None                                # cleared: null, as the page's confirmation shows it
         out[k] = v
     if not out:
         return None

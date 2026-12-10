@@ -342,9 +342,10 @@ def check_issues(p, tmp, fails, ro_port):
             RD.severity = 'low';
             try { await recSave(document.querySelector('#rec-go').dataset.id) } finally { window.fetch = f; window.confirm = c } }""")
         page.wait_for_function("() => { const s = document.querySelector('#rec-sev'); return s && !s.disabled "
-                               "&& s.value === 'blocking' }", timeout=10000)
-        ok('a failed request: an error, the controls enabled, the page showing the loop\'s severity',
+                               "&& s.value === 'low' }", timeout=10000)
+        ok('a failed request: an error, the controls enabled, the edit kept to try again (the loop unchanged)',
            'network down' in page.inner_text('#toast') and stored()['severity'] == 'blocking')
+        page.evaluate("() => { RD = null; render() }")
         flight = page.evaluate("""async () => { const f = window.fetch, during = [];
             const ctl = () => [...document.querySelectorAll('#ictl button, #irec select, #irec input, #irec button')].map(e => e.disabled);
             window.fetch = (u, o) => { if (o && o.method === 'POST') during.push(ctl()); return f(u, o) };
@@ -1182,7 +1183,7 @@ def check_health(p, tmp, fails):
     with open(os.path.join(HERE, 'golden_status', 'rich.json'), encoding='utf-8') as f:
         st = json.load(f)
     st['budget'] = BUDGET
-    loops = []
+    loops, files = [], {}
     for lid, fixture, extra, data in (
             ('alpha', 'basic', [], {'launch_backoff': BACKOFF, 'host': LOW_DISK, 'issues': [RECORD_ISSUE]}),
             ('beta', 'fresh', ['--stopped', 'launch backoff: 8 strikes of worker in a row'],
@@ -1193,6 +1194,7 @@ def check_health(p, tmp, fails):
             json.dump(st, f)
         with open(fp, 'w', encoding='utf-8') as f:
             json.dump(dict({'sessions': {}, 'issues': []}, **data), f)
+        files[lid] = fp
         loops.append(Loop(lid, lid, '<ROOT>', argv=[sys.executable, FAKE, 'mcp', '--golden', os.path.join(GOLDEN, fixture),
                                                     '--sessions', fp, '--status', sp, '--status-writes'] + extra))
     app = App({'allow_actions': True, 'operator': 'alice', 'state_dir': os.path.join(tmp, 'state-health')}, loops)
@@ -1240,6 +1242,13 @@ def check_health(p, tmp, fails):
            and c['series'] == [25, 25] and c['reset'] == [None, None, None, None, 25], c)
         if SHOTS:
             page.locator('#host').screenshot(path=os.path.join(SHOTS, 'health-cpu.png'))
+        kept = page.evaluate("""() => { const P = HOST[LOOP], x = P[P.length - 1];
+            hostAdd(LOOP, Object.assign({}, x, {at: x.at + 10, cpu: {busy: 0, total: 0}})); hostRedraw();   // counters reset
+            const after = [document.querySelector('#host h2').textContent, document.querySelector('#hcpu').innerText];
+            HOST.zz = []; const add = (at, b, t) => { hostAdd('zz', {at, cpu: {busy: b, total: t}}); return HOST.zz[HOST.zz.length - 1].cpu_pct };
+            return {after, gap: [add(1000, 0, 0), add(1000 + 4 * HOST_EVERY, 10, 40), add(1000 + 9 * HOST_EVERY, 20, 80)]} }""")
+        ok('host: a reset point keeps the CPU box; no CPU % across a pause of polling',
+           kept['after'] == ['CPU', '25% CPU'] and kept['gap'] == [None, 25, None], kept)
         cap = page.evaluate("() => { const x = HOST[LOOP][0]; for (let i = 1; i <= HOST_MAX + 10; i++) hostAdd(LOOP, Object.assign({}, x, {at: 2e9 + i}));"
                             " hostRedraw(); return [HOST[LOOP].length, HOST_MAX, document.querySelectorAll('#host canvas').length] }")
         ok('host: at most HOST_MAX points', cap[0] == cap[1] and cap[2] >= 3, cap)
@@ -1284,12 +1293,20 @@ def check_health(p, tmp, fails):
         page.goto(f'http://127.0.0.1:{port}/?loop=beta#/gates')
         page.wait_for_selector('#gmore', timeout=10000)
         first = page.locator('#gtab tr.gl').count()
+        new = dict(MANY_GATES[0], session='cycle26-worker1-zz', cycle=26)      # a run fails before load more
+        with open(files['beta'], encoding='utf-8') as f:
+            d = json.load(f)
+        d['gates'] = [new] + d['gates']
+        with open(files['beta'], 'w', encoding='utf-8') as f:
+            json.dump(d, f)
+        asked = []
+        page.on('request', lambda r: '/gates' in r.url and asked.append(urllib.parse.urlparse(r.url).query))
         page.click('#gmore')
-        page.wait_for_function("() => document.querySelectorAll('#gtab tr.gl').length === 25", timeout=10000)
+        page.wait_for_function("() => document.querySelectorAll('#gtab tr.gl').length === 26", timeout=10000)
         sess = page.evaluate("[...document.querySelectorAll('#gtab tr.gl td:nth-child(3)')].map(t => t.textContent)")
-        ok('gates: 20 at a time, load more for the next', first == 20 and page.locator('#gmore').count() == 0
-           and sess == [r['session'] for r in MANY_GATES] and page.inner_text('main h1') == 'The latest 25 failed gate runs',
-           (first, sess[:3]))
+        ok('gates: 20, then 20 more, read in one request; a run failing meanwhile shows once', first == 20
+           and page.locator('#gmore').count() == 0 and sess == ['cycle26-worker1-zz'] + [r['session'] for r in MANY_GATES]
+           and asked == ['pages=2'] and page.inner_text('main h1') == 'The latest 26 failed gate runs', (first, asked, sess[:3]))
         page.goto(f'http://127.0.0.1:{port}/?loop=alpha#/issue/30')
         page.wait_for_selector('#irec #rec-go', timeout=10000)
         rec = page.evaluate("""() => ({who: [...document.querySelectorAll('#rec-who option')].map(o => o.textContent),
@@ -1311,6 +1328,23 @@ def check_health(p, tmp, fails):
            and 'Assigned to the backup' not in page.inner_text('main'), dialogs)
         if SHOTS:
             page.screenshot(path=os.path.join(SHOTS, 'health-issue.png'), full_page=True)
+        page.fill('#rec-urg', '  the release slips again ')
+        refused = page.evaluate("""async () => { const f = window.fetch, c = window.confirm, seen = []; window.confirm = m => { seen.push(m); return true };
+            window.fetch = (u, o) => o && o.method === 'POST' ? Promise.resolve(new Response(JSON.stringify({code: 1, out: '', err: 'msm: refused',
+                argv: ['msm']}), {headers: {'Content-Type': 'application/json'}})) : f(u, o);
+            try { await recSave('30') } finally { window.fetch = f; window.confirm = c } render();
+            return [seen, document.querySelector('#rec-urg').value] }""")
+        ok('issue record: a refused update keeps the edits; urgent_if compared trimmed, and sent trimmed',
+           refused[1] == '  the release slips again ' and len(refused[0]) == 1
+           and '"urgent_if":"the release slips again"' in refused[0][0], refused)
+        page.fill('#rec-urg', ' the release slips ')
+        same = page.evaluate("async () => { const c = window.confirm, seen = []; window.confirm = m => { seen.push(m); return false };"
+                             " try { await recSave('30') } finally { window.confirm = c } return seen }")
+        page.fill('#rec-urg', '')
+        clear = page.evaluate("async () => { const c = window.confirm, seen = []; window.confirm = m => { seen.push(m); return false };"
+                              " try { await recSave('30') } finally { window.confirm = c } RD = null; render(); return seen }")
+        ok('issue record: urgent_if unchanged but for spaces is no change; cleared is sent as null',
+           same == [] and len(clear) == 1 and '{"urgent_if":null}' in clear[0] and 'none (cleared)' in clear[0], (same, clear))
         page.goto(f'http://127.0.0.1:{port}/?loop=old#/issue/3')
         page.wait_for_selector('#recro', timeout=10000)
         ok("issue record on an older 10km: severity only, the others as values, with why", page.locator('#rec-sev').count() == 1

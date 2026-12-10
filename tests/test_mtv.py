@@ -216,11 +216,12 @@ class TestActions(unittest.TestCase):
 
     def test_issue_update_action(self):
         a = build('issue-update', {'id': '7', 'severity': 'low', 'urgent_if': '  ', 'assignee_role': ' backup ', 'x': 1})
-        self.assertEqual((a.tool, a.arguments), ('issues.update', {'id': 7, 'severity': 'low', 'urgent_if': '',
+        self.assertEqual((a.tool, a.arguments), ('issues.update', {'id': 7, 'severity': 'low', 'urgent_if': None,
                                                                    'assignee_role': 'backup'}))
-        self.assertEqual(json.loads(a.argv[4]), {'severity': 'low', 'urgent_if': '', 'assignee_role': 'backup'})
+        self.assertEqual(json.loads(a.argv[4]), {'severity': 'low', 'urgent_if': None, 'assignee_role': 'backup'})
+        self.assertEqual(build('issue-update', {'id': 7, 'urgent_if': None}).arguments, {'id': 7, 'urgent_if': None})
         for p in ({'id': 7}, {'id': 7, 'severity': None}, {'id': 7, 'assignee_role': ''}, {'id': 0, 'severity': 'low'},
-                  {'id': 7, 'urgent_if': None}, {'id': 7, 'assignee_role': ['planner']}):
+                  {'id': 7, 'urgent_if': 3}, {'id': 7, 'assignee_role': ['planner']}, {'id': 7, 'assignee_role': None}):
             self.assertIsNone(build('issue-update', p), p)
 
     def test_budget_set_action(self):
@@ -1022,9 +1023,8 @@ class TestServer(Tmp):
         golden = self.golden('basic', 'gates.failures')['rows']
         g = self.json('/api/basic/gates')                                   # the page: no logs, one more asked
         self.assertEqual(g, {'rows': [{k: v for k, v in r.items() if k not in ('log_tail', 'log_truncated')}
-                                      for r in golden], 'offset': 0, 'more': False})
-        self.assertEqual(self.calls('gates.failures')[-1]['arguments'], {'offset': 0, 'limit': 21, 'tail_bytes': 0})
-        self.assertEqual(self.json('/api/basic/gates?offset=2')['rows'][0]['session'], golden[2]['session'])
+                                      for r in golden], 'more': False})
+        self.assertEqual(self.calls('gates.failures')[-1]['arguments'], {'limit': 21, 'tail_bytes': 0})
         self.assertEqual(self.json('/api/basic/gates?cycle=3')['rows'], golden[:2])      # with their logs
         self.assertEqual(self.calls('gates.failures')[-1]['arguments'], {'limit': 50, 'tail_bytes': 2000, 'cycle': 3})
         self.assertEqual(self.json('/api/basic/gates?session=cycle2-worker2-cccc')['rows'], golden[2:])
@@ -1033,7 +1033,7 @@ class TestServer(Tmp):
         self.assertEqual(self.json('/api/basic/gates?session=a%20b'), {'rows': []})
         self.json('/api/basic/gates?cycle=x')
         self.assertNotIn('cycle', self.calls('gates.failures')[-1]['arguments'])
-        self.assertEqual(self.json('/api/mixed/gates'), {'rows': [], 'offset': 0, 'more': False})   # no gate runs
+        self.assertEqual(self.json('/api/mixed/gates'), {'rows': [], 'more': False})   # no gate runs
         h = self.json('/api/basic/host')
         self.assertEqual({k: v for k, v in h.items() if k != 'at'},
                          {k: v for k, v in self.golden('basic', 'host.stats').items() if k != 'at'})
@@ -1051,18 +1051,22 @@ class TestServer(Tmp):
             json.dump(d, f)
 
     def test_gate_pages(self):
-        """Pages of 20 by offset, `more` while there are later runs; on a 10km without offset or session (--narrow),
-        the latest 200 read and cut here."""
+        """The latest pages * 20 runs in one call, at most 200, `more` while there are earlier ones within that; a
+        session's runs by `session`, or on a 10km without it (--narrow) among the latest 200."""
         for narrow in (False, True):
             with self.subTest(narrow=narrow):
                 self.start(extra=('--narrow',) if narrow else ())
                 self.gate_rows(45)
-                pages = [self.json(f'/api/basic/gates?offset={o}') for o in (0, 20, 40)]
+                pages = [self.json(f'/api/basic/gates?pages={n}') for n in (1, 2, 3)]
                 self.assertEqual([[r['session'] for r in p['rows']] for p in pages],
-                                 [[f's{i}' for i in range(o, min(45, o + 20))] for o in (0, 20, 40)])
+                                 [[f's{i}' for i in range(min(45, n * 20))] for n in (1, 2, 3)])
                 self.assertEqual([p['more'] for p in pages], [True, True, False])
-                args = self.calls('gates.failures')[-1]['arguments']
-                self.assertEqual(args, {'limit': 61, 'tail_bytes': 0} if narrow else {'offset': 40, 'limit': 21, 'tail_bytes': 0})
+                self.assertEqual(self.calls('gates.failures')[-1]['arguments'], {'limit': 61, 'tail_bytes': 0})
+                self.gate_rows(250)
+                top = self.json('/api/basic/gates?pages=99')
+                self.assertEqual((len(top['rows']), top['more']), (200, False))           # the latest 200 at most
+                self.assertEqual(self.calls('gates.failures')[-1]['arguments'], {'limit': 200, 'tail_bytes': 0})
+                self.gate_rows(45)
                 self.assertEqual([r['session'] for r in self.json('/api/basic/gates?session=s7')['rows']], ['s7'])
                 self.assertEqual(self.calls('gates.failures')[-1]['arguments'],
                                  {'limit': 200, 'tail_bytes': 2000} if narrow else
@@ -1085,14 +1089,17 @@ class TestServer(Tmp):
         self.assertEqual(self.calls('issues.update')[-1]['arguments'], dict(want, id=b))       # whitelisted only
         got = self.file_issue(b)
         self.assertEqual((got['severity'], got['urgent_if'], got['assignee_role']), ('high', 'the build fails', 'curator'))
-        self.assertEqual(self.post('issue-update', {'id': b, 'urgent_if': ''})[0], 200)       # empty clears it
+        code, r = self.post('issue-update', {'id': b, 'urgent_if': ''})                        # empty clears it,
+        self.assertEqual((code, json.loads(r['argv'][4])), (200, {'urgent_if': None}))         # sent as null
+        self.assertEqual(self.calls('issues.update')[-1]['arguments'], {'id': b, 'urgent_if': None})
         self.assertIsNone(self.file_issue(b)['urgent_if'])
+        self.assertEqual(self.post('issue-update', {'id': b, 'urgent_if': None})[0], 200)
         for body in ({'id': b}, {'id': b, 'severity': 'urgent'}, {'id': b, 'assignee_role': ' '},
                      {'id': b, 'assignee_role': 'x' * 65}, {'id': b, 'urgent_if': 'x' * 2001}, {'id': b, 'urgent_if': 5},
                      {'id': 'x-1', 'severity': 'low'}, {'severity': 'low'}):
             self.assertEqual(self.post('issue-update', body)[0], 400, body)
         self.assertEqual(self.post('issue-update', {'id': b, 'severity': 'low'}, {'Origin': 'http://evil.example'})[0], 403)
-        self.assertEqual(len(self.calls('issues.update')), 2)
+        self.assertEqual(len(self.calls('issues.update')), 3)
         self.tearDown()
         self.setUp()
         self.start(allow=True, extra=('--narrow',))

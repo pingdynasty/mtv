@@ -7,7 +7,7 @@
     GET  /api/<loop>/{cycles,issues,cycle,task,issue,sessions,session,metrics,timeline,docs,log}
     GET  /api/<loop>/schedules      schedules.list's rows (loops.schedule), or `unsupported` with why
     GET  /api/<loop>/status         status.get's object as `status` (10km 0.2), else status.report's text
-    GET  /api/<loop>/gates?offset=  gates.failures (M120): a page of GATES_PAGE, without logs, with `more`;
+    GET  /api/<loop>/gates?pages=N  gates.failures (M120): the latest N * GATES_PAGE (at most GATES_MAX), without logs, with `more`;
                                     ?cycle= or ?session=: those runs, with their logs; or `unsupported` with why
     GET  /api/<loop>/host           host.stats (M121), or `unsupported` with why
     GET  /api/<loop>/worktrees?name=<session>    sessions.worktrees, with explicit limits (M84)
@@ -63,7 +63,7 @@ SESSION_NAME = re.compile(r'[A-Za-z0-9._-]+')
 OPERATOR_NAME = re.compile(r'operator-(.+)-[^-]+')   # operator-<user>-<suffix> (10km's docs/usage.md)
 MAX_COMMITS = 50           # sessions.worktrees' limits, passed explicitly (M84)
 MAX_FILES = 200
-GATES_PAGE = 20            # gates.failures (M120): the Gate failures page's pages, without their logs
+GATES_PAGE = 20            # gates.failures (M120): the Gate failures page shows this many more at each load more
 GATES_LIMIT = 50           # a cycle's or session's latest failed runs (10km caps limit at 200) ...
 GATE_TAIL = 2000           # ... with the last 2000 bytes of each log (10km caps tail_bytes at 65536)
 GATES_MAX = 200            # 10km's cap on limit: on a 10km without offset or session, the most mtv can see
@@ -424,9 +424,10 @@ class App:
 
     def gates(self, loop, a):
         """gates.failures for the page: with `cycle` or `session`, that one's latest GATES_LIMIT runs with their
-        logs; else the page of GATES_PAGE runs from `offset`, without logs, and `more` when there are later ones.
-        On a 10km whose gates.failures lacks `offset` or `session`, the latest GATES_MAX runs are read and cut
-        here instead (so a page or a session's runs reach back that far only)."""
+        logs; else the latest `pages` * GATES_PAGE runs, at most GATES_MAX, without logs, in one call (so a run
+        failing between two loads more can't show twice), and `more` when there are earlier ones within GATES_MAX.
+        gates.failures' `offset` isn't used: the list reaches back GATES_MAX runs. On a 10km whose gates.failures
+        lacks `session`, a session's runs are found among the latest GATES_MAX."""
         params = loop.tool_params(GATES_TOOL)
         cycle, session = _int(a.get('cycle')), a.get('session') or ''
         if session and not SESSION_NAME.fullmatch(session):
@@ -443,17 +444,13 @@ class App:
             if session and 'session' not in params and 'rows' in r:
                 r['rows'] = [x for x in r['rows'] if x.get('session') == session][:GATES_LIMIT]
             return r
-        off = max(0, _int(a.get('offset')) or 0)
-        if 'offset' in params:
-            r = self.health(loop, GATES_TOOL, {'offset': off, 'limit': GATES_PAGE + 1, 'tail_bytes': 0})
-            rows = r.get('rows')
-        else:
-            r = self.health(loop, GATES_TOOL, {'limit': min(GATES_MAX, off + GATES_PAGE + 1), 'tail_bytes': 0})
-            rows = (r.get('rows') or [])[off:] if 'rows' in r else None
-        if rows is None:
+        want = min(GATES_MAX, max(1, _int(a.get('pages')) or 1) * GATES_PAGE)
+        r = self.health(loop, GATES_TOOL, {'limit': min(GATES_MAX, want + 1), 'tail_bytes': 0})
+        if 'rows' not in r:
             return r
-        return {'rows': [{k: v for k, v in x.items() if k not in ('log_tail', 'log_truncated')}
-                         for x in rows[:GATES_PAGE]], 'offset': off, 'more': len(rows) > GATES_PAGE}
+        rows = r['rows']
+        return {'rows': [{k: v for k, v in x.items() if k not in ('log_tail', 'log_truncated')} for x in rows[:want]],
+                'more': len(rows) > want}
 
     def health(self, loop, tool, args):
         """gates.failures or host.stats; their failure (isError: say, a sysctl that timed out) as
