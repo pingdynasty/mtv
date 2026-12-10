@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-This release reads the next 10km's schedules (schema 5): the Auditor is one schedule among any
+## [0.5.0] - 2026-12-10
+
+This release reads 10km 0.5.0's schedules (schema 5): the Auditor is one schedule among any
 number, each running a prompt file as an agent session whose role is the schedule's name, and
 audits are gone.
 
