@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- Issue management with `--allow-actions`, for any issue, not only escalations to the operator:
+  an open or answered issue's page has its severity (low, high or blocking: `issues.update`, M117,
+  `msm issue update <id> {"severity":…}`), a text, *answer* (open issues) and *resolve* (open or
+  answered), the text required; resolving, changing a severity and answering an issue assigned to
+  another role ask first. Answers and resolutions pass the `operator` as before. The issues page
+  has the severity control in each open or answered row. A loop whose 10km lacks `issues.update`
+  has the severity control off on the issue page, with the reason (the issues page shows the
+  severity as text); everything else works.
+
+### Changed
+
+- An open escalation to you whose assigner is a session can now be resolved from its page (not only
+  answered); the confirmation says the session gets no answer to act on. The dashboard's boxes are
+  unchanged.
+
 ## [0.5.0] - 2026-12-10
 
 This release reads 10km 0.5.0's schedules (schema 5): the Auditor is one schedule among any

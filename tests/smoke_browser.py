@@ -6,7 +6,8 @@ page in each state (tests/op_sessions.py: exit codes, M110; a cancelled session 
 branches, M111), and a launch from the launch page; an interactive session's terminal (typing and
 the echo with the bundled xterm.js, fitted to its box by the fit addon; else the
 plain-text terminal), take over, restart and an interactive launch; and, read-only, the
-launch page disabled with its reason.
+launch page disabled with its reason; and issue management (severity, answer, resolve) for
+any issue, with a loop whose 10km lacks issues.update.
 
     pip install playwright && playwright install chromium
     python3 tests/smoke_browser.py            # or: make smoke
@@ -215,6 +216,136 @@ def check_schedules(p, tmp, fails, ro_port):
         page.click('#schnew a')
         page.wait_for_function("() => location.hash === '#/launch'", timeout=10000)
         ok('schedules: a new one is made in an operator session, the launch page', page.locator('#lb').count() == 1)
+    finally:
+        b.close()
+        httpd.shutdown()
+        app.close()
+
+
+# An open backlog item whose title and severity carry markup, for check_issues: the severity control
+# shows them as text.
+MARKUP = {'id': 12, 'type': 'backlog', 'title': '<img src=x onerror=window.PWNED=1> markup', 'description': 'd',
+          'assigner_session': None, 'assigner_role': 'operator', 'assignee_role': 'planner',
+          'severity': '"><img src=x onerror=window.PWNED=2>', 'status': 'open', 'created_at': '2024-03-01T12:20:00Z',
+          'answered_at': None, 'resolved_at': None}
+
+
+def check_issues(p, tmp, fails, ro_port):
+    """Issue management with actions on, for any issue (a backlog item here): the severity control
+    (issues.update, M117) and answer and resolve, each with a text and asking first; the issues
+    list's severity control; a loop whose 10km lacks issues.update has it disabled with why; and,
+    read-only, no controls."""
+    path = op_sessions.write(os.path.join(tmp, 'issues.json'))
+    with open(path, encoding='utf-8') as f:
+        d = json.load(f)
+    d['issues'].append(MARKUP)
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(d, f)
+    old = op_sessions.write(os.path.join(tmp, 'issues-old.json'))
+    argv = lambda f, *x: [sys.executable, FAKE, 'mcp', '--golden', os.path.join(GOLDEN, 'basic'), '--sessions', f, *x]
+    app = App({'allow_actions': True, 'operator': 'alice', 'state_dir': os.path.join(tmp, 'state-iss')},
+              [Loop('iss', 'iss', '<ROOT>', argv=argv(path)),
+               Loop('old', 'old', '<ROOT>', argv=argv(old, '--drop', 'issues.update'))])
+    httpd = serve(app, '127.0.0.1', 0)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    b = p.chromium.launch()
+    page = b.new_page()
+    errors, dialogs = [], []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('console', lambda m: m.type == 'error' and errors.append(m.text))
+    page.on('dialog', lambda dg: (dialogs.append(dg.message), dg.accept()))
+    item = op_sessions.BACKLOG_ISSUE
+
+    def ok(where, cond, detail=''):
+        if errors:
+            fails.append(f'{where}: {errors[:]}')
+            errors.clear()
+        if not cond:
+            fails.append(f'{where}: {detail}')
+        print(f'  {"ok  " if cond else "FAIL"} {where}')
+
+    def stored():
+        with open(path, encoding='utf-8') as f:
+            return next(i for i in json.load(f)['issues'] if i['id'] == item)
+
+    def buttons():
+        return page.locator('#ictl button').all_text_contents()
+
+    try:
+        page.goto(f'http://127.0.0.1:{ro_port}/?loop=basic#/issue/3')
+        page.wait_for_selector('main .crumb', timeout=10000)
+        ok('issue page, read-only: no controls for a backlog item',
+           page.locator('main select, main textarea, main button').count() == 0 and page.locator('#ictl').count() == 0)
+        page.goto(f'http://127.0.0.1:{ro_port}/?loop=basic#/issue/2')
+        page.wait_for_selector('main textarea#ans-2', timeout=10000)
+        ok('issue page, read-only: an escalation to you keeps its box, disabled, and no severity control',
+           page.is_disabled('textarea#ans-2') and page.locator('main select').count() == 0)
+        page.goto(f'http://127.0.0.1:{port}/?loop=iss#/issue/{item}')
+        page.wait_for_selector('#ictl select.sevsel', timeout=10000)
+        ok('issue page: a backlog item has a severity control, a text, answer and resolve',
+           page.input_value('#ictl select.sevsel') == 'low' and page.is_enabled('#ictl select.sevsel')
+           and page.locator(f'textarea#ans-{item}').count() == 1 and buttons() == ['answer', 'resolve'], buttons())
+        asked = page.evaluate("""async () => { const c = window.confirm, f = window.fetch, seen = [], posts = [];
+            window.confirm = m => { seen.push(m); return false };
+            window.fetch = (u, o) => { if (o && o.method === 'POST') posts.push(u); return f(u, o) };
+            const el = document.querySelector('#ictl select.sevsel');
+            try { el.value = 'blocking'; await sevSet(el);
+                  document.querySelector('#ictl textarea').value = 'x'; await answerI(el.dataset.id); await answerI(el.dataset.id, 1) }
+            finally { window.confirm = c; window.fetch = f; document.querySelector('#ictl textarea').value = '' }
+            return {seen, posts, value: el.value} }""")
+        ok('severity, answer and resolve ask first; declining posts nothing and keeps the severity',
+           len(asked['seen']) == 3 and asked['posts'] == [] and asked['value'] == 'low'
+           and asked['seen'][1].startswith(f'Answer issue{item} for the planner?')
+           and asked['seen'][2].startswith(f'Resolve issue{item}?'), asked)
+        dialogs.clear()
+        page.select_option('#ictl select.sevsel', 'high')
+        page.wait_for_selector('#toast:has-text("severity high")', timeout=10000)
+        ok('severity: asks first, naming the command, then runs issues.update',
+           len(dialogs) == 1 and f'from low to high' in dialogs[0]
+           and f"msm issue update {item} '{{\"severity\":\"high\"}}'" in dialogs[0] and stored()['severity'] == 'high',
+           (dialogs, stored()))
+        page.wait_for_function("() => document.querySelector('main .kv .tag.high') !== null", timeout=10000)
+        ok('severity: the page shows the new one', page.input_value('#ictl select.sevsel') == 'high')
+        dialogs.clear()
+        page.click('#ictl button:has-text("resolve")')
+        page.wait_for_selector('#toast:has-text("resolution first")', timeout=10000)
+        ok('resolve: a text is required, nothing asked', dialogs == [] and stored()['status'] == 'open')
+        page.fill(f'textarea#ans-{item}', 'Leave config.env as it is')
+        page.click('#ictl button:has-text("answer")')
+        page.wait_for_function("() => document.querySelector('.fsm .now') && document.querySelector('.fsm .now').textContent === 'answered'",
+                               timeout=10000)
+        ok('answer: asks first, then the item is answered, and can only be resolved, its box empty',
+           len(dialogs) == 1 and stored()['status'] == 'answered' and buttons() == ['resolve']
+           and page.input_value(f'textarea#ans-{item}') == ''
+           and 'comes back to you, who raised it' in dialogs[0], (dialogs, buttons()))
+        page.fill(f'textarea#ans-{item}', 'Done')
+        page.click('#ictl button:has-text("resolve")')
+        page.wait_for_function("() => document.querySelector('.fsm .now') && document.querySelector('.fsm .now').textContent === 'resolved'",
+                               timeout=10000)
+        ok('resolve: the item is closed, with the operator, and has no controls left',
+           stored()['resolution'] == 'Done\n\n(by alice via mtv)' and page.locator('#ictl').count() == 0, stored())
+        page.goto(f'http://127.0.0.1:{port}/?loop=iss#/issues')
+        page.wait_for_selector('main tr.r', timeout=10000)
+        rows = page.evaluate("""() => [...document.querySelectorAll('main tr.r')].map(r => [r.dataset.a,
+            r.querySelector('select.sevsel') ? r.querySelector('select.sevsel').value : null, r.cells[3].textContent])""")
+        ok('issues list: open and answered rows have a severity control; closed ones the tag',
+           all((sel is not None) == (st in ('open', 'answered')) for _, sel, st in rows) and any(s for _, s, _ in rows)
+           and not any(a == str(item) and sel for a, sel, _ in rows), rows)
+        sel = page.locator(f'main tr.r[data-a="{MARKUP["id"]}"] select.sevsel')
+        ok('issues list: markup in a title and a severity is text', page.evaluate('!window.PWNED')
+           and page.locator('main tr.r img').count() == 0 and sel.input_value() == MARKUP['severity'])
+        sel.click()
+        ok('issues list: the severity control opens no issue', page.evaluate('location.hash') == '#/issues')
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/issue/{item}')
+        page.wait_for_selector('#ictl select.sevsel', timeout=10000)
+        ok("an older 10km: the severity control is disabled with why; answer and resolve stay",
+           page.is_disabled('#ictl select.sevsel') and 'issues.update' in page.inner_text('#ictl .ro')
+           and 'issues.update' in (page.get_attribute('#ictl select.sevsel', 'title') or '')
+           and buttons() == ['answer', 'resolve'] and page.is_enabled('#ictl button:has-text("resolve")'))
+        page.goto(f'http://127.0.0.1:{port}/?loop=old#/issues')
+        page.wait_for_selector('main tr.r', timeout=10000)
+        ok('an older 10km: the issues list has no severity control', page.locator('main select.sevsel').count() == 0)
     finally:
         b.close()
         httpd.shutdown()
@@ -863,6 +994,7 @@ def main():
             b.close()
             check_sessions(p, tmp, fails, port)
             check_schedules(p, tmp, fails, port)
+            check_issues(p, tmp, fails, port)
         httpd.shutdown()
         app.close()
         if fails:

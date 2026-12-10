@@ -191,7 +191,7 @@ as the prefix's last word. The settings page and mtv's startup lines show the pr
 
 ## Actions
 
-With `--allow-actions`, the page can answer or resolve escalations, stop, kill, start, resume and
+With `--allow-actions`, the page can manage issues, stop, kill, start, resume and
 dispatch the loop, stop or cancel an operator session, and on the Schedules page run a schedule
 once, now (*run now*, `10km schedule run`), and change its times, prompt file, timezone, time-out
 and whether it is enabled (*edit*, `msm schedule update`, sending only the fields that changed: a change of
@@ -200,7 +200,19 @@ time-out clears it, so runs take their role's). Each asks for confirmation first
 create schedules: the page points to an operator session for that, which runs `msm schedule
 create`. A loop
 whose server lacks `schedules.run` or `schedules.update` has these two off, with the reason, and
-its other actions on. It doesn't add backlog items or mark
+its other actions on.
+
+Issues: an issue's page has, for any open or answered issue (backlog items and issues assigned
+to the loop's roles as well as escalations to you), its severity (low, high or blocking: *change
+severity*, `msm issue update <id> {"severity":…}`, through `issues.update`), a text, and *answer*
+(an open issue only: the role that raised it acts on the answer) and *resolve* (open or answered:
+it is closed, with the text as its resolution). The text is required; answering an issue assigned
+to another role than yours, resolving, and changing a severity ask for confirmation first. The
+issues page has the severity control in the rows of open and answered issues; the dashboard's
+escalation boxes answer and resolve as before. A resolved issue has no controls. A loop whose server lacks
+`issues.update` (a 10km before it) has the severity control off on the issue page, with the reason
+(the issues page shows the severity as text), and its other actions on. Without `--allow-actions` there are no issue controls (an escalation to you shows its box,
+disabled, with why). It doesn't add backlog items or mark
 sessions done: the loop's agents do. Each is a call of one of the loop server's write
 tools (`issues.answer`, `loop.kill`, `sessions.cancel`, ...), which runs the loop's own `msm` or
 `10km` command, so the commands' own checks apply (for example, resume is refused while a blocking

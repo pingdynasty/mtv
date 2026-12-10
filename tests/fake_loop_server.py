@@ -58,6 +58,10 @@ schedules.create adds one (isError if the name is taken), schedules.update chang
 is given (a change of times or timezone sets due_at to CHANGED_DUE) and schedules.run sets due_at
 to RUN_DUE, both isError for an unknown name.
 
+With the file, issues.answer, issues.resolve and issues.update (M117: severity) change the
+file's issue of that id (answered_at or resolved_at RUN_DUE; the resolution with the operator's
+note, as 10km appends it); an issue of the golden loop's is left as it is.
+
 loop.live lists the rows of open sessions ("removed" false); sessions.get,
 sessions.worktrees and sessions.log answer for them; a closed ("removed") session has its
 row with `closed` true, no worktrees, its `commits` and a null `exit_code` (M110).
@@ -96,7 +100,7 @@ READ = ('loop.live', 'loop.changes', 'loop.schema', 'cycles.list', 'cycles.get',
         'issues.list', 'issues.get', 'schedules.list', 'schedules.get', 'sessions.get', 'sessions.search', 'sessions.log',
         'sessions.timeline', 'sessions.worktrees', 'metrics.buckets', 'docs.get', 'repos.status',
         'status.report', 'sessions.terminal_read')
-WRITE = ('issues.answer', 'issues.resolve', 'issues.create_backlog', 'loop.stop', 'loop.kill',
+WRITE = ('issues.answer', 'issues.resolve', 'issues.update', 'issues.create_backlog', 'loop.stop', 'loop.kill',
          'loop.resume', 'loop.start', 'loop.dispatch', 'sessions.done', 'sessions.stop_agent',
          'sessions.cancel', 'sessions.start_one_shot', 'sessions.start_interactive',
          'sessions.restart_interactive', 'sessions.terminal_write', 'sessions.terminal_resize',
@@ -405,6 +409,22 @@ class Sessions:
             self.save(d)
         return json.dumps({'tool': tool, 'arguments': args})
 
+    def write_issue(self, tool, args):
+        """issues.answer, resolve and update on the file's issue of that id; None for another."""
+        with _sessions_lock:
+            d = self.load()
+            i = next((x for x in d['issues'] if x.get('id') == args.get('id')), None)
+            if i is None:
+                return None
+            if tool == 'issues.update':
+                i['severity'] = args['severity']
+            else:
+                done = 'answered' if tool == 'issues.answer' else 'resolved'
+                note = f"\n\n(by {args['operator']} via mtv)" if args.get('operator') else ''
+                i.update({'status': done, done + '_at': RUN_DUE, 'resolution': args['resolution'] + note})
+            self.save(d)
+        return ''
+
     def issues(self):
         """The file's issues ([] without --sessions)."""
         return list(self.load()['issues']) if self.path else []
@@ -561,17 +581,22 @@ def call(a, rid, name, arguments):
     if name not in tools:
         return fake.error(rid, -32602, f'Unknown tool: {name}')
     if name in WRITE:
+        if 'FAIL' in (arguments.get('resolution'), arguments.get('title')):
+            res = {'code': 1, 'stdout': '', 'stderr': 'msm: refused', 'secs': 0.01}
+            return fake.result(rid, {'content': [{'type': 'text', 'text': f'{name} exited 1: msm: refused'}],
+                                     'structuredContent': res, 'isError': True})
+        if name == 'issues.update' and (isinstance(arguments.get('id'), bool) or not isinstance(arguments.get('id'), int)
+                                        or arguments.get('severity') not in ('low', 'high', 'blocking')):
+            return fake.result(rid, {'content': [{'type': 'text', 'text': 'issues.update: bad arguments'}],
+                                     'isError': True})            # as 10km's schema (M19, M41)
         try:
             out = (a.sessions.write_schedule(a.golden, name, arguments) if name.startswith('schedules.') and
-                   a.sessions.path else a.sessions.write(name, arguments))
+                   a.sessions.path else a.sessions.write_issue(name, arguments) if name.startswith('issues.')
+                   and name != 'issues.create_backlog' and a.sessions.path else a.sessions.write(name, arguments))
         except Refused as e:
             return fake.result(rid, {'content': [{'type': 'text', 'text': str(e)}], 'isError': True})
         res = {'code': 0, 'stdout': json.dumps({'tool': name, 'arguments': arguments}) if out is None else out,
                'stderr': '', 'secs': 0.01}
-        if 'FAIL' in (arguments.get('resolution'), arguments.get('title')):
-            res.update(code=1, stdout='', stderr='msm: refused')
-            return fake.result(rid, {'content': [{'type': 'text', 'text': f'{name} exited 1: msm: refused'}],
-                                     'structuredContent': res, 'isError': True})
         return fake.result(rid, fake.tool_result(res))
     try:
         v = a.sessions.read(name, arguments)

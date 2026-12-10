@@ -29,6 +29,13 @@ timeout, enabled). A schedule runs its prompt file (a path in the loop repo) as 
 mtv doesn't create schedules (schedules.create): an operator session does, with msm. Both
 actions need allow_actions only. SCHEDULE_ACTIONS maps each to its tool.
 
+Issues: `answer` and `resolve` are issues.answer and issues.resolve(id, resolution, operator?)
+for any issue, not only the operator's escalations (msm's rules decide what may change), and
+`issue-severity` is issues.update(id, severity) (10km after 0.5, M117), severity one of
+SEVERITIES; it takes no operator (10km appends nothing) and an integer id only, since no 10km with
+the tool has uuid ids. It needs allow_actions only, and is refused on its own when the loop's
+server lacks the tool (ISSUE_WRITE_TOOLS), as the schedule actions are.
+
 Actions mtv 0.1 had that no tool serves (`doctor`, `stop`, `metrics`) answer "not
 available"; the page shows 10km metrics' figures from sessions.search and metrics.buckets.
 """
@@ -78,6 +85,10 @@ SCHEDULE_ACTIONS = {
     'schedule-update': 'schedules.update',
 }
 SCHEDULE_CHANGES = ('times', 'prompt', 'timezone', 'timeout', 'enabled')   # what an update may give
+
+
+SEVERITIES = ('low', 'high', 'blocking')               # an issue's severities (M61, M117)
+ISSUE_ACTIONS = {'issue-severity': 'issues.update'}      # optional write tools (M117): action -> tool
 
 
 def _s(p, k):
@@ -145,6 +156,12 @@ def build(cmd, p):
         return _schedule(cmd, p)
     if cmd in TERMINAL_COMMANDS:                        # spec §4 task B (M96, M98, M99)
         return _terminal(cmd, p)
+    if cmd == 'issue-severity':                         # M117: whitelisted fields only
+        iid, sev = issue_id(p.get('id')), p.get('severity')
+        if not isinstance(iid, int) or sev not in SEVERITIES:
+            return None
+        return Action(cmd, ISSUE_ACTIONS[cmd], {'id': iid, 'severity': sev},
+                      ['msm', 'issue', 'update', str(iid), json.dumps({'severity': sev})])
     if cmd in ('answer', 'resolve'):                    # M58, M59, M60, M62
         iid = issue_id(p.get('id'))                     # an integer (R409), or 10km 0.3.x's uuid
         if iid is None or not s('resolution').strip():
