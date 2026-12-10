@@ -385,6 +385,22 @@ def check_issues(p, tmp, fails, ro_port):
            and page.locator('main tr.r img').count() == 0 and sel.input_value() == MARKUP['severity'])
         sel.click()
         ok('issues list: the severity control opens no issue', page.evaluate('location.hash') == '#/issues')
+        q = op_sessions.QUESTION_ISSUE
+        page.goto(f'http://127.0.0.1:{port}/?loop=iss#/issue/{q}')
+        page.wait_for_selector(f'textarea#ans-{q}', timeout=10000)
+        page.evaluate(f"""() => {{ const f = window.fetch;
+            window.fetch = (u, o) => o && o.method === 'POST' ? new Promise(ok => {{ window.RELEASE = () => ok(f(u, o)) }}) : f(u, o);
+            window.restore = () => {{ window.fetch = f }};
+            document.getElementById('ans-{q}').value = 'CC BY 4.0'; window.P = answerI('{q}', 0) }}""")
+        page.evaluate(f"switchLoop('old'); go('issue', '{q}')")
+        page.wait_for_function(f"() => S && LOOP === 'old' && document.getElementById('ans-{q}') !== null", timeout=10000)
+        page.fill(f'textarea#ans-{q}', 'kept in old')
+        r = page.evaluate("async () => { RELEASE(); await P; restore(); return PENDING.size }")
+        with open(path, encoding='utf-8') as f:
+            answered = next(i for i in json.load(f)['issues'] if i['id'] == q)['status']
+        ok("an answer done after a loop switch clears its own box only, not the other loop's same-id issue",
+           r == 0 and answered == 'answered' and page.input_value(f'textarea#ans-{q}') == 'kept in old',
+           (r, answered, page.input_value(f'textarea#ans-{q}')))
         page.goto(f'http://127.0.0.1:{port}/?loop=old#/issue/{item}')
         page.wait_for_selector('#ictl select.sevsel', timeout=10000)
         ok("an older 10km: the severity control is disabled with why; answer and resolve stay",

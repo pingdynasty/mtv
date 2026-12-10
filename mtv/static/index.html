@@ -307,25 +307,25 @@ const ROmsg=()=>esc(S.actions.reason||'Read-only.');const RO_='';
 function planningCycle(c){const p=S.sessions.find(x=>x.role==='planner'&&x.status==='active');return p&&p.cycle!=null&&p.cycle>c.id?p.cycle:c.id+1}
 /* A cycle's duration: planned to curated; so far while open; — for a closed cycle never curated (an imported one). */
 const cycDur=c=>!c.planned_at?'—':c.curated_at?dur(c.planned_at,c.curated_at):c.status==='open'?dur(c.planned_at)+' so far':'—';
-function escCard(x){const op=x.assignee_role==='operator';const ro=!S.actions.enabled;return `<div class="escb ${esc(sevCls(x))}"><div class="m"><span class="tag ${esc(sevCls(x))}">${esc(x.severity)}</span> ${typeTag(x)}<b>${escHead(x)}</b> · ${esc(x.assigner_role)} → ${esc(x.assignee_role)} · ${ago(x.created_at)} ago</div><div class="t">${link('issue',x.id,title(x))}</div><div class="d" style="cursor:pointer" data-a="${esc(x.id)}" onclick="if(!event.target.closest('a')&&!event.metaKey&&!event.ctrlKey&&!String(getSelection()))go('issue',this.dataset.a)">${esc((x.description||'').slice(0,420))}${(x.description||'').length>420?'… ':' '}${link('issue',x.id,'read in full')}</div>${op?`${ro?`<div class="ro">${ROmsg()}</div>`:''}<textarea id="ans-${esc(x.id)}" ${ro?'disabled':''} placeholder="Your decision, as an instruction for the loop"></textarea><button class="b p" ${ro||pend(x.id)?'disabled':''} data-id="${esc(x.id)}" onclick="answerI(this.dataset.id)">answer</button>${!x.assigner_session?`<button class="b" ${pend(x.id)?'disabled':''} data-id="${esc(x.id)}" onclick="answerI(this.dataset.id,1)">resolve</button>`:''}`:`<div class="dim" style="font-size:12px">Assigned to the ${esc(x.assignee_role)}; shown for information.</div>`}</div>`}
+function escCard(x){const op=x.assignee_role==='operator';const ro=!S.actions.enabled;return `<div class="escb ${esc(sevCls(x))}"><div class="m"><span class="tag ${esc(sevCls(x))}">${esc(x.severity)}</span> ${typeTag(x)}<b>${escHead(x)}</b> · ${esc(x.assigner_role)} → ${esc(x.assignee_role)} · ${ago(x.created_at)} ago</div><div class="t">${link('issue',x.id,title(x))}</div><div class="d" style="cursor:pointer" data-a="${esc(x.id)}" onclick="if(!event.target.closest('a')&&!event.metaKey&&!event.ctrlKey&&!String(getSelection()))go('issue',this.dataset.a)">${esc((x.description||'').slice(0,420))}${(x.description||'').length>420?'… ':' '}${link('issue',x.id,'read in full')}</div>${op?`${ro?`<div class="ro">${ROmsg()}</div>`:''}<textarea id="ans-${esc(x.id)}" ${ro?'disabled':''} placeholder="Your decision, as an instruction for the loop"></textarea><button class="b p" ${ro||pend(x.id)?'disabled':''} data-id="${esc(x.id)}" onclick="answerI(this.dataset.id)">answer</button>${!x.assigner_session?`<button class="b" ${ro||pend(x.id)?'disabled':''} data-id="${esc(x.id)}" onclick="answerI(this.dataset.id,1)">resolve</button>`:''}`:`<div class="dim" style="font-size:12px">Assigned to the ${esc(x.assignee_role)}; shown for information.</div>`}</div>`}
 /* The record of an issue the page shows: its page's, else the live view's escalation. */
 const issueRec=id=>{const e=C[LOOP+'|i:'+id];return e&&e.data&&!e.data.error?e.data:(S.escalations||[]).find(x=>sameId(x.id,id))};
 const issueName=id=>/^\d+$/.test(String(id))?'issue'+id:String(id);
 /* Answer (open) or resolve (open or answered) an issue with the text of its box: issues.answer and
    issues.resolve, mtv passing its operator. Resolving asks first; so does answering an issue that is
    assigned to another role than the operator (you answer for it). */
-async function answerI(id,res){if(pend(id))return;const v=document.getElementById('ans-'+id).value.trim();if(!v){toast(res?'Write the resolution first':'Write your decision first');return}
+async function answerI(id,res){if(pend(id))return;const lp=LOOP,v=document.getElementById('ans-'+id).value.trim();if(!v){toast(res?'Write the resolution first':'Write your decision first');return}
  const x=issueRec(id)||{},n=issueName(id);
  if(res&&!confirm(`Resolve ${n}?\n\nIt is closed, with your text as its resolution.${x.status==='open'&&x.assigner_session?`\n\nIt is still open: the ${x.assigner_role||'session'} that raised it gets no answer to act on.`:''}`))return;
  if(!res&&x.assignee_role&&x.assignee_role!=='operator'&&!confirm(`Answer ${n} for the ${x.assignee_role}?\n\nYour text is recorded as its answer, ${x.assigner_role&&x.assigner_role!=='operator'?`for the ${x.assigner_role} that raised it to act on`:'and it comes back to you, who raised it, to resolve'}. An answer can't be withdrawn.`))return;
  const r=await issueAct(id,res?'resolve':'answer',{id:issueArg(id),resolution:v},res?n+' resolved':n+' answered; the assigner will act on it');
- if(r.code===0){const t=document.getElementById('ans-'+id);if(t)t.value=''}}   /* else the answer would stay, as the resolution */
+ if(r.code===0&&LOOP===lp){const t=document.getElementById('ans-'+id);if(t)t.value=''}}   /* else the answer would stay, as the resolution; not another loop's box */
 /* Issue actions waiting for their answer, by `${LOOP}:${id}`: that issue's controls are drawn disabled,
    and a second submission is ignored. When the answer comes (or the request fails), the page reloads
    and shows what the loop now holds. */
 const PENDING=new Set(),pend=id=>PENDING.has(LOOP+':'+id);
-async function issueAct(id,cmd,body,label){const k=LOOP+':'+id;if(PENDING.has(k))return {error:'pending'};PENDING.add(k);render();
- try{return await act(cmd,body,label)}catch(e){const m=String(e&&e.message||e);toast(m);return {error:m}}
+async function issueAct(id,cmd,body,label){const k=LOOP+':'+id;if(PENDING.has(k))return {error:'pending'};PENDING.add(k);
+ try{render();return await act(cmd,body,label)}catch(e){const m=String(e&&e.message||e);toast(m);return {error:m}}
  finally{PENDING.delete(k);const f=document.activeElement;if(f&&f.matches('select.sevsel'))f.blur();load(true)}}
 
 /* An issue's severity as a control (issues.update, M117): with actions on, for an open or answered issue;
