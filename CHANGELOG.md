@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-11
+
+This release reads 10km 0.6.0's new tools (issue creation and updates, launch backoff, the
+budget, gate failures and the host); on older loops those features are hidden or say the
+loop needs a 10km update.
+
 ### Added
 
 - Issue management with `--allow-actions`, for any issue, not only escalations to the operator:
