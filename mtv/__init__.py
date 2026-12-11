@@ -4,4 +4,4 @@ An MCP client of every loop it watches: each loop's own `10km mcp` serves its
 state and operator actions. Standard library only.
 """
 
-__version__ = '0.5.0'
+__version__ = '0.6.0'
